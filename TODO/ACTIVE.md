@@ -30,18 +30,19 @@ Next, in order:
    host cursor; one shard on Dagda. In four slices, each red then green and committed:
    - 3a, the manifest and the delete bitmap: done (COMPLETED). `fintan/index/manifest.h`
      holds the format, the lease order, the register key and the standing choice.
-   - 3b, the store port, `fintan/store/`: objects (put, get), a register space (commit
-     with refs, get, list by prefix, watch) and the lease (acquire, standing, release), as
-     one interface or a few by what the writer and reader each take; a fake in memory with
-     faults to step, and the Dagda adapter over `dagda::Context` (listed in the IoC check).
-     Dagda's `Context` is concrete, so the port is ours.
+   - 3b, the store's ports: done (COMPLETED). `fintan/store/store.h`: `Objects`,
+     `Registers` and `Leases`, synchronous, `Unavailable` for no answer; the fake in memory
+     with faults (`fintan/test/fake_store.h`) and the contract every implementation meets
+     (`fintan/test/store_contract.h`). Dagda's adapter moved to 3d, where its fixture is.
    - 3c, one shard: a writer (documents in, a flush at its bounds as a segment object and a
      manifest commit with the cursor, a put superseding an older version by marking it in
      that segment's bitmap, standing checked before each commit, registers under its own
      removed at each commit) and a reader (the standing manifest, search across its
      segments with shard-wide statistics). The searcher takes the statistics from its
      caller for that. Differential against the reference index over the fake store.
-   - 3d, on Dagda's in-process three-node fixture with stepped time: writer loss
+   - 3d, Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
+     the IoC check, run through the store contract), then on Dagda's in-process three-node
+     fixture with stepped time: writer loss
      mid-flush, a stale writer's commit ignored, a node rejoining with old manifests.
 3. Then the rest of section 8: library steps 4 to 7, server steps 8 to 11.
 
@@ -73,6 +74,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- The store's ports are synchronous (2026-12-14): the writer and readers run on the host's
+  thread and Dagda has blocking forms of every call used, so an asynchronous port would buy
+  nothing yet. `Unavailable` says nothing is known of what happened; the writer retries a
+  commit as a whole. Segments past the store's object bound (Dagda: 16 MiB) are chunked by
+  the merge step, which is the first to make them; a flush's bound keeps under it.
 - A manifest register is keyed by epoch and holder, `{index}/{shard}/{epoch}/{holder}`, and
   the one that stands is chosen by Dagda's lease order (2026-12-14): Dagda's guide (Leases)
   confirms that epochs never go back, but two nodes can take a free lease at one epoch

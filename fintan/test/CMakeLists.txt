@@ -21,6 +21,7 @@ add_executable(fintan_tests
   segment_searcher_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
+  store_fake_test.cpp
   dependency_check_test.cpp
   fuzz_smoke_test.cpp
   ioc_check_test.cpp

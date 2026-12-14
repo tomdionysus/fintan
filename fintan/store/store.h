@@ -1,0 +1,89 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "fintan/index/manifest.h"
+
+// The store's ports (design 4): what a shard's writer and readers take through their constructors. Dagda's adapter
+// (fintan/store/dagda_store.h) is the real one; tests take fakes. Each call is synchronous, on the caller's thread, and
+// bounded by the adapter's deadline: a store that cannot answer in time throws Unavailable, and nothing is known of
+// what it did. A caller's mistake throws std::invalid_argument.
+
+namespace fintan::store {
+
+// The store did not answer, or not in time: the operation may or may not have happened.
+class Unavailable : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// Immutable objects by content: segments and delete bitmaps.
+class Objects {
+ public:
+  virtual ~Objects() = default;
+  // Writes the bytes, at most max_bytes(), and returns their id: the same bytes have the same id. Durable once
+  // returned (Dagda: persisted). An object no register names may be collected.
+  virtual std::string put(std::string_view bytes) = 0;
+  // The bytes of the object `id` names; none when the store holds no such object.
+  virtual std::optional<std::string> get(std::string_view id) = 0;
+  virtual std::size_t max_bytes() const = 0;
+};
+
+// One write in a commit: a put naming the objects it keeps alive, or a remove.
+struct RegisterOp {
+  enum class Kind { put, remove };
+  Kind kind = Kind::put;
+  std::string key;
+  std::string value;
+  std::vector<std::string> refs;
+
+  static RegisterOp put(std::string key, std::string value, std::vector<std::string> refs) {
+    return {Kind::put, std::move(key), std::move(value), std::move(refs)};
+  }
+  static RegisterOp remove(std::string key) { return {Kind::remove, std::move(key), {}, {}}; }
+};
+
+// The host's register space: keys to values, merged across nodes by time, so a register that was removed can come
+// back. Reads are of this node's view.
+class Registers {
+ public:
+  virtual ~Registers() = default;
+  // The ops, all or none.
+  virtual void commit(std::vector<RegisterOp> ops) = 0;
+  // The register's value; none when the key holds nothing live.
+  virtual std::optional<std::string> read(std::string_view key) = 0;
+  // Every live register under the prefix, in key order.
+  virtual std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) = 0;
+  // Calls `notice`, on a thread of the store's, after this node's view of the space has moved; until unwatch(). The
+  // notice says only that something may have changed.
+  virtual std::size_t watch(std::function<void()> notice) = 0;
+  virtual void unwatch(std::size_t token) = 0;
+};
+
+// A writer's lease by name (design 4: `fintan/{index}/{shard}`), Dagda's or a host's own.
+class Leases {
+ public:
+  virtual ~Leases() = default;
+  // The lease when this node holds it or has just taken it; none while another holds it.
+  virtual std::optional<index::WriterLease> acquire(std::string_view name) = 0;
+  // Whether `mine` still stands against the record as this node holds it.
+  virtual bool stands(std::string_view name, const index::WriterLease& mine) = 0;
+  // Lets the lease go, when `mine` still stands; otherwise nothing.
+  virtual void release(std::string_view name, const index::WriterLease& mine) = 0;
+};
+
+}  // namespace fintan::store

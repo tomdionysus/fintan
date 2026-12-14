@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-14: step 3, part 3b, the store's ports
+
+`fintan/store/store.h`: `Objects` (put by content, get, the object bound), `Registers`
+(commit all or none, read, list by prefix in key order, watch) and `Leases` (acquire,
+stands, release), synchronous, `store::Unavailable` when the store gives no answer. The fake
+(`fintan/test/fake_store.h`): one `FakeCluster` every `FakeNode` sees, refusals, a commit
+that lands and then reports no answer, and `take_over` at epoch + 1. The contract
+(`fintan/test/store_contract.h`) is run against the fake now and Dagda's adapter in 3d. The
+fake is test code, written with its tests rather than seen red first. Green, 127 of 127 on
+corvus-venus.
+
 ## 2026-12-14: step 3, part 3a, the manifest and the delete bitmap
 
 `fintan/index/manifest.h`, pure domain: the writer's lease value (holder, epoch, claim time)

@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: design step 8 (section 9), `fintand`'s document store, change log and root; compaction is left. Steps 1
+Now: design step 8 (section 9), `fintand`'s document store, change log and root; done but compaction, which waits for Dagda 0.9.0. Next is step 9, the API. Steps 1
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
@@ -30,8 +30,8 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   the store is single-threaded.
 - Done (COMPLETED), part 8c: the root, `tools/fintand.cpp`, and `server/settings.h` (design
   9.1, "The root").
-- Next, step 8's end: compaction (design 9.1), then step 9, the Elasticsearch API, whose
-  JSON reader gives the root its decoder. Forwarding writes to the owner may wait for step 9
+- Compaction waits for Dagda 0.9.0 (Decisions). Next: step 9, the Elasticsearch API
+  (design 9), whose JSON reader gives the root its decoder. Forwarding writes to the owner may wait for step 9
   or 11; until then a write is made on the owner.
 - Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
   settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).
@@ -63,6 +63,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Compaction waits for Dagda 0.9.0 (2026-12-14). It is safe only when the owner is caught up
+  with a majority; Dagda 0.8.5's `caught_up` on a register space asks to cover every active
+  holder, which a cut-off owner, once its roster has dropped its peers, meets alone. Without
+  compaction only the log and superseded keys grow, so nothing is wrong meanwhile; step 9
+  goes first.
 - fintand's document store only adds keys (2026-12-14, design 9.1). An owner cut off from its
   peers believes its lease stands until it hears of the takeover, and its writes, even
   unacknowledged ones, arrive when the views meet; Dagda folds a register by (stamp, node),

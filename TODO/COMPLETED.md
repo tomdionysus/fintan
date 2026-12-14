@@ -2,6 +2,14 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1c-iii (first half), sort, cursor and window
+
+`fintan/query/search.h`: a search request as a value (query, sort keys, from, size, an
+optional `search_after` cursor). The reference index orders by its keys then the id, gives
+each hit its sort values, pages after a cursor, and bounds the window at 10,000; the
+1c-i `search(query, from, size)` is now a request with no keys. Red on a stub, 6 of 6
+failing; green, 86 of 86 on corvus-jupiter.
+
 ## 2026-12-14: step 1, part 1c-ii, the reference index: the rest of the queries
 
 `fintan/query/term_match`: Lucene's wildcard, a bounded regexp compiled to an automaton

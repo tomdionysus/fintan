@@ -31,17 +31,13 @@ it). Next, in order:
      idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
      Done (COMPLETED).
    - 1c-ii: done (COMPLETED).
-   - 1c-iii (next): sort by number, time or keyword fields then id, `search_after` cursor, a
-     bound on the window; aggregations terms, histogram, date histogram, stats, each
-     bounded in buckets. Shape to start from: a `fintan/query/search.h` value (`Request`:
-     query, sort keys {field or score, ascending, missing first or last}, from, size,
-     optional `search_after` values, aggregations by name); the reference's `search` takes
-     it and returns hits with their sort values, so the cursor is the last hit's values.
-     Bounds as Elasticsearch: from + size at most 10,000 (index.max_result_window), at most
-     65,536 buckets (search.max_buckets). A multi-valued field sorts by its least value
-     ascending and greatest descending (Elasticsearch's default mode). Keep the 1c-i
-     `search(query, from, size)` as the score-sorted shortcut or fold it into the request.
-     Tests first, red on stubs, then green, then COMPLETED and this list.
+   - 1c-iii, in two parts. Sort, cursor and window: done (COMPLETED). Next, the
+     aggregations: terms, histogram, date histogram (fixed interval in milliseconds) and
+     stats, on number, time and keyword fields, over the hits a request's query matches
+     (not its window), each bounded at 65,536 buckets (Elasticsearch's search.max_buckets),
+     a terms aggregation by its size (most documents first, then the term). Add them to
+     `query::Request` (`fintan/query/search.h`) as named aggregations and their results to
+     `reference::Results`. Tests first, red on stubs, then green, COMPLETED and this list.
 
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
@@ -76,6 +72,13 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Sorting (2026-12-14), as Elasticsearch: every order ends with the id, ascending, so it is
+  total and a cursor (`search_after`: the last hit's sort values and id) is exact; with no
+  keys the score orders, descending, and is the sort value. A document with several values
+  sorts by its least ascending and its greatest descending; a missing value sorts last
+  either way unless asked first. A keyword sorts by its indexed (folded) term; a text field
+  cannot be sorted; a field the schema lacks sorts as missing. from + size is at most
+  10,000; a cursor takes no from and a size at most 10,000.
 - Multi-term queries (2026-12-14): prefix, wildcard, regexp and fuzzy score 1, as
   Elasticsearch's constant_score rewrite (Elasticsearch blends fuzzy scores; Fintan does
   not, for now); range, exists and ids score 1 too. A keyword field that folds folds a

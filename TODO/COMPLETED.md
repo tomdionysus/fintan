@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-14: step 3, part 3a, the manifest and the delete bitmap
+
+`fintan/index/manifest.h`, pure domain: the writer's lease value (holder, epoch, claim time)
+and Dagda's lease order (`stands_over`); the manifest (its lease, the schema version, a
+generation, the host's opaque cursor, and per live segment its object id, its delete bitmap
+id, document and deleted counts and field statistics) and its sealed codec ("FNTM", format
+1, CRC-32C); `refs` for the collector; the register key `{index}/{shard}/{epoch:020}/{holder
+hex}`, which lists in epoch order; `standing`, the manifest whose lease stands over every
+other's; and the delete bitmap object ("FNTD"). Tests first, red 0 of 10 on stubs, then
+green. Fuzz targets in `fintan/fuzz/manifest_fuzz.cpp`: `manifest`, `manifest_sealed` and
+`deletes_sealed`, each throwing only `FormatError` and round-tripping what it decodes. Green,
+121 of 121 on corvus-venus; libFuzzer from the eight seeds, 180 s on two workers, the corpus
+grew to 250, no finding.
+
 ## 2026-12-14: the design checks before step 3
 
 From Dagda's guide (Leases): epochs never go back, but two nodes can take a free lease at

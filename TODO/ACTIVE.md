@@ -28,11 +28,8 @@ Next, in order:
      (`fintan/fuzz/`), which closed step 2.
 2. Next, design step 3 (section 8): manifests, the writer lease, flushes, deletes and the
    host cursor; one shard on Dagda. In four slices, each red then green and committed:
-   - 3a, the manifest and the delete bitmap, pure domain in `fintan/index/`: the writer's
-     lease value (holder, epoch, claim time) and the lease order; a manifest (its lease,
-     live segments by object id with their delete bitmap ids, document counts and field
-     statistics, the host cursor as opaque bytes) and its codec; choosing the standing
-     manifest of a shard's registers; the manifest decoder's fuzz target (design 7).
+   - 3a, the manifest and the delete bitmap: done (COMPLETED). `fintan/index/manifest.h`
+     holds the format, the lease order, the register key and the standing choice.
    - 3b, the store port, `fintan/store/`: objects (put, get), a register space (commit
      with refs, get, list by prefix, watch) and the lease (acquire, standing, release), as
      one interface or a few by what the writer and reader each take; a fake in memory with

@@ -29,11 +29,15 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and
   the store is single-threaded.
 - Next, part 8c, the root in `tools/fintand.cpp`, modelled on Anghammarad's
-  `~/devroot/anghammarad/tools/anghammarad_node.cpp` (read lines 1 to 140 so far): Dannan's
-  `supervise::ProgramSpec` (name, prefix, version, default_config, settings, configure),
-  `spec.prepare` making `dagda::Node(built.context(), options, dagda::Node::OpenLater{})`,
-  `serve` making components and `program.on_stop` stopping them in reverse; read the rest of
-  that file (how it opens the store and runs) and `anghammarad/node/settings.cpp` (`store_options`).
+  `~/devroot/anghammarad/tools/anghammarad_node.cpp` (read whole): Dannan's
+  `supervise::ProgramSpec` (`dannan/supervise/node_program.h` 37 to 60: name, prefix, version,
+  default_config, settings, configure, prepare), `spec.prepare` making
+  `dagda::Node(built.context(), options, dagda::Node::OpenLater{})`, `serve` making components,
+  `program.on_stop` stopping them in reverse, `program.on_drain`, and at its end
+  `store->open_store(); store->context().require_version(dagda::context_version);`; `main`
+  returns `run_node_program(argc, argv, spec, serve)`. Still to read:
+  `anghammarad/node/settings.cpp` (`store_options`, `require_node`) and docs/host-guide.md
+  "Linking" (opening register spaces, `DagdaRegisters`, `DagdaLeases`, the thread rule).
   fintand's root then wires Fintan's Dagda adapters (`fintan/store/dagda_store.h`) over the
   spaces `fintand.indexes` and `fintand.documents` and a lease scope for owners,
   `OwnerLeases`, `Indexes`, `DocumentStore` (Changed to `Indexes::changed`, Decode from the

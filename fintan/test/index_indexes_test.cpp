@@ -632,3 +632,118 @@ TEST(IndexesSharding, TakesEachShardsLeaseOnItsOwn) {
   EXPECT_EQ(on_a.writers(), 1u);
   EXPECT_EQ(*on_a.committed("mail"), (std::vector<std::string>{"30", "30", "60"}));
 }
+
+namespace {
+
+IndexesBounds splitting_at(std::uint64_t documents, std::size_t batch = 1000, std::size_t pulls = 10) {
+  auto out = within_bounds(256, batch, pulls);
+  out.split_documents = documents;
+  return out;
+}
+
+fintan::index::IndexRecord record_of(FakeNode& node, const std::string& index) { return fintan::index::decode_record(*node.read("/index/" + index)); }
+
+}  // namespace
+
+// A shard past its bound splits in two, and its halves again, until each holds fewer: every answer is the reference
+// index's, the parent's registers go with it, and every shard's cursor is the source's.
+TEST(IndexesSplitting, SplitsAShardPastItsBound) {
+  using fintan::test::differential::differ;
+  using fintan::test::differential::Generator;
+  using fintan::test::differential::Tally;
+  Tally tally;
+  for (std::uint64_t seed = 901; seed < 905; ++seed) {
+    Generator generate(seed);
+    FakeCluster cluster;
+    FakeSource source;
+    FakeNode node(cluster, "n1");
+    Indexes indexes(node, node, node, source, splitting_at(25));
+    ASSERT_TRUE(indexes.create("mail", schema()));
+    fintan::reference::ReferenceIndex reference(schema());
+    for (const auto& document : generate.corpus(120)) {
+      reference.put(document);
+      source.changes["mail"].push_back(Change{document.id, document.version, document});
+    }
+    indexes.changed("mail");
+    for (std::int64_t t = 0; t <= 6000; t += 1000) indexes.tick(t);
+    const auto record = record_of(node, "mail");
+    EXPECT_TRUE(record.splits.empty());
+    EXPECT_GE(record.shards.size(), 3u);
+    EXPECT_EQ(registers_under(cluster, "mail/0/"), 0u);
+    for (const auto& range : record.shards) {
+      EXPECT_NE(range.shard, 0u);
+      ShardReader reader(node, node, ShardName{"mail", range.shard});
+      reader.refresh();
+      EXPECT_LT(reader.search(everything()).total, 25u) << range.shard;
+    }
+    const auto cursors = indexes.committed("mail");
+    ASSERT_TRUE(cursors);
+    for (const auto& cursor : *cursors) EXPECT_EQ(cursor, std::to_string(source.changes["mail"].size()));
+    EXPECT_EQ(indexes.writers(), record.shards.size());
+    const auto search = [&](const query::Request& request) { return *indexes.search("mail", request); };
+    for (int r = 0; r < 40; ++r)
+      differ(tally, reference, search, generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
+  }
+  EXPECT_GT(tally.hits, 4 * 40 / 5) << tally.refused << " refused";
+}
+
+// While a split is built, readers and committed see the parent alone, and nothing searchable or committed goes back.
+TEST(IndexesSplitting, KeepsAnsweringWhileAShardSplits) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source, splitting_at(40, 10, 1));
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  for (int i = 0; i < 60; ++i) source.put("mail", "m" + std::to_string(i));
+  indexes.changed("mail");
+  std::size_t searchable = 0;
+  std::size_t built = 0;  // ticks seen with a split building
+  for (std::int64_t t = 0; t <= 20000; t += 1000) {
+    indexes.tick(t);
+    const auto record = record_of(node, "mail");
+    const auto total = indexes.search("mail", everything())->total;
+    EXPECT_GE(total, searchable) << t;
+    searchable = total;
+    if (record.splits.empty()) continue;
+    ++built;
+    EXPECT_EQ(record.shards.size(), 1u);
+    EXPECT_EQ(indexes.committed("mail")->size(), 1u);
+    EXPECT_EQ(indexes.writers(), 1u);
+  }
+  EXPECT_GE(built, 2u);
+  const auto record = record_of(node, "mail");
+  EXPECT_EQ(record.shards.size(), 2u);
+  EXPECT_EQ(record.shards[0].shard, 1u);
+  EXPECT_EQ(record.shards[1].shard, 2u);
+  EXPECT_EQ(*indexes.committed("mail"), (std::vector<std::string>{"60", "60"}));
+  EXPECT_EQ(searchable, 60u);
+  EXPECT_EQ(registers_under(cluster, "mail/0/"), 0u);
+}
+
+// A split whose child's lease is lost is let go; the parent's writer removes it, its children's registers too, and splits
+// again under numbers never used.
+TEST(IndexesSplitting, ALostChildLeaseAbandonsTheSplit) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source, splitting_at(40, 10, 1));
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  for (int i = 0; i < 60; ++i) source.put("mail", "m" + std::to_string(i));
+  indexes.changed("mail");
+  std::int64_t t = 0;
+  for (; t <= 20000 && record_of(node, "mail").splits.empty(); t += 1000) indexes.tick(t);
+  ASSERT_EQ(record_of(node, "mail").splits.size(), 1u);
+  cluster.take_over("fintan/mail/1", "n2");
+  for (; t <= 40000; t += 1000) indexes.tick(t);
+  const auto record = record_of(node, "mail");
+  EXPECT_TRUE(record.splits.empty());
+  ASSERT_EQ(record.shards.size(), 2u);
+  EXPECT_EQ(record.shards[0].shard, 3u);
+  EXPECT_EQ(record.shards[1].shard, 4u);
+  EXPECT_EQ(record.next_shard, 5u);
+  EXPECT_EQ(registers_under(cluster, "mail/0/"), 0u);
+  EXPECT_EQ(registers_under(cluster, "mail/1/"), 0u);
+  EXPECT_EQ(registers_under(cluster, "mail/2/"), 0u);
+  EXPECT_EQ(*indexes.committed("mail"), (std::vector<std::string>{"60", "60"}));
+  EXPECT_EQ(indexes.search("mail", everything())->total, 60u);
+}

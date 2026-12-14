@@ -24,7 +24,11 @@
 // The bytes: "FNTR", u16 format 1, the schema's own sealed bytes (fintan/schema/codec.h), varint the incarnation, varint
 // the next shard number,
 // varint the count of shards, then per shard varint its number and u64 the first and last hashes of its range, little
-// endian; the whole sealed with a CRC-32C.
+// endian; varint the count of splits, then per split varint the parent's number and each child's number, first and last
+// hashes, the lower half first; the whole sealed with a CRC-32C.
+//
+// A split is building: its children are written beside their parent, which serves until the record switches to them.
+// Readers and the host's acknowledgement pass the children over until then.
 
 namespace fintan::index {
 
@@ -39,6 +43,14 @@ struct ShardRange {
   bool operator==(const ShardRange&) const = default;
 };
 
+// A shard's children while they are built: the lower and upper halves of its range, numbered afresh.
+struct Split {
+  std::uint32_t parent = 0;
+  ShardRange low;
+  ShardRange high;
+  bool operator==(const Split&) const = default;
+};
+
 struct IndexRecord {
   schema::Schema schema;
   // Which creation of the name this is, from 1: a drop and a create make the next, so a writer of an earlier one, whose
@@ -46,6 +58,7 @@ struct IndexRecord {
   std::uint64_t incarnation = 1;
   std::uint32_t next_shard = 1;    // greater than every shard's number
   std::vector<ShardRange> shards;  // by range, ascending
+  std::vector<Split> splits;       // by parent, ascending; at most one per shard
   bool operator==(const IndexRecord&) const = default;
 };
 
@@ -60,11 +73,16 @@ std::uint64_t id_hash(std::string_view id);
 // The place in record.shards of the shard holding the hash.
 std::size_t shard_holding(const IndexRecord& record, std::uint64_t hash);
 
+// The parent's halves, numbered `low` and `high`: the lower [first, middle], the upper the rest. Throws
+// std::invalid_argument for a range of one hash.
+Split split_of(const ShardRange& parent, std::uint32_t low, std::uint32_t high);
+
 std::string encode_record(const IndexRecord& record);
 
 // Throws segment::FormatError for bytes not a record, the schema's included, or shards that do not cover every hash in
 // order once each, number a shard twice or at next_shard or past it, or count none or past kMaxShards, or an
-// incarnation of 0.
+// incarnation of 0; or a split whose parent is not a shard, or split twice, or whose children are not its range's
+// halves, low then high, each of at least one hash, or are numbered as any other shard or at next_shard or past it.
 IndexRecord decode_record(std::string_view bytes);
 
 }  // namespace fintan::index

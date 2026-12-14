@@ -36,6 +36,12 @@ std::uint64_t decode_tombstone(std::string_view bytes) {
   return incarnation;
 }
 
+std::uint64_t live_documents(const Manifest& manifest) {
+  std::uint64_t live = 0;
+  for (const auto& segment : manifest.segments) live += segment.documents - segment.deleted;
+  return live;
+}
+
 std::string index_lease(std::string_view name) { return "fintan/" + std::string(name); }
 
 // Every register of the index's shards.
@@ -184,7 +190,7 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     try {
       ShardWriter writer(_objects, _registers, _leases, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush, _bounds.merge);
       auto cursor = writer.manifest().cursor;
-      _writing.emplace(std::move(key), Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms});
+      _writing.emplace(std::move(key), Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms, std::nullopt});
     } catch (const LostLease&) {
       continue;
     } catch (...) {
@@ -194,7 +200,172 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
   }
 }
 
-void Indexes::let_go(const WriterKey& key, Writing& writing) { _leases.release(lease_name(key.first, key.second), writing.lease); }
+void Indexes::let_go(const WriterKey& key, Writing& writing) {
+  if (writing.splitting) abandon_split(key.first, writing);
+  _leases.release(lease_name(key.first, key.second), writing.lease);
+}
+
+void Indexes::abandon_split(const std::string& name, Writing& writing) {
+  for (auto* child : {&writing.splitting->low, &writing.splitting->high}) {
+    try {
+      _leases.release(lease_name(name, child->range.shard), child->lease);
+    } catch (const store::Unavailable&) {
+      // the lease passes on after its absence window
+    }
+  }
+  writing.splitting.reset();
+}
+
+void Indexes::pull_child(const std::string& name, Child& child, std::int64_t now_ms) {
+  child.caught_up = false;
+  for (std::size_t pull = 0; pull < _bounds.pulls; ++pull) {
+    auto changes = _source.changes_since(name, child.cursor, _bounds.batch);
+    for (auto& change : changes.changes) {
+      if (!holds(child.range, change.id)) continue;
+      if (!change.document) {
+        child.writer.remove(change.id, change.version, now_ms);
+        continue;
+      }
+      try {
+        child.writer.put(*change.document, now_ms);
+      } catch (const std::invalid_argument&) {
+        // refused, and reported, as the parent met it
+      }
+    }
+    child.cursor = std::move(changes.next);
+    if (child.writer.due(now_ms)) child.writer.flush(child.cursor);
+    if (changes.changes.size() < _bounds.batch) {
+      child.caught_up = true;
+      return;
+    }
+  }
+}
+
+bool Indexes::tick_split(const WriterKey& key, Writing& writing, std::int64_t now_ms) {
+  const auto& name = key.first;
+  const auto shard = key.second;
+  // The record as it stands, if still this writer's incarnation.
+  const auto current = [&]() -> std::optional<IndexRecord> {
+    const auto bytes = _registers.read(record_key(name));
+    if (!bytes) return std::nullopt;
+    auto now = decode_record(*bytes);
+    if (now.incarnation != writing.incarnation) return std::nullopt;
+    return now;
+  };
+  const auto split_at = [&](IndexRecord& now) {
+    return std::find_if(now.splits.begin(), now.splits.end(), [&](const Split& split) { return split.parent == shard; });
+  };
+  if (!writing.splitting) {
+    auto now = current();
+    if (!now) return true;
+    if (split_at(*now) != now->splits.end()) {  // an earlier writer's, abandoned: removed, children's registers and all
+      change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+        auto latest = current();
+        if (!latest) return std::nullopt;
+        const auto at = split_at(*latest);
+        if (at == latest->splits.end()) return std::nullopt;
+        std::vector<store::RegisterOp> ops;
+        for (const auto child : {at->low.shard, at->high.shard})
+          for (auto& [k, v] : _registers.list(shard_prefix(name, child))) ops.push_back(store::RegisterOp::remove(std::move(k)));
+        latest->splits.erase(at);
+        ops.push_back(store::RegisterOp::put(record_key(name), encode_record(*latest), {}));
+        return ops;
+      });
+      return true;
+    }
+    if (_bounds.split_documents == 0 || writing.range.first == writing.range.last) return true;
+    if (live_documents(writing.writer.manifest()) < _bounds.split_documents) return true;
+    std::optional<Split> chosen;
+    std::vector<std::pair<std::string, WriterLease>> taken;  // each child's lease, by its name
+    try {
+      change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+        auto latest = current();
+        if (!latest || std::find(latest->shards.begin(), latest->shards.end(), writing.range) == latest->shards.end()) return std::nullopt;
+        const auto split = split_of(writing.range, latest->next_shard, latest->next_shard + 1);
+        for (const auto child : {split.low.shard, split.high.shard}) {
+          auto at = lease_name(name, child);
+          const auto lease = _leases.acquire(at);
+          if (!lease) return std::nullopt;
+          taken.emplace_back(std::move(at), *lease);
+        }
+        latest->next_shard += 2;
+        latest->splits.push_back(split);
+        std::sort(latest->splits.begin(), latest->splits.end(), [](const Split& a, const Split& b) { return a.parent < b.parent; });
+        chosen = split;
+        return std::vector<store::RegisterOp>{store::RegisterOp::put(record_key(name), encode_record(*latest), {})};
+      });
+      if (!chosen) throw store::Unavailable("a split's children's leases are held");
+      const auto schema = decode_record(writing.record).schema;
+      const auto child = [&](const ShardRange& range, const WriterLease& lease) {
+        return Child{range, lease,
+                     ShardWriter(_objects, _registers, _leases, lease_name(name, range.shard), lease, schema, ShardName{name, range.shard}, _bounds.flush,
+                                 _bounds.merge),
+                     "", false};
+      };
+      writing.splitting.emplace(Splitting{child(chosen->low, taken[0].second), child(chosen->high, taken[1].second)});
+    } catch (...) {
+      for (const auto& [at, lease] : taken) {
+        try {
+          _leases.release(at, lease);
+        } catch (const store::Unavailable&) {
+          // the lease passes on after its absence window
+        }
+      }
+      if (!chosen) return true;  // tried again at a later tick
+      throw;
+    }
+  }
+  auto& split = *writing.splitting;
+  try {
+    pull_child(name, split.low, now_ms);
+    pull_child(name, split.high, now_ms);
+    if (!split.low.caught_up || !split.high.caught_up) return true;
+    split.low.writer.flush(split.low.cursor);  // each child's manifest stands with its cursor, past the parent's
+    split.high.writer.flush(split.high.cursor);
+  } catch (const LostLease&) {
+    abandon_split(name, writing);
+    return true;
+  }
+  bool parent_lost = false;
+  std::string switched_to;
+  change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+    if (!_leases.stands(lease_name(name, shard), writing.lease)) {
+      parent_lost = true;
+      return std::nullopt;
+    }
+    auto latest = current();
+    if (!latest) return std::nullopt;
+    const auto at = split_at(*latest);
+    if (at == latest->splits.end() || at->low != split.low.range || at->high != split.high.range) return std::nullopt;
+    for (const auto* child : {&split.low, &split.high})
+      if (!_leases.stands(lease_name(name, child->range.shard), child->lease)) return std::nullopt;
+    auto parent = std::find(latest->shards.begin(), latest->shards.end(), writing.range);
+    if (parent == latest->shards.end()) return std::nullopt;
+    latest->splits.erase(at);
+    *parent = split.high.range;
+    latest->shards.insert(parent, split.low.range);
+    std::vector<store::RegisterOp> ops;
+    for (auto& [k, v] : _registers.list(shard_prefix(name, shard))) ops.push_back(store::RegisterOp::remove(std::move(k)));
+    switched_to = encode_record(*latest);
+    ops.push_back(store::RegisterOp::put(record_key(name), switched_to, {}));
+    return ops;
+  });
+  if (switched_to.empty()) {
+    abandon_split(name, writing);
+    if (parent_lost) throw LostLease("index \"" + name + "\": shard " + std::to_string(shard) + "'s lease was lost while it split");
+    return true;
+  }
+  for (auto* child : {&split.low, &split.high})
+    _writing.emplace(WriterKey{name, child->range.shard}, Writing{switched_to, writing.incarnation, child->range, child->lease, std::move(child->writer),
+                                                                  std::move(child->cursor), true, now_ms, std::nullopt});
+  writing.splitting.reset();
+  try {
+    _leases.release(lease_name(name, shard), writing.lease);
+  } catch (const store::Unavailable&) {
+    // the lease passes on after its absence window
+  }
+  return false;
+}
 
 bool Indexes::still_writes(const std::string& name, const Writing& writing) {
   const auto bytes = record(name);
@@ -243,7 +414,8 @@ bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t n
   } else if (writer.merge_due(now_ms)) {
     writer.merge(now_ms);
   }
-  if (!writing.changed && writer.pending() == 0 && now_ms - writing.active_ms >= _bounds.idle_ms) {
+  if (!tick_split(key, writing, now_ms)) return false;  // switched to its children
+  if (!writing.splitting && !writing.changed && writer.pending() == 0 && now_ms - writing.active_ms >= _bounds.idle_ms) {
     let_go(key, writing);
     return false;
   }
@@ -267,6 +439,7 @@ TickReport Indexes::tick(std::int64_t now_ms) {
     try {
       keep = tick_writer(at->first, at->second, now_ms, report);
     } catch (const LostLease&) {
+      if (at->second.splitting) abandon_split(at->first.first, at->second);
       keep = false;  // another writer holds the index: its lease is not this node's to release
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(at->first.first);

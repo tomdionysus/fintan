@@ -79,7 +79,7 @@ TEST(IndexRecord, RoundTripsItsBytes) {
     const auto record = make_record(schema(), shards);
     EXPECT_EQ(decode_record(encode_record(record)), record);
   }
-  IndexRecord split{schema(), 12, 9, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, kLast}}};
+  IndexRecord split{schema(), 12, 11, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, kLast}}, {fintan::index::split_of({7, 100, 5000}, 9, 10)}};
   EXPECT_EQ(decode_record(encode_record(split)), split);
   split.incarnation = 0;  // an incarnation counts from 1
   EXPECT_THROW(decode_record(encode_record(split)), FormatError);
@@ -97,7 +97,7 @@ TEST(IndexRecord, RoundTripsItsBytes) {
 
 TEST(IndexRecord, RefusesShardsThatDoNotCoverEveryHashOnce) {
   const auto refused = [](std::uint32_t next, std::vector<ShardRange> shards) {
-    EXPECT_THROW(decode_record(encode_record(IndexRecord{schema(), 1, next, std::move(shards)})), FormatError);
+    EXPECT_THROW(decode_record(encode_record(IndexRecord{schema(), 1, next, std::move(shards), {}})), FormatError);
   };
   refused(1, {});                                       // none
   refused(2, {{0, 1, kLast}});                          // short of the first hash
@@ -109,4 +109,29 @@ TEST(IndexRecord, RefusesShardsThatDoNotCoverEveryHashOnce) {
   refused(3, {{1, 0, 10}, {1, 11, kLast}});             // a number twice
   refused(1, {{0, 0, 10}, {1, 11, kLast}});             // a number at the next
   refused(5, {{0, 0, 10}, {7, 11, kLast}});             // a number past it
+}
+
+TEST(IndexRecord, SplitsAShardIntoItsHalves) {
+  const auto split = fintan::index::split_of({3, 10, 20}, 5, 6);
+  EXPECT_EQ(split, (fintan::index::Split{3, {5, 10, 15}, {6, 16, 20}}));
+  EXPECT_EQ(fintan::index::split_of({0, 0, kLast}, 1, 2).high, (ShardRange{2, kLast / 2 + 1, kLast}));
+  EXPECT_EQ(fintan::index::split_of({0, 7, 8}, 1, 2).low, (ShardRange{1, 7, 7}));
+  EXPECT_THROW(fintan::index::split_of({0, 7, 7}, 1, 2), std::invalid_argument);
+}
+
+TEST(IndexRecord, RefusesSplitsNotOfItsShards) {
+  const std::vector<ShardRange> shards{{0, 0, 99}, {1, 100, kLast}};
+  const auto refused = [&](std::uint32_t next, std::vector<fintan::index::Split> splits) {
+    EXPECT_THROW(decode_record(encode_record(IndexRecord{schema(), 1, next, shards, std::move(splits)})), FormatError);
+  };
+  const auto good = fintan::index::split_of(shards[0], 2, 3);
+  EXPECT_NO_THROW(decode_record(encode_record(IndexRecord{schema(), 1, 4, shards, {good}})));
+  refused(4, {fintan::index::split_of({7, 0, 99}, 2, 3)});                                           // of no shard
+  refused(6, {good, fintan::index::split_of(shards[0], 4, 5)});                                      // a shard split twice
+  refused(6, {fintan::index::split_of(shards[1], 4, 5), good});                                      // out of order
+  refused(4, {fintan::index::Split{0, {2, 0, 40}, {3, 41, 99}}});                                    // not halves
+  refused(4, {fintan::index::Split{0, {2, 50, 99}, {3, 0, 49}}});                                    // high before low
+  refused(3, {fintan::index::split_of(shards[0], 1, 2)});                                            // a child numbered as a shard
+  refused(3, {fintan::index::split_of(shards[0], 2, 3)});                                            // a child at the next number
+  refused(4, {fintan::index::split_of(shards[0], 2, 3), fintan::index::split_of(shards[1], 2, 3)});  // children numbered twice
 }

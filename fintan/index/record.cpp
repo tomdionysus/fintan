@@ -37,7 +37,7 @@ void check(bool ok, const char* what) {
 
 IndexRecord make_record(schema::Schema schema, std::size_t shards) {
   if (shards == 0 || shards > kMaxShards) throw std::invalid_argument("an index holds 1 to " + std::to_string(kMaxShards) + " shards");
-  IndexRecord record{std::move(schema), 1, static_cast<std::uint32_t>(shards), {}};
+  IndexRecord record{std::move(schema), 1, static_cast<std::uint32_t>(shards), {}, {}};
   const std::uint64_t step = kLastHash / shards;
   for (std::size_t i = 0; i < shards; ++i) {
     const std::uint64_t first = step * i;
@@ -67,6 +67,12 @@ std::size_t shard_holding(const IndexRecord& record, std::uint64_t hash) {
   return static_cast<std::size_t>(at - record.shards.begin());
 }
 
+Split split_of(const ShardRange& parent, std::uint32_t low, std::uint32_t high) {
+  if (parent.first >= parent.last) throw std::invalid_argument("a shard of one hash does not split");
+  const std::uint64_t middle = parent.first + (parent.last - parent.first) / 2;
+  return Split{parent.shard, ShardRange{low, parent.first, middle}, ShardRange{high, middle + 1, parent.last}};
+}
+
 std::string encode_record(const IndexRecord& record) {
   ByteWriter out;
   out.raw(kMagic);
@@ -79,6 +85,15 @@ std::string encode_record(const IndexRecord& record) {
     out.varint(range.shard);
     out.u64(range.first);
     out.u64(range.last);
+  }
+  out.varint(record.splits.size());
+  for (const auto& split : record.splits) {
+    out.varint(split.parent);
+    for (const auto* child : {&split.low, &split.high}) {
+      out.varint(child->shard);
+      out.u64(child->first);
+      out.u64(child->last);
+    }
   }
   out.u32(segment::crc32c(out.out()));
   return out.take();
@@ -98,7 +113,7 @@ IndexRecord decode_record(std::string_view bytes) {
   const auto next_shard = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
   const auto count = in.count(kMaxShards);
   check(count > 0, "no shards");
-  IndexRecord record{std::move(schema), incarnation, next_shard, {}};
+  IndexRecord record{std::move(schema), incarnation, next_shard, {}, {}};
   std::set<std::uint32_t> numbers;
   std::uint64_t expected = 0;
   for (std::uint64_t i = 0; i < count; ++i) {
@@ -114,6 +129,23 @@ IndexRecord decode_record(std::string_view bytes) {
     record.shards.push_back(range);
   }
   check(record.shards.back().last == kLastHash, "shards short of the last hash");
+  const auto splits = in.count(kMaxShards);
+  for (std::uint64_t i = 0; i < splits; ++i) {
+    Split split;
+    split.parent = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+    for (auto* child : {&split.low, &split.high}) {
+      child->shard = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+      child->first = in.u64();
+      child->last = in.u64();
+      check(child->shard < next_shard, "a child numbered at or past the next");
+      check(numbers.insert(child->shard).second, "a child numbered as another shard");
+    }
+    check(i == 0 || record.splits.back().parent < split.parent, "splits out of order, or a shard split twice");
+    const auto parent = std::find_if(record.shards.begin(), record.shards.end(), [&](const ShardRange& range) { return range.shard == split.parent; });
+    check(parent != record.shards.end(), "a split of no shard");
+    check(parent->first < parent->last && split == split_of(*parent, split.low.shard, split.high.shard), "a split's children not its halves");
+    record.splits.push_back(split);
+  }
   in.expect_done();
   return record;
 }

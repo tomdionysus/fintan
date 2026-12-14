@@ -35,7 +35,7 @@ Next, in order:
    - 5d, writers on demand: done (COMPLETED). Step 5 is done; Anghammarad's wait on
      steps 1 to 5 is over (told on the board).
 
-3. Now, design step 6 (section 8): shards, splits and scatter-gather queries (design 4).
+3. Design step 6 (section 8), done: shards, splits and scatter-gather queries (design 4).
    `segment::search` is exact over any set of parts, so a search over many shards is one
    search over every shard's parts: global BM25 statistics, exact terms counts and stats
    summed in id order come for free. Scatter-gather between nodes is the server's step 11.
@@ -47,22 +47,14 @@ Next, in order:
    - 6b, a record's changes under the index's lease, and its incarnation: done
      (COMPLETED). It fixed a writer of an index dropped and made again alike between two
      ticks, which carried on and committed its old documents into the new index.
-   - 6c, splits, next. A shard past `IndexesBounds::split_documents` (live documents in
-     its manifest) is split by its writer's node. That node takes the two children's
-     leases (shard numbers `next_shard` and the one after it, the halves of the range).
-     Under the index's lease, it records them in the record as the parent's children,
-     building, which readers and `committed` pass over. Each tick, after the parent's own
-     work, the node pulls the children from "" and flushes them when due. When both reach a
-     short batch, it flushes them and, under the index's lease, switches the record to the
-     children, removing the parent's registers in the same commit. The children have then
-     pulled at least as far as anything the parent committed, so nothing is lost and no
-     cursor is compared. Writers keep going across the record's change (`still_writes`:
-     the same incarnation and their own range). A node that loses any of the three leases
-     abandons the split. The next writer of the parent removes the children from the record
-     and their registers, then starts again. The record format 1 gains the building
-     children in place (unreleased).
-   Then step 7 (status,
-   measurements: index documents, segments and lag per design 6; `docs/`), then the server,
+   - 6c, splits: done (COMPLETED). A shard past `IndexesBounds::split_documents` live
+     documents splits in two behind its parent and replaces it once both halves are caught
+     up. Step 6 is done.
+4. Now, design step 7 (status, measurements: index documents, segments and lag per design
+   6; `docs/`). Known gap to close first or within it: a record not of its format makes
+   `open_writers` throw FormatError out of `tick`; it should be reported per index, as
+   Unavailable is, and the tick go on.
+5. Then the server,
    steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
    `DocumentSource`).
 
@@ -90,6 +82,21 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Splits are built beside their parent, by its writer's node (2026-12-14). The node takes
+  both children's leases and, under the index's lease, records the split (the parent and
+  its two halves, numbered `next_shard` and the one after) in the record, which readers
+  and `committed` pass over. Each tick, after the parent's own work, the children pull from
+  the source's first change; once both pull short of a batch in one tick, they are flushed
+  and, under the index's lease, the record swaps the parent for them and the parent's
+  registers go in the same commit. Their cursors are then at least the parent's, so
+  `committed` never goes back and no cursor is compared. Building after the parent in the
+  same tick is what makes that hold, so a split's state lives in the parent's writer
+  rather than in writers of its own. A lost child lease abandons the split; the parent's
+  next writer removes it and its children's registers, and splits again under new numbers
+  (numbers are never reused, so a stale builder fails its switch). The cost is a full
+  rebuild of the parent's documents from the source, which the host's compacted log makes
+  a walk of its documents. Record format 1 changed in place (unreleased).
 
 - A record changes under the index's lease, and counts its incarnations (2026-12-14). The
   store's registers merge by time, without compare-and-set, so a record two nodes change

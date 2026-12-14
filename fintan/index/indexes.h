@@ -61,9 +61,10 @@ struct IndexesBounds {
   std::size_t readers = 256;  // the most indexes held open for search at once; at least 1
   FlushBounds flush;
   MergePolicy merge;
-  std::int64_t idle_ms = 60000;  // a writer with nothing pending, and none pulled or flushed for this long, lets go
-  std::size_t batch = 1000;      // the most changes one pull asks for; at least 1
-  std::size_t pulls = 10;        // the most pulls one index takes in one tick, so one index cannot hold a tick; at least 1
+  std::int64_t idle_ms = 60000;             // a writer with nothing pending, and none pulled or flushed for this long, lets go
+  std::size_t batch = 1000;                 // the most changes one pull asks for; at least 1
+  std::size_t pulls = 10;                   // the most pulls one index takes in one tick, so one index cannot hold a tick; at least 1
+  std::uint64_t split_documents = 1000000;  // a shard holding this many live documents splits in two; 0 never splits
 };
 
 // A document the index's schema refuses: the writer passes it, and the tick says so.
@@ -116,8 +117,11 @@ class Indexes {
   // Throws as create does.
   void changed(std::string_view name);
 
-  // Opens writers for the indexes changed, pulls, flushes, merges, and lets idle writers go; `now_ms` is the host's
-  // clock. A writer whose lease is lost, or whose index's record changes (dropped, or created again), is let go.
+  // Opens writers for the indexes changed, pulls, flushes, merges, splits shards past split_documents, and lets idle
+  // writers go; `now_ms` is the host's clock. A writer whose lease is lost, or whose index's record changes (dropped, or
+  // created again), is let go. A split's two children are written beside their parent, each from the source's first
+  // change, and replace it in the record, under the index's lease, once both are caught up in one tick; a split whose
+  // lease is lost is let go, and the parent's next writer removes it and splits again.
   TickReport tick(std::int64_t now_ms);
 
   // The indexes held open for search.
@@ -132,6 +136,20 @@ class Indexes {
     std::list<std::string>::iterator recent;
   };
 
+  // A child of a split while it is built: written beside its parent from the source's first change.
+  struct Child {
+    ShardRange range;
+    WriterLease lease;
+    ShardWriter writer;
+    std::string cursor;
+    bool caught_up = false;  // its last pull was short of a batch
+  };
+
+  struct Splitting {
+    Child low;
+    Child high;
+  };
+
   struct Writing {
     std::string record;  // the record the writer was opened under
     std::uint64_t incarnation = 0;
@@ -141,6 +159,7 @@ class Indexes {
     std::string cursor;          // the source's cursor past every change pulled
     bool changed = true;         // changes may wait at the source
     std::int64_t active_ms = 0;  // when a change was last pulled or flushed
+    std::optional<Splitting> splitting;
   };
 
   // The record's bytes, read under a checked name; none for none.
@@ -158,6 +177,13 @@ class Indexes {
   void let_go(const WriterKey& key, Writing& writing);
   // Whether the index's record is still the writer's: the same incarnation, holding its shard's range.
   bool still_writes(const std::string& name, const Writing& writing);
+  // A split's work after its parent's own, each tick: removing a split of the shard left by an earlier writer, starting
+  // one when the shard is past split_documents, pulling the children, and switching the record to them once both are
+  // caught up in one tick. Answers whether the parent stays (not once switched).
+  bool tick_split(const WriterKey& key, Writing& writing, std::int64_t now_ms);
+  // Pulls one child up to `pulls` batches, flushing when due.
+  void pull_child(const std::string& name, Child& child, std::int64_t now_ms);
+  void abandon_split(const std::string& name, Writing& writing);
 
   store::Objects& _objects;
   store::Registers& _registers;

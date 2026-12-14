@@ -2,6 +2,23 @@
 
 The record, newest first.
 
+## 2026-12-14: step 6, part 6c, splits; step 6 done
+
+- The record gains building splits (`Split{parent, low, high}`, `split_of`), checked at
+  decode: the parent one of the shards, once, in order, the children its halves under
+  fresh numbers. Fuzz sample updated.
+- `IndexesBounds::split_documents` (1,000,000 live documents; 0 never splits). A writer's
+  node splits its shard past it: children's leases, the split recorded under the index's
+  lease, children pulled from "" after the parent each tick, and the record switched to
+  them, the parent's registers removed, once both are caught up. A lost lease abandons
+  it; the parent's next writer removes a stale split and its children's registers.
+- Tests: `IndexRecord.SplitsAShardIntoItsHalves`, `IndexRecord.RefusesSplitsNotOfItsShards`,
+  `IndexesSplitting.SplitsAShardPastItsBound` (differential, 4 seeds, splits of splits),
+  `IndexesSplitting.KeepsAnsweringWhileAShardSplits`,
+  `IndexesSplitting.ALostChildLeaseAbandonsTheSplit`.
+- Red: the 3 Indexes tests failed on a stub, 192 passed. Green on corvus-venus: 195 of
+  195. Fuzz `fintan_fuzz_record`: 1,051,535 runs in 91 s, no finding.
+
 ## 2026-12-14: step 6, part 6b, a record's changes under the index's lease
 
 The index record gained its incarnation (format 1 in place): a drop leaves the tombstone

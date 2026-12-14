@@ -10,6 +10,7 @@
 add_executable(fintan_tests
   analysis_analyser_test.cpp
   analysis_porter2_test.cpp
+  index_indexes_test.cpp
   index_manifest_test.cpp
   index_merge_test.cpp
   index_shard_dagda_test.cpp

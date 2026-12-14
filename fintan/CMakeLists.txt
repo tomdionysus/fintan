@@ -25,6 +25,7 @@ add_custom_command(
 add_library(fintan SHARED
   analysis/analyser.cpp
   analysis/porter2.cpp
+  index/indexes.cpp
   index/manifest.cpp
   index/shard.cpp
   query/term_match.cpp

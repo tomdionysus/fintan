@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 5, part 5c, the index service
+
+`fintan/index/indexes.h`, `Indexes` over one register space: `create` (the record at
+`/index/{name}` with the schema's bytes, and any register left under `{name}/` removed in
+the same commit), `drop` (the record and every register under the name, one commit), `list`,
+`schema`, and `search` through shard readers held within `IndexesBounds::readers`, the least
+recently searched let go first, and a reader let go when its record changes or goes.
+`check_index_name` holds Elasticsearch's rules. Red: six tests on a stub. Green: the full
+suite 170 of 170 on corvus-saturn.
+
 ## 2026-12-14: step 5, part 5b, the schema's bytes
 
 `fintan/schema/codec.h`: `encode` and `decode` a schema, magic "FNTS", format 1, its version

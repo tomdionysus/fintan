@@ -29,16 +29,18 @@ Next, in order:
      by default.
    - 5b, the schema's bytes: done (COMPLETED). `fintan/schema/codec.h`, fuzz target
      `schema`.
-   - 5c, now: `Indexes`, the index service over one register space: create (a record at
-     `/index/{name}`, a key no manifest can take, as names hold no '/'), drop (the record
-     and every register under `{name}/`, so the collector frees the objects), list, and
-     search through readers held within a bound (ten thousand small indexes are not all
-     open).
-   - 5d: writers on demand, through the service: the lease taken when the host hands an
-     index changes and released after an idle period with nothing pending, or a lease the
-     host supplies (the mail host's); flushes and merges run by a `tick(now)` the host's
-     root calls from its own timer (the library names no thread and no clock); catch-up
-     from the host's document source (design 6, `changes_since`) when a writer opens.
+   - 5c, `Indexes`, the index service over one register space: done (COMPLETED).
+     `fintan/index/indexes.h`: create, drop, list, schema, and search through readers
+     held within a bound; one shard per index so far.
+   - 5d, now: writers on demand, through the service: the lease taken when the host hands
+     an index changes and released after an idle period with nothing pending, or a lease
+     the host supplies (the mail host's); flushes and merges run by a `tick(now)` the
+     host's root calls from its own timer (the library names no thread and no clock);
+     catch-up from the host's document source (design 6, `changes_since`) when a writer
+     opens. Also: a writer whose index was dropped must not commit it back. A drop
+     removes the registers, but a writer still running elsewhere commits a manifest
+     after it. Its commit should check the record, or `drop` should take the lease first.
+     Until then, the next `create` clears what such a writer left.
 
 3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
    `fintand`'s root, which wires Dagda's adapter).
@@ -67,6 +69,15 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- The index service (2026-12-14). An index's record at `/index/{name}` holds the schema's
+  own sealed bytes (`fintan/schema/codec.h`) and nothing more: the codec's magic and
+  format number version it, and a record format of its own waits for something else to
+  hold. One shard per index until the split of design 4 is built; the shard count joins
+  the record then. `Indexes` is called by one caller at a time, the host serialising, and
+  refreshes the reader's manifest on each search (a read of this node's view); a reader is
+  let go when its record changes or goes, so a drop and re-create is read afresh. Names
+  follow Elasticsearch's rules, so the server never meets a name the library refused.
 
 - A writer lease's own absence window (2026-12-14). `DagdaLeases` asks Dagda for a 30 s
   window (contract 6) rather than the node's ten minutes, so a lost writer's shards pass on

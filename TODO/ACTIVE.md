@@ -22,6 +22,19 @@ it). Next, in order:
    wins), term, phrase, prefix, wildcard, regexp, fuzzy and range queries with `must`,
    `should` and `must_not`, BM25 or a field sort, a window and a cursor, and terms,
    histogram, date histogram and stats aggregations, each bounded.
+   In three slices, each red then green and committed:
+   - 1c-i: `ReferenceIndex(schema)`: `put(document)` (validated; a version lower than the
+     one held is ignored and reported), `remove(id, version)`, `size()`; queries as a
+     plain value (`fintan/query/query.h`: term, match (the field's analyser applied to the
+     query text, any term), bool with must, should, must_not and minimum_should_match);
+     `search(query, from, size)` gives hits {id, score} by BM25 (Lucene's: k1 1.2, b 0.75,
+     idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
+   - 1c-ii: phrase (positions, slop 0), prefix, wildcard, regexp (a bounded subset of
+     Lucene's syntax), fuzzy (Damerau-Levenshtein, at most 2), range on number and time,
+     exists, ids.
+   - 1c-iii: sort by number, time or keyword fields then id, `search_after` cursor, a
+     bound on the window; aggregations terms, histogram, date histogram, stats, each
+     bounded in buckets.
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 

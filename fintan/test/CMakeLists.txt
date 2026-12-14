@@ -11,6 +11,7 @@ add_executable(fintan_tests
   analysis_analyser_test.cpp
   analysis_porter2_test.cpp
   index_manifest_test.cpp
+  index_shard_test.cpp
   query_term_match_test.cpp
   reference_reference_index_aggregation_test.cpp
   reference_reference_index_sort_test.cpp

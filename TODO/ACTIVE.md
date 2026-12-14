@@ -34,22 +34,12 @@ Next, in order:
      `Registers` and `Leases`, synchronous, `Unavailable` for no answer; the fake in memory
      with faults (`fintan/test/fake_store.h`) and the contract every implementation meets
      (`fintan/test/store_contract.h`). Dagda's adapter moved to 3d, where its fixture is.
-   - 3c, in progress. The shard searcher is done (COMPLETED): `segment::search` over a
-     `std::vector<Part>`, BM25 statistics summed over every part. Next, the writer and the
-     reader, declared in `fintan/index/shard.h` (uncommitted, not yet compiled; its test
-     `fintan/test/index_shard_test.cpp` next, seen red on stubs). `ShardWriter` takes the
-     store's ports, the lease already held (through `store::Leases` or a host's own) and
-     its name, the schema, the shard's name and its flush bounds; it loads the standing
-     manifest at start. `put` and `remove` are pending until `flush(cursor)`: the segment
-     object, changed delete bitmaps, then one register commit of the manifest at
-     generation + 1 with its refs, removing every register of the shard under its own,
-     made only while `Leases::stands`, else `LostLease`. `due(now)` checks the bounds in
-     documents, bytes and age, the time the caller's. `ShardReader`: `refresh()` loads the
-     standing manifest, keeping segments already open; `search`; `cursor`; `generation`.
-     Gate: a seeded differential against the reference index over the fake store (puts,
-     re-puts and removes across flushes), a second writer at a higher epoch taking over
-     from the first's cursor, and the fake's faults (refusals, a lost commit reply).
-   - 3d, Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
+   - 3c, one shard over the store's ports: done (COMPLETED). `fintan/index/shard.h`:
+     `ShardWriter` (pending puts and removes by version, `due` at its bounds, `flush`
+     committing one manifest under its lease and removing every other register of the
+     shard) and `ShardReader` (`refresh`, `search`). The differential gates' parts are
+     shared in `fintan/test/differential.h`.
+   - 3d, next: Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
      the IoC check, run through the store contract), then on Dagda's in-process three-node
      fixture with stepped time: writer loss
      mid-flush, a stale writer's commit ignored, a node rejoining with old manifests.

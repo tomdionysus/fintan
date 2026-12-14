@@ -26,6 +26,7 @@ add_library(fintan SHARED
   analysis/analyser.cpp
   analysis/porter2.cpp
   index/manifest.cpp
+  index/shard.cpp
   query/term_match.cpp
   reference/reference_index.cpp
   schema/document.cpp

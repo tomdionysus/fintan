@@ -2,6 +2,27 @@
 
 The record, newest first.
 
+## 2026-12-14: step 3, part 3c, one shard: its writer and reader
+
+`fintan/index/shard.h`. `ShardWriter` takes the store's ports, a lease already held and
+its name, the schema, the shard's name and its flush bounds; it loads the standing manifest
+(refusing with `LostLease` when one under a later lease stands, `std::invalid_argument` for
+another schema version) and the live ids and versions of its segments. `put` and `remove`
+take a version and answer false for a stale one, as the reference index does; removed
+versions are kept while the writer runs. `due(now)` checks the bounds in documents, bytes
+and age, the time the caller's. `flush(cursor)` writes the new segment and the changed
+delete bitmaps, drops segments none of whose documents is live, and commits its manifest at
+generation + 1 with its refs, removing every other register of the shard, all only while
+its lease stands; it changes nothing of its own until the commit lands, so a fault leaves
+it to flush again, and a lost reply is retried as the same manifest. `ShardReader`:
+`refresh` loads the standing manifest, keeping segments already open; `search` across them.
+Tests first, seen red (6 of 7 on stubs): a differential against the reference index across
+flushes (scores included), re-puts, removes and stale versions with the writer restarted
+(all but scores), a successor resuming from the cursor while the old writer commits
+nothing, a stale writer's late register ignored then removed, refusals and a lost commit
+reply losing nothing, the flush bounds, and an empty shard. Green, 137 of 137 on
+corvus-saturn.
+
 ## 2026-12-14: step 3, part 3c, the shard searcher
 
 `segment::search(std::vector<Part>, request)` (`fintan/segment/searcher.h`): a request over

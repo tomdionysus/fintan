@@ -5,11 +5,11 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "fintan/unicode/utf8.h"
-
 #include <gtest/gtest.h>
 
 #include <string>
+
+#include "fintan/unicode/utf8.h"
 
 // UTF-8 as the Unicode Standard defines it (chapter 3, D92 and table 3-7), with each maximal subpart of an ill-formed
 // sequence replaced by one U+FFFD (section 3.9, "U+FFFD Substitution of Maximal Subparts").

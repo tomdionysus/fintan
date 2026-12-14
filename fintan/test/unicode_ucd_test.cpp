@@ -5,11 +5,11 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "fintan/unicode/ucd.h"
-
 #include <gtest/gtest.h>
 
 #include <cstdint>
+
+#include "fintan/unicode/ucd.h"
 
 // The generated tables, at the edges the conformance files do not reach: the version they were made from, and the
 // ranges UnicodeData.txt gives as a First and a Last line rather than one line each.

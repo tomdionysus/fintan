@@ -5,8 +5,6 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "fintan/unicode/word_break.h"
-
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -16,6 +14,7 @@
 #include <vector>
 
 #include "fintan/unicode/utf8.h"
+#include "fintan/unicode/word_break.h"
 #include "source_tree.h"
 
 // Word boundaries by UAX #29, checked against all of WordBreakTest.txt, and the words between them: the segments that

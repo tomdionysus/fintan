@@ -5,8 +5,6 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "fintan/unicode/normalize.h"
-
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -15,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "fintan/unicode/normalize.h"
 #include "source_tree.h"
 
 // The four normalization forms by UAX #15, checked against all of NormalizationTest.txt, and NFKC_Casefold by UAX #44,

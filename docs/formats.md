@@ -1,0 +1,98 @@
+# Fintan's stored formats
+
+What Fintan keeps in the store, and how each kind of bytes is laid out. The byte layout of
+each format is written beside its code, in the header named, and that is the reference;
+this page is the map. Every format is format 1 and unreleased, so each has changed in place
+while the design settled; once released, a change is a new format number.
+
+## What lives where
+
+| Thing | Kept as | Key or id | Format | Header |
+|---|---|---|---|---|
+| An index's record | a register | `/index/{name}` | "FNTR" | `fintan/index/record.h` |
+| A dropped index's tombstone | a register | `/dropped/{name}` | its incarnation | `fintan/index/indexes.h` |
+| A shard's manifest | a register per writer | `{name}/{shard}/{epoch}/{holder}` | "FNTM" | `fintan/index/manifest.h` |
+| A segment | one object, or chunk objects past the store's bound | SHA-256 of its bytes (Dagda) | "FNTS" | `fintan/segment/segment.h` |
+| A segment's deleted documents | an object | SHA-256 of its bytes (Dagda) | "FNTD" | `fintan/index/manifest.h` |
+| A schema | inside the record | | "FNTS" (its own format) | `fintan/schema/codec.h` |
+
+Every index of a host is in one register space the host names. A record's key starts with
+`/`, which no index name does, so no manifest key is ever a record's. In a manifest's key
+the epoch is twenty decimal digits, so keys list in epoch order, and the holder is
+lowercase hex. A manifest register's `refs` name the objects it uses, so Dagda's collector
+frees a segment once no manifest names it; Fintan tracks nothing itself.
+
+## Common ground
+
+- Little-endian throughout; integers as LEB128 varints unless a fixed width is named
+  (`u8`, `u16`, `u32`, `u64`); signed values zigzag-encoded; byte strings as a varint
+  length then the bytes (`fintan/segment/encoding.h`).
+- Each format starts with its four-byte magic and a `u16` format number, and ends with a
+  CRC-32C of every byte before it. The CRC is checked before anything is answered, and
+  every field is read through a bounded reader, so bytes not of the format throw
+  `segment::FormatError` rather than being trusted.
+- Fuzz targets cover the decoders of the segment, the manifest (with the bitmap), the
+  record and the schema (`fintan/fuzz/`).
+
+## The record, "FNTR"
+
+The index's schema (the schema's own sealed bytes), its incarnation (which creation of the
+name it is), the next shard number, its shards, and the splits being built. Each shard is a
+number and an inclusive range of a 64-bit hash of the document id, the ranges covering
+every hash once, in order. The hash is fixed, as it decides where every document lives:
+FNV-1a 64 over the id's bytes, then SplitMix64's finaliser. Shard numbers are never reused
+within a record, so a split's children never meet their parent's registers. A split names
+its parent and its two children, the lower half first. The record changes only under the
+index's lease, `fintan/{name}`.
+
+A drop leaves `/dropped/{name}` holding the incarnation, and the next create of the name
+takes the one after, so a writer of the earlier index knows the new one is not its own.
+
+## The manifest, "FNTM"
+
+What a shard's writer has committed: its lease (holder, epoch, claim time), the schema
+version, the generation (from 1, raised at every commit), the host's cursor, and the live
+segments, each with its object ids (one, or the chunks in order), its delete bitmap's id
+(empty when none is deleted), its bytes, its documents, those deleted, and per field its
+document count and total length, which are the BM25 statistics summed across segments. Of
+a shard's manifests, the one that stands is the one whose lease stands over every other's
+in Dagda's lease order: the higher epoch, then the earlier claim, then the lower holder.
+
+## The delete bitmap, "FNTD"
+
+A segment's deleted documents: the segment's document count, then one bit per document,
+eight to a byte, document 0 in the lowest bit, unused bits zero. Replaced, not changed: a
+new bitmap is a new object.
+
+## The segment, "FNTS"
+
+A header (magic, format, the schema version written under), sections, a directory of the
+sections (kind, offset, length), and a footer (the directory's offset, the CRC, and the
+magic again). Seven sections, each present once, in order, tiling the bytes:
+
+1. **fields**: each field's name, type and flags (stored, folded), stemming and edge
+   n-grams, so a segment reads without its schema;
+2. **documents**: ids in byte order, prefix-compressed, with their versions; a document's
+   number is its place, so number order is id order;
+3. **norms**: per text and keyword field, each document's value count and length (exact
+   counts, not Lucene's one-byte approximation, so scores match the reference index);
+4. **columns**: per number, time and keyword field, each document's values ascending
+   (keywords as per-segment ordinals), for sorting, ranges and aggregations;
+5. **stored**: each document's stored values;
+6. **terms**: per field, its terms in byte order, in prefix-compressed blocks, each with
+   its document frequency and its postings' length; the sparse index of each block's first
+   term is built at open, which walks every byte once to check it;
+7. **postings**: per term, its documents (delta-encoded), frequencies, then for text
+   fields positions, and for stored text fields each position's value number and byte
+   offsets, for highlighting.
+
+A segment past the store's largest object (Dagda: the extent size, 16 MiB) is stored as
+objects of at most that size, in order, and its manifest entry names them all, so the
+register's refs keep every chunk alive. Positions follow the reference index: each value of
+a field starts 100 past the last position of the one before.
+
+## The schema
+
+Kept inside the record: the schema version and its fields, each with name, type, stored,
+folding, stemming and edge n-grams, sealed by its own CRC. It shares the magic "FNTS" with
+the segment; its bytes never stand alone in the store, so the two are never confused.

@@ -42,7 +42,9 @@ cmake --build build
 
 A host uses the installed library with `find_package(fintan 0.1.0 CONFIG REQUIRED)` and links
 `fintan::fintan`, which brings Dagda and Dannan with it. `-DFINTAN_BUILD_SERVER=OFF` builds the
-library alone.
+library alone. [`docs/host-guide.md`](docs/host-guide.md) is the host's guide: wiring the
+ports, the document source, ticking, acknowledging, searching and status.
+[`docs/formats.md`](docs/formats.md) maps what Fintan keeps in the store.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
 [`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part

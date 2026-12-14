@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 7c, `docs/` (item 4 below). Steps 1 to 7b are done.
+Now: step 8, the server's root (item 5 below). Steps 1 to 7 are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -61,11 +61,16 @@ Next, in order:
      speed-ups in `docs/measurements.md`. Its finding, for Tom: over Dagda a woken index
      costs three serial round trips (lease, segment, manifest; tens of ms each), so a tick
      wakes about 4 to 8 idle small indexes a second. Deferred to the server (Decisions).
-   - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
-     ports, ticking, status), and the formats.
-5. Then the server,
-   steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
-   `DocumentSource`).
+   - 7c, `docs/`: done (COMPLETED). `docs/host-guide.md` and `docs/formats.md`. Step 7
+     is done.
+5. Now, the server, design steps 8 to 11 (section 9). Step 8 builds `fintand`'s root,
+   which wires Dagda's adapter and a real `DocumentSource`. Carry into it:
+   - `changed` reaches only its own node: a node that cannot take a shard's lease forgets
+     the notice, and a writer elsewhere pulls only when its own node is told (found
+     writing the host's guide, which states it as the host's duty). `fintand` must route
+     it to the writer's node, or the library must keep a notice until the index's writer
+     has pulled; decide at step 8.
+   - The wake cost over Dagda (Decisions).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;

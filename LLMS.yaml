@@ -232,6 +232,14 @@ documentation:
     path: docs/principles-and-laws.md
     kind: design
     authority: normative
+  - title: Host's guide
+    path: docs/host-guide.md
+    kind: guide
+    authority: informative
+  - title: Stored formats
+    path: docs/formats.md
+    kind: specification
+    authority: informative
   - title: Measurements
     path: docs/measurements.md
     kind: reference

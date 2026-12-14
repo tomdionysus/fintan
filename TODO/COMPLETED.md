@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-14: step 7, part 7c, the documents (step 7 done)
+
+- `docs/host-guide.md`: linking, the ports and their Dagda adapters, a host's own leases,
+  the document source and its cursor, schemas, `changed` and `tick`, acknowledging,
+  searching, status, errors, and the cost over Dagda. Writing it found that `changed`
+  reaches only its own node (ACTIVE, step 8).
+- `docs/formats.md`: what Fintan keeps where, and the record, manifest, bitmap, segment and
+  schema formats, pointing to the headers that hold each layout.
+- Tom chose to defer the Dagda wake cost to the server (ACTIVE, Decisions).
+- `LLMS.yaml` and `README.md` name both documents.
+
 ## 2026-12-14: step 7, part 7b, over Dagda
 
 - `fintan/test/measure_dagda_test.cpp`: `MeasureDagda.DISABLED_ManySmallIndexes` and

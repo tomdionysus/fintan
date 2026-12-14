@@ -31,9 +31,18 @@ it). Next, in order:
      idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
      Done (COMPLETED).
    - 1c-ii: done (COMPLETED).
-   - 1c-iii: sort by number, time or keyword fields then id, `search_after` cursor, a
+   - 1c-iii (next): sort by number, time or keyword fields then id, `search_after` cursor, a
      bound on the window; aggregations terms, histogram, date histogram, stats, each
-     bounded in buckets.
+     bounded in buckets. Shape to start from: a `fintan/query/search.h` value (`Request`:
+     query, sort keys {field or score, ascending, missing first or last}, from, size,
+     optional `search_after` values, aggregations by name); the reference's `search` takes
+     it and returns hits with their sort values, so the cursor is the last hit's values.
+     Bounds as Elasticsearch: from + size at most 10,000 (index.max_result_window), at most
+     65,536 buckets (search.max_buckets). A multi-valued field sorts by its least value
+     ascending and greatest descending (Elasticsearch's default mode). Keep the 1c-i
+     `search(query, from, size)` as the score-sorted shortcut or fold it into the request.
+     Tests first, red on stubs, then green, then COMPLETED and this list.
+
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 

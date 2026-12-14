@@ -1,0 +1,22 @@
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+
+# One binary, run directly: ./build/fintan_tests. Dannan's and Dagda's fixtures are installed with them,
+# header-only (dagda::test_fixtures); Fintan's own live in fixtures/ here.
+add_executable(fintan_tests
+  dependency_check_test.cpp
+  ioc_check_test.cpp
+  source_tree.cpp
+  version_test.cpp
+)
+target_include_directories(fintan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(fintan_tests PRIVATE fintan GTest::gtest_main fintan_warnings)
+# The IoC and dependency checks read the sources they check; the version test compares with the project and its pins.
+target_compile_definitions(fintan_tests PRIVATE FINTAN_SOURCE_DIR="${PROJECT_SOURCE_DIR}" FINTAN_PROJECT_VERSION="${PROJECT_VERSION}"
+                                                FINTAN_DANNAN_MINIMUM="${FINTAN_DANNAN_MINIMUM}" FINTAN_DAGDA_MINIMUM="${FINTAN_DAGDA_MINIMUM}")
+# Tests write only inside the build tree.
+target_compile_definitions(fintan_tests PRIVATE DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")

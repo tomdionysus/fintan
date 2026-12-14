@@ -1,0 +1,18 @@
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+
+@PACKAGE_INIT@
+
+# The store and the network layer at the minors Fintan was built against, and through them Boost, OpenSSL and
+# Threads.
+include(CMakeFindDependencyMacro)
+find_dependency(dannan @FINTAN_DANNAN_MINIMUM@ CONFIG)
+find_dependency(dagda @FINTAN_DAGDA_MINIMUM@ CONFIG)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/fintanTargets.cmake")
+check_required_components(fintan)

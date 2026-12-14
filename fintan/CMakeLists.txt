@@ -1,0 +1,43 @@
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+
+# The library: a hosted system on Dannan and Dagda, linked by fintand and by any other host. It links those two
+# only; nothing of the server's, and no authenticator, is ever included from here (fintan/test/dependency_check_test.cpp).
+add_library(fintan SHARED
+  version.cpp
+)
+add_library(fintan::fintan ALIAS fintan)
+target_include_directories(fintan
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(fintan
+  PUBLIC dagda::dagda dannan::dannan Threads::Threads
+  PRIVATE fintan_warnings
+)
+# The SONAME is the whole version, as Dannan's and Dagda's: no release promises another's ABI yet, so a host built
+# against one refuses to load another.
+set_target_properties(fintan PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION} EXPORT_NAME fintan)
+
+# Installed for the hosts (Anghammarad first): find_package(fintan 0.1.0 CONFIG), the exact version, then link
+# fintan::fintan, which brings Dagda and Dannan with it. Headers keep their tree, so "fintan/x.h" includes the same
+# installed as in the tree; the tests are not installed.
+include(CMakePackageConfigHelpers)
+install(TARGETS fintan EXPORT fintanTargets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fintan FILES_MATCHING PATTERN "*.h" PATTERN "include" EXCLUDE
+        PATTERN "test" EXCLUDE PATTERN "fuzz" EXCLUDE)
+install(FILES ${PROJECT_BINARY_DIR}/generated/fintan/version.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fintan)
+install(EXPORT fintanTargets NAMESPACE fintan:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/fintan)
+configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/fintanConfig.cmake.in ${PROJECT_BINARY_DIR}/fintanConfig.cmake
+                              INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/fintan)
+# As the SONAME: only the exact version is compatible until a release promises an ABI.
+write_basic_package_version_file(${PROJECT_BINARY_DIR}/fintanConfigVersion.cmake COMPATIBILITY ExactVersion)
+install(FILES ${PROJECT_BINARY_DIR}/fintanConfig.cmake ${PROJECT_BINARY_DIR}/fintanConfigVersion.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/fintan)

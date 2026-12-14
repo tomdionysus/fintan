@@ -40,7 +40,7 @@ class LostLease : public std::runtime_error {
 // When a writer's pending documents are due a flush.
 struct FlushBounds {
   std::size_t documents = 10000;
-  std::size_t bytes = std::size_t{8} << 20;  // the pending documents' bytes, as near as counted; under the store's object bound
+  std::size_t bytes = std::size_t{8} << 20;  // the pending documents' bytes, as near as counted
   std::int64_t age_ms = 1000;                // since the first pending change: "searchable soon"
 };
 
@@ -50,7 +50,7 @@ struct FlushBounds {
 struct MergePolicy {
   std::size_t segments_per_tier = 10;                       // a tier merges once it holds this many; at least 2
   std::uint64_t floor_bytes = std::uint64_t{1} << 20;       // smaller segments share the lowest tier
-  std::uint64_t max_bytes = std::uint64_t{12} << 20;        // the most live bytes one merge takes; under the store's object bound
+  std::uint64_t max_bytes = std::uint64_t{256} << 20;       // the most live bytes one merge takes: it holds them, and its output, in memory
   std::uint32_t deleted_percent = 30;                       // a segment with this share deleted, or more, is rewritten alone
   std::uint64_t bytes_per_second = std::uint64_t{8} << 20;  // the budget: a merge of n bytes holds the next back n / this
 };

@@ -41,6 +41,35 @@ std::string fetch(store::Objects& objects, const std::string& id) {
   return std::move(*bytes);
 }
 
+// A segment's bytes, put as objects of at most the store's bound, in order.
+std::vector<std::string> put_segment(store::Objects& objects, std::string_view bytes) {
+  const std::size_t bound = objects.max_bytes();
+  if (bound == 0) throw std::invalid_argument("a store whose objects hold no bytes");
+  if (bytes.size() / bound >= kMaxSegmentObjects) throw std::invalid_argument("a segment of more objects than a manifest names");
+  std::vector<std::string> ids;
+  std::size_t at = 0;
+  do {
+    ids.push_back(objects.put(bytes.substr(at, bound)));
+    at += bound;
+  } while (at < bytes.size());
+  return ids;
+}
+
+// The bytes of the segment the entry names, its objects together.
+std::string fetch_segment(store::Objects& objects, const SegmentEntry& entry) {
+  std::string bytes;
+  for (const auto& id : entry.objects) bytes += fetch(objects, id);
+  if (bytes.size() != entry.bytes) throw segment::FormatError("segment " + entry.objects.front() + " holds another number of bytes than its manifest says");
+  return bytes;
+}
+
+// What the reader holds a segment by: its object ids, each with its length.
+std::string key_of(const SegmentEntry& entry) {
+  std::string key;
+  for (const auto& id : entry.objects) key += std::to_string(id.size()) + ":" + id;
+  return key;
+}
+
 std::vector<bool> deletes_of(store::Objects& objects, const SegmentEntry& entry) {
   if (entry.deletes.empty()) return std::vector<bool>(entry.documents);
   return decode_deletes(fetch(objects, entry.deletes), entry.documents);
@@ -57,9 +86,9 @@ std::size_t weight(const schema::Document& document) {
 }
 
 // A new segment's manifest entry: none of its documents deleted.
-SegmentEntry entry_of(const segment::Segment& added, std::string object, std::size_t bytes, const schema::Schema& schema) {
+SegmentEntry entry_of(const segment::Segment& added, std::vector<std::string> objects, std::size_t bytes, const schema::Schema& schema) {
   SegmentEntry entry;
-  entry.object = std::move(object);
+  entry.objects = std::move(objects);
   entry.bytes = bytes;
   entry.documents = static_cast<std::uint32_t>(added.size());
   for (const auto& field : schema.fields()) {
@@ -107,9 +136,10 @@ ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, s
   _manifest.schema_version = _schema.version();
   for (std::size_t s = 0; s < _manifest.segments.size(); ++s) {
     const auto& entry = _manifest.segments[s];
-    const auto segment = segment::Segment::open(fetch(_objects, entry.object));
+    const auto segment = segment::Segment::open(fetch_segment(_objects, entry));
     auto deleted = deletes_of(_objects, entry);
-    if (segment.size() != entry.documents) throw segment::FormatError("segment " + entry.object + " holds another number of documents than its manifest says");
+    if (segment.size() != entry.documents)
+      throw segment::FormatError("segment " + entry.objects.front() + " holds another number of documents than its manifest says");
     for (std::uint32_t d = 0; d < segment.size(); ++d) {
       if (deleted[d]) continue;
       _where.insert_or_assign(segment.id(d), std::pair{s, d});
@@ -194,9 +224,9 @@ void ShardWriter::flush(std::string cursor) {
   if (writer.size() > 0) {
     std::string bytes = writer.finish();
     const std::size_t size = bytes.size();
-    std::string object = _objects.put(bytes);
+    auto objects = put_segment(_objects, bytes);
     added = segment::Segment::open(std::move(bytes));
-    next.segments.push_back(entry_of(*added, std::move(object), size, _schema));
+    next.segments.push_back(entry_of(*added, std::move(objects), size, _schema));
     deleted.emplace_back(added->size());
   }
   commit(next);
@@ -279,7 +309,7 @@ bool ShardWriter::merge(std::int64_t now_ms) {
   std::vector<segment::Segment> inputs;
   std::uint64_t input_bytes = 0;
   for (const std::size_t s : chosen) {
-    inputs.push_back(segment::Segment::open(fetch(_objects, _manifest.segments[s].object)));
+    inputs.push_back(segment::Segment::open(fetch_segment(_objects, _manifest.segments[s])));
     input_bytes += _manifest.segments[s].bytes;
   }
   std::vector<segment::MergeSource> sources;
@@ -300,7 +330,7 @@ bool ShardWriter::merge(std::int64_t now_ms) {
   std::optional<segment::Segment> added;
   added = segment::Segment::open(bytes);
   if (added->size() > 0) {
-    next.segments.push_back(entry_of(*added, _objects.put(bytes), bytes.size(), _schema));
+    next.segments.push_back(entry_of(*added, put_segment(_objects, bytes), bytes.size(), _schema));
     deleted.emplace_back(added->size());
   }
   commit(next);
@@ -330,12 +360,14 @@ void ShardReader::refresh() {
   std::map<std::string, std::shared_ptr<const segment::Segment>> segments;
   std::vector<std::vector<bool>> deleted;
   for (const auto& entry : manifest.segments) {
-    auto& held = segments[entry.object];
-    if (const auto at = _segments.find(entry.object); at != _segments.end()) {
+    const auto key = key_of(entry);
+    auto& held = segments[key];
+    if (const auto at = _segments.find(key); at != _segments.end()) {
       held = at->second;
     } else if (!held) {
-      held = std::make_shared<const segment::Segment>(segment::Segment::open(fetch(_objects, entry.object)));
-      if (held->size() != entry.documents) throw segment::FormatError("segment " + entry.object + " holds another number of documents than its manifest says");
+      held = std::make_shared<const segment::Segment>(segment::Segment::open(fetch_segment(_objects, entry)));
+      if (held->size() != entry.documents)
+        throw segment::FormatError("segment " + entry.objects.front() + " holds another number of documents than its manifest says");
     }
     deleted.push_back(deletes_of(_objects, entry));
   }
@@ -346,7 +378,7 @@ void ShardReader::refresh() {
 
 query::Results ShardReader::search(const query::Request& request) const {
   std::vector<segment::Part> parts;
-  for (std::size_t s = 0; s < _manifest.segments.size(); ++s) parts.push_back({*_segments.at(_manifest.segments[s].object), _deleted[s]});
+  for (std::size_t s = 0; s < _manifest.segments.size(); ++s) parts.push_back({*_segments.at(key_of(_manifest.segments[s])), _deleted[s]});
   return segment::search(parts, request);
 }
 

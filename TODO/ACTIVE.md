@@ -20,19 +20,11 @@ Next, in order:
    in `fintan/store/store.h`, the fake in `fintan/test/fake_store.h`, Dagda's adapter in
    `fintan/store/dagda_store.h`, tested on three Dagda nodes). The root wiring the adapter
    moved to step 8 (Decisions).
-2. Now, design step 4 (section 8), merging: a tiered merge policy run by the shard's writer
-   within a budget (bytes per second, merges at once), behind writes, never ahead of a flush.
-   A merge reads segments, drops deleted documents, writes one, and commits the manifest
-   naming it in place of its inputs; segments past the store's object bound (Dagda: 16 MiB)
-   are chunked here, as the merge is the first to make them. In slices, each red then green
-   and committed, differential against the reference index:
-   - 4a, merging segments: done (COMPLETED). `segment::merge` (`fintan/segment/writer.h`)
-     gives the very bytes the writer gives for the live documents written whole.
-   - 4b, the policy and budget in `ShardWriter`, committing a merge: done (COMPLETED).
-     `MergePolicy` and `choose_merge`, `ShardWriter::merge_due(now)` and `merge(now)`
-     (`fintan/index/shard.h`); the manifest records each segment's bytes.
-   - 4c, now: chunking a segment past the object bound, so `max_bytes` (12 MiB now)
-     may pass Dagda's 16 MiB.
+2. Design step 4, merging, is done (COMPLETED): `segment::merge`, the tiered policy and
+   budget in `ShardWriter` (`MergePolicy`, `choose_merge`, `merge_due`, `merge`), and
+   segments past the store's object bound stored as chunks the manifest names in order.
+   Next, design step 5 (section 8): many indexes and idle leases.
+
 3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
    `fintand`'s root, which wires Dagda's adapter).
 
@@ -61,11 +53,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Chunked segments (2026-12-14). A segment past the store's object bound is put as objects
+  of at most the bound, in order, and its manifest entry names them all, so the register's
+  refs keep every chunk alive. The design's "a manifest naming chunk objects" would need
+  the collector to follow refs from inside an object, which Dagda's does not; the shard's
+  manifest is that list instead. The format changed in place (format 1, unreleased).
+
 - Merging (2026-12-14). The manifest carries each segment's bytes, as the tiered policy
   sizes segments by live bytes; manifest format 1 changed in place, as nothing is released.
   A merge runs synchronously on the host's thread, as flush does, one at a time, so the
   design's "merges at once" is one until a host needs more; its size is bounded by
-  max_bytes (12 MiB, under Dagda's 16 MiB object bound until 4c chunks segments). The
+  max_bytes, 256 MiB by default, as a merge holds its inputs and its output in memory. The
   budget holds the next merge back by the bytes merged over bytes_per_second, against the
   caller's clock. A merge may run with changes pending, but never while a flush is due.
 

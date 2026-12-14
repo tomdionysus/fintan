@@ -51,8 +51,8 @@ std::vector<std::string> sample_manifests() {
   full.schema_version = 3;
   full.generation = 41;
   full.cursor = "modseq:1234";
-  full.segments.push_back(SegmentEntry{"seg-1", "", 4, 0, {{4, 30}, {0, 0}, {2, 2}}});
-  full.segments.push_back(SegmentEntry{"seg-2", "del-2", 10, 3, {{9, 70}, {10, 10}, {1, 1}}});
+  full.segments.push_back(SegmentEntry{{"seg-1"}, "", 4, 0, {{4, 30}, {0, 0}, {2, 2}}});
+  full.segments.push_back(SegmentEntry{{"seg-2a", "seg-2b"}, "del-2", 10, 3, {{9, 70}, {10, 10}, {1, 1}}});
   return {index::encode(empty), index::encode(full)};
 }
 

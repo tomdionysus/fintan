@@ -38,8 +38,8 @@ Manifest sample() {
   manifest.schema_version = 4;
   manifest.generation = 12;
   manifest.cursor = std::string("modseq\0 42", 10);
-  manifest.segments.push_back(SegmentEntry{"seg-1", "", 3, 0, {{3, 17}, {0, 0}}, 4100});
-  manifest.segments.push_back(SegmentEntry{"seg-2", "del-2", 9, 2, {{8, 40}, {9, 9}}, 1u << 30});
+  manifest.segments.push_back(SegmentEntry{{"seg-1"}, "", 3, 0, {{3, 17}, {0, 0}}, 4100});
+  manifest.segments.push_back(SegmentEntry{{"seg-2a", "seg-2b", "seg-2c"}, "del-2", 9, 2, {{8, 40}, {9, 9}}, 1u << 30});
   return manifest;
 }
 
@@ -76,7 +76,13 @@ TEST(Manifest, RefusesToEncodeWhatItCouldNotDecode) {
   manifest.lease.holder.clear();
   EXPECT_THROW(encode(manifest), std::invalid_argument);
   manifest = sample();
-  manifest.segments[0].object.clear();
+  manifest.segments[0].objects.clear();
+  EXPECT_THROW(encode(manifest), std::invalid_argument);
+  manifest = sample();
+  manifest.segments[1].objects[1].clear();
+  EXPECT_THROW(encode(manifest), std::invalid_argument);
+  manifest = sample();
+  manifest.segments[0].objects.assign(fintan::index::kMaxSegmentObjects + 1, "o");
   EXPECT_THROW(encode(manifest), std::invalid_argument);
   manifest = sample();
   manifest.segments[1].deleted = 10;
@@ -88,11 +94,11 @@ TEST(Manifest, RefusesToEncodeWhatItCouldNotDecode) {
   manifest.cursor.assign(fintan::index::kMaxCursorBytes + 1, 'c');
   EXPECT_THROW(encode(manifest), std::invalid_argument);
   manifest = sample();
-  manifest.segments[0].object.assign(fintan::index::kMaxIdBytes + 1, 'o');
+  manifest.segments[0].objects[0].assign(fintan::index::kMaxIdBytes + 1, 'o');
   EXPECT_THROW(encode(manifest), std::invalid_argument);
 }
 
-TEST(Manifest, NamesEverySegmentAndBitmap) { EXPECT_EQ(refs(sample()), (std::vector<std::string>{"seg-1", "seg-2", "del-2"})); }
+TEST(Manifest, NamesEverySegmentObjectAndBitmap) { EXPECT_EQ(refs(sample()), (std::vector<std::string>{"seg-1", "seg-2a", "seg-2b", "seg-2c", "del-2"})); }
 
 TEST(Lease, OrdersAsDagdaDoes) {
   const WriterLease base{"b", 5, 100};

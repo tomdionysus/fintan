@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: design step 4 closed, merging (4c, chunked segments)
+
+A segment past the store's object bound goes to the store as chunks of at most the bound,
+named in order by `SegmentEntry::objects` (manifest format 1 changed in place), all of them
+in the register's refs; the writer and the reader read them back whole, checking the size.
+`MergePolicy::max_bytes` now bounds a merge's memory, 256 MiB by default. Step 4 is 4a to
+4c. Red: 3 of 3 on stubs. Green: the manifest and shard suites 21 of 21, then the full
+suite 159 of 159 on corvus-saturn.
+
 ## 2026-12-14: step 4, part 4b, the shard's writer merges
 
 `MergePolicy` and the pure `choose_merge` in `fintan/index/shard.h`: segments tiered by live

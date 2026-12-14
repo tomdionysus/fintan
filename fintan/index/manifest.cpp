@@ -75,12 +75,14 @@ std::string encode(const Manifest& manifest) {
   out.bytes(manifest.cursor);
   out.varint(manifest.segments.size());
   for (const auto& entry : manifest.segments) {
-    require(!entry.object.empty() && entry.object.size() <= kMaxIdBytes, "a segment id is empty or too long");
+    require(!entry.objects.empty() && entry.objects.size() <= kMaxSegmentObjects, "a segment of no objects, or of too many");
+    for (const auto& object : entry.objects) require(!object.empty() && object.size() <= kMaxIdBytes, "a segment's object id is empty or too long");
     require(entry.deletes.size() <= kMaxIdBytes, "a delete bitmap id is too long");
     require(entry.deleted <= entry.documents, "more documents deleted than held");
     require(entry.deleted == 0 || !entry.deletes.empty(), "documents deleted without a bitmap");
     require(entry.fields.size() <= kMaxFields, "too many fields");
-    out.bytes(entry.object);
+    out.varint(entry.objects.size());
+    for (const auto& object : entry.objects) out.bytes(object);
     out.bytes(entry.deletes);
     out.varint(entry.bytes);
     out.varint(entry.documents);
@@ -108,8 +110,12 @@ Manifest decode(std::string_view bytes) {
   const auto segments = in.count(kMaxSegments);
   for (std::uint64_t i = 0; i < segments; ++i) {
     SegmentEntry entry;
-    entry.object = std::string(in.bytes(kMaxIdBytes));
-    check(!entry.object.empty(), "empty segment id");
+    const auto objects = in.count(kMaxSegmentObjects);
+    check(objects > 0, "a segment of no objects");
+    for (std::uint64_t o = 0; o < objects; ++o) {
+      entry.objects.emplace_back(in.bytes(kMaxIdBytes));
+      check(!entry.objects.back().empty(), "empty segment object id");
+    }
     entry.deletes = std::string(in.bytes(kMaxIdBytes));
     entry.bytes = in.varint();
     entry.documents = static_cast<std::uint32_t>(in.count(kMaxU32));
@@ -131,7 +137,7 @@ Manifest decode(std::string_view bytes) {
 std::vector<std::string> refs(const Manifest& manifest) {
   std::vector<std::string> out;
   for (const auto& entry : manifest.segments) {
-    out.push_back(entry.object);
+    out.insert(out.end(), entry.objects.begin(), entry.objects.end());
     if (!entry.deletes.empty()) out.push_back(entry.deletes);
   }
   return out;

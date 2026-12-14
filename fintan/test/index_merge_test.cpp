@@ -56,7 +56,7 @@ Searcher reader_of(ShardReader& reader) {
 }
 
 SegmentEntry sized(std::uint64_t bytes, std::uint32_t documents = 10, std::uint32_t deleted = 0) {
-  return SegmentEntry{"s" + std::to_string(bytes), deleted ? "d" : "", documents, deleted, {}, bytes};
+  return SegmentEntry{{"s" + std::to_string(bytes)}, deleted ? "d" : "", documents, deleted, {}, bytes};
 }
 
 using Places = std::vector<std::size_t>;
@@ -275,4 +275,55 @@ TEST(ShardMerge, AFaultOrALostLeaseCommitsNothing) {
   const auto commits = cluster.commits();
   EXPECT_THROW(writer.merge(0), LostLease);
   EXPECT_EQ(cluster.commits(), commits);
+}
+
+// A store of small objects: every segment past the bound goes as chunks the manifest names in order, read back whole by
+// the reader and by a writer that takes the shard over.
+TEST(ShardMerge, ChunksASegmentPastTheObjectBound) {
+  constexpr std::size_t kBound = 256;
+  Tally tally;
+  std::size_t chunked = 0;
+  for (std::uint64_t seed = 951; seed < 956; ++seed) {
+    Generator generate(seed);
+    FakeCluster cluster;
+    FakeNode node(cluster, "n1", kBound);
+    const auto lease = node.acquire(kLease);
+    ASSERT_TRUE(lease);
+    std::optional<ShardWriter> writer(writer_on(node, *lease, eager()));
+    ReferenceIndex reference(schema());
+    std::size_t since = 0;
+    for (const auto& document : generate.corpus(40)) {
+      reference.put(document);
+      EXPECT_TRUE(writer->put(document, 0));
+      if (++since == 3) {
+        writer->flush("c");
+        since = 0;
+        while (writer->merge(0)) {
+        }
+      }
+    }
+    writer->flush("end");
+    while (writer->merge(0)) {
+    }
+    for (const auto& entry : writer->manifest().segments) {
+      std::string whole;
+      for (const auto& object : entry.objects) {
+        const auto bytes = node.get(object);
+        ASSERT_TRUE(bytes);
+        EXPECT_LE(bytes->size(), kBound);
+        whole += *bytes;
+      }
+      EXPECT_EQ(whole.size(), entry.bytes);
+      if (entry.objects.size() > 1) ++chunked;
+    }
+    const auto manifest = writer->manifest();
+    writer.emplace(writer_on(node, *lease, eager()));
+    EXPECT_EQ(writer->manifest().segments, manifest.segments);
+    ShardReader reader(node, node, kShard);
+    reader.refresh();
+    for (int r = 0; r < 20; ++r)
+      differ(tally, reference, reader_of(reader), generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
+  }
+  EXPECT_GT(chunked, 5u);
+  EXPECT_GT(tally.hits, 5 * 20 / 5) << tally.refused << " refused";
 }

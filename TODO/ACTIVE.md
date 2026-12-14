@@ -59,7 +59,15 @@ Next, in order:
    - 7b, measurements: the tool, its first figures and two profiled speed-ups are done
      (COMPLETED), `tools/fintan_measure`, figures in `docs/measurements.md`. Still to do
      in 7b: the same two shapes on Dagda's three-node fixture
-     (`index_shard_dagda_test.cpp`'s).
+     (`index_shard_dagda_test.cpp`'s), as a disabled test that prints figures
+     (`fintan/test/measure_dagda_test.cpp`, `TEST(MeasureDagda, DISABLED_...)`, run with
+     `--gtest_also_run_disabled_tests --gtest_filter=MeasureDagda.*`), since Dagda's
+     fixtures link only into `fintan_tests` and tests are outside the IoC check. It
+     indexes through `Indexes` on node a over `DagdaObjects`, `DagdaRegisters` and
+     `DagdaLeases`, with an in-memory `DocumentSource` as `index_indexes_test.cpp:59`'s,
+     ticks until committed, then times searches on node b once it has converged; smaller
+     shapes than the tool's (about 200 indexes of 50, and 20,000 documents in 4 shards).
+     Figures go to `docs/measurements.md`, then 7b is done.
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,

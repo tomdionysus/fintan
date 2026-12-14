@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1c-ii, the reference index: the rest of the queries
+
+`fintan/query/term_match`: Lucene's wildcard, a bounded regexp compiled to an automaton
+and run by Thompson's simulation (linear in the term, so `(a*)*b` cannot blow up), and the
+optimal string alignment distance, all on code points. The query value gains phrase,
+prefix, wildcard, regexp, fuzzy (prefix length, transpositions), range, exists and ids,
+and bool gains filter; the reference index answers each, and refuses a query of the
+wrong type for its field. Red on stubs, 15 of 24 failing (every new test); green, 80 of 80
+on corvus-jupiter.
+
 ## 2026-12-14: step 1, part 1c-i, the reference index: term, match, bool, BM25
 
 `fintan/query/query.h`: a query as a plain value, term, match and bool (must, should,

@@ -22,7 +22,7 @@ it). Next, in order:
    wins), term, phrase, prefix, wildcard, regexp, fuzzy and range queries with `must`,
    `should` and `must_not`, BM25 or a field sort, a window and a cursor, and terms,
    histogram, date histogram and stats aggregations, each bounded.
-   In three slices, each red then green and committed; next is 1c-ii:
+   In three slices, each red then green and committed; next is 1c-iii:
    - 1c-i: `ReferenceIndex(schema)`: `put(document)` (validated; a version lower than the
      one held is ignored and reported), `remove(id, version)`, `size()`; queries as a
      plain value (`fintan/query/query.h`: term, match (the field's analyser applied to the
@@ -30,9 +30,7 @@ it). Next, in order:
      `search(query, from, size)` gives hits {id, score} by BM25 (Lucene's: k1 1.2, b 0.75,
      idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
      Done (COMPLETED).
-   - 1c-ii: phrase (positions, slop 0), prefix, wildcard, regexp (a bounded subset of
-     Lucene's syntax), fuzzy (Damerau-Levenshtein, at most 2), range on number and time,
-     exists, ids.
+   - 1c-ii: done (COMPLETED).
    - 1c-iii: sort by number, time or keyword fields then id, `search_after` cursor, a
      bound on the window; aggregations terms, histogram, date histogram, stats, each
      bounded in buckets.
@@ -69,6 +67,18 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Multi-term queries (2026-12-14): prefix, wildcard, regexp and fuzzy score 1, as
+  Elasticsearch's constant_score rewrite (Elasticsearch blends fuzzy scores; Fintan does
+  not, for now); range, exists and ids score 1 too. A keyword field that folds folds a
+  prefix, wildcard or fuzzy value; a regexp is never folded, since folding would change its
+  escapes. Bounds as Lucene and Elasticsearch: a pattern at most 1,000 bytes, a regexp at
+  most 10,000 states and a repetition count at most 1,000, at most 2 edits. The regexp is
+  Lucene's syntax less its optional operators (`~ & @ < > #`) and quoted strings, which are
+  refused rather than read as literals; it runs as an automaton, linear in the term. A
+  phrase is slop 0, uses each word's whole term (not its n-grams), and scores as Lucene's
+  phrase: the sum of its terms' idf times the saturation of its frequency. Bool gains
+  `filter`; should is optional when must or filter is given. Range takes number and time
+  fields only (time as milliseconds).
 - Reference index semantics (2026-12-14), as Elasticsearch: a removal's version is kept, so
   an older put stays out; an equal version replaces (a replay). BM25 is Lucene's over exact
   statistics (N counts documents holding the field); a keyword field has no length

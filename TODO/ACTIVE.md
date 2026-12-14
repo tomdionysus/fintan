@@ -67,6 +67,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- A writer lease's own absence window (2026-12-14). `DagdaLeases` asks Dagda for a 30 s
+  window (contract 6) rather than the node's ten minutes, so a lost writer's shards pass on
+  after Dannan's dead_after and 30 s. A shorter window risks taking a lease from a writer
+  only briefly unheard; that is safe, as the manifest's lease fences the old writer's
+  commits, but it costs the old writer its pending changes, which the host replays.
+
 - Chunked segments (2026-12-14). A segment past the store's object bound is put as objects
   of at most the bound, in order, and its manifest entry names them all, so the register's
   refs keep every chunk alive. The design's "a manifest naming chunk objects" would need

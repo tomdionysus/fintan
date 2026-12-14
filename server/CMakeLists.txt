@@ -6,6 +6,6 @@
 #
 
 # fintand's own components, built over the library; the root in tools/fintand.cpp wires them.
-add_library(fintan_server STATIC owner_leases.cpp)
+add_library(fintan_server STATIC document_store.cpp owner_leases.cpp)
 target_include_directories(fintan_server PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(fintan_server PUBLIC fintan PRIVATE fintan_warnings)

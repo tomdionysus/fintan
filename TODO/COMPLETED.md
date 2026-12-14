@@ -2,6 +2,19 @@
 
 The record, newest first.
 
+## 2026-12-14: step 8, part 8b, the document store and change log
+
+- `server/document_store.h`: `DocumentStore`, fintand's documents and the library's
+  `DocumentSource`. The owner of an index, under its lease, orders its writes: `_seq_no`,
+  `_primary_term` (the epoch) and `_version`; `if_seq_no` with `if_primary_term`, and
+  create, checked on the owner (`VersionConflict`); `NotOwner` elsewhere; any node reads.
+- A write only adds keys, each named by the `_seq_no` and epoch that wrote it, judged by
+  the term table, so a stale owner's late writes are ignored and destroy nothing (ACTIVE,
+  Decisions). The cursor is a `_seq_no`; the empty cursor walks the documents written up
+  to the log's top, then tails the log.
+- Ten tests, seen red against stubs, then green.
+- Full suite on corvus-venus: 213 of 213 (2 disabled).
+
 ## 2026-12-14: step 8, part 8a, the owner's leases
 
 - `server/`, fintand's own components as the static library `fintan_server`, linked by

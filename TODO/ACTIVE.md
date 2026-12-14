@@ -22,14 +22,8 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   spaces cannot be majority spaces (design 9.1, "Acknowledgement"). Asked of Dagda's session
   (dagda-ee, 2026-12-14): planned for Dagda 0.9.0 as `RegisterOptions::majority`, the
   exact API to be told when on develop; then the documents space opens with it. Meanwhile the server acknowledges locally.
-- In progress, part 8b, the store and log: `server/document_store.h/.cpp` (`DocumentStore`,
-  `NotOwner`, `VersionConflict`, `Expect`, `Written`, `Stored`) and its test
-  `fintan/test/server_document_store_test.cpp`, written, not yet built. Still to do: add
-  `document_store.cpp` to `server/CMakeLists.txt` and the test to `fintan/test/CMakeLists.txt`,
-  see it red (stub the bodies) then green on venus, update COMPLETED, commit.
-  Its design is design 9.1 as now written: a write only adds keys
-  (`{index}/doc/{hex id}/{s}/{e}`, `{index}/log/{s}/{e}`, `{index}/term/{e}`), the term table
-  judges each key, the cursor is a `_seq_no`, and the empty cursor walks then tails.
+- Done (COMPLETED), part 8b: `server/document_store.h`, `DocumentStore`, the documents and
+  their change log, and the library's `DocumentSource` (design 9.1).
   Known gaps, for later parts: compaction (owner-only, caught-up-gated; design 9.1), dropping
   an index's keys, `changes_since` lists the whole log each call, a delete of a missing
   document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and

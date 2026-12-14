@@ -1,0 +1,215 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include "fintan/segment/segment.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+#include "fintan/analysis/analyser.h"
+#include "fintan/segment/encoding.h"
+#include "fintan/segment/writer.h"
+
+namespace fintan::segment {
+namespace {
+
+using schema::FieldType;
+
+constexpr std::size_t kHeader = 10;  // magic, format, schema version
+constexpr std::size_t kFooter = 16;  // directory offset, CRC, magic
+
+bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
+bool ordered(const schema::Field& field) { return field.type == FieldType::kNumber || field.type == FieldType::kTime; }
+
+double finite(double value) {
+  if (!std::isfinite(value)) throw FormatError("segment: a number that is not finite");
+  return value;
+}
+
+std::int64_t add_checked(std::int64_t base, std::uint64_t difference) {
+  // The room above base, in unsigned arithmetic, where it cannot overflow: at most 2^64 - 1, from the least int64.
+  if (difference > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - static_cast<std::uint64_t>(base))
+    throw FormatError("segment: a time past 64 bits");
+  return static_cast<std::int64_t>(static_cast<std::uint64_t>(base) + difference);
+}
+
+schema::Value read_value(ByteReader& in, const schema::Field& field) {
+  switch (field.type) {
+    case FieldType::kText:
+    case FieldType::kKeyword:
+      return std::string(in.bytes(in.remaining()));
+    case FieldType::kNumber:
+      return finite(in.f64());
+    case FieldType::kTime:
+      return schema::Time{in.zigzag()};
+  }
+  throw FormatError("segment: a field of no known type");
+}
+
+}  // namespace
+
+Segment Segment::open(std::string bytes) {
+  Segment out;
+  out._bytes = std::move(bytes);
+  const std::string_view all = out._bytes;
+  if (all.size() < kHeader + kFooter || all.substr(0, 4) != kMagic || all.substr(all.size() - 4) != kMagic)
+    throw FormatError("segment: not a segment (its magic is missing)");
+  ByteReader footer(all.substr(all.size() - kFooter, 12));
+  const std::uint64_t directory = footer.u64();
+  if (footer.u32() != crc32c(all.substr(0, all.size() - 8))) throw FormatError("segment: its checksum does not match");
+  if (directory < kHeader || directory > all.size() - kFooter) throw FormatError("segment: its directory is out of place");
+
+  ByteReader header(all.substr(4, kHeader - 4));
+  if (const auto format = header.u16(); format != kFormat) throw FormatError("segment: format " + std::to_string(format) + " is not known");
+  out._schema_version = header.u32();
+
+  // The sections tile the bytes between the header and the directory, in kind order.
+  ByteReader listing(all.substr(directory, all.size() - kFooter - directory));
+  if (listing.count(kSections) != kSections) throw FormatError("segment: a section is missing");
+  std::vector<std::string_view> sections;
+  std::size_t next = kHeader;
+  for (std::uint8_t kind = 1; kind <= kSections; ++kind) {
+    if (listing.u8() != kind) throw FormatError("segment: its sections are out of order");
+    const std::uint64_t offset = listing.varint(), length = listing.varint();
+    if (offset != next || length > directory - offset) throw FormatError("segment: a section is out of place");
+    sections.push_back(all.substr(offset, length));
+    next = offset + length;
+  }
+  listing.expect_done();
+  if (next != directory) throw FormatError("segment: bytes between its sections and its directory");
+
+  ByteReader in(sections[0]);
+  const std::size_t field_count = in.count(schema::kMaxFields);
+  for (std::size_t f = 0; f < field_count; ++f) {
+    schema::Field field;
+    field.name = std::string(in.bytes(schema::kMaxFieldName));
+    const std::uint8_t type = in.u8(), flags = in.u8(), stemming = in.u8(), ngrams = in.u8();
+    if (type > static_cast<std::uint8_t>(FieldType::kTime) || flags > 7 || stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) || ngrams > 1)
+      throw FormatError("segment: field " + field.name + " is not well formed");
+    field.type = static_cast<FieldType>(type);
+    field.stored = flags & 1;
+    field.fold_keyword = flags & 2;
+    field.analyser.fold = flags & 4;
+    field.analyser.stemming = static_cast<analysis::Stemming>(stemming);
+    if (ngrams) {
+      const std::size_t min = in.count(analysis::kMaxEdgeNgram), max = in.count(analysis::kMaxEdgeNgram);
+      field.analyser.edge_ngrams = analysis::EdgeNgrams{min, max};
+    }
+    out._fields.push_back(std::move(field));
+  }
+  in.expect_done();
+  try {
+    schema::Schema check(out._fields);
+  } catch (const std::invalid_argument& error) {
+    throw FormatError(std::string("segment: its fields are not a schema: ") + error.what());
+  }
+
+  in = ByteReader(sections[1]);
+  const std::size_t documents = in.count(std::min<std::uint64_t>(kMaxSegmentDocuments, in.remaining()));
+  for (std::size_t d = 0; d < documents; ++d) {
+    const std::string_view last = d == 0 ? std::string_view() : std::string_view(out._ids.back());
+    const std::size_t shared = in.count(last.size());
+    std::string id = std::string(last.substr(0, shared)) + std::string(in.bytes(schema::kMaxDocumentId));
+    if (id.empty() || id.size() > schema::kMaxDocumentId || (d > 0 && !(last < id))) throw FormatError("segment: its ids are not in order");
+    out._ids.push_back(std::move(id));
+    out._versions.push_back(in.varint());
+  }
+  in.expect_done();
+
+  in = ByteReader(sections[2]);
+  out._lengths.resize(field_count);
+  out._statistics.resize(field_count);
+  for (std::size_t f = 0; f < field_count; ++f) {
+    if (!scored(out._fields[f])) continue;
+    for (std::size_t d = 0; d < documents; ++d) {
+      const auto length = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+      out._lengths[f].push_back(length);
+      if (length > 0) {
+        out._statistics[f].documents += 1;
+        out._statistics[f].total_length += length;
+      }
+    }
+  }
+  in.expect_done();
+
+  in = ByteReader(sections[3]);
+  out._values.resize(field_count);
+  for (std::size_t f = 0; f < field_count; ++f) {
+    if (!ordered(out._fields[f])) continue;
+    out._values[f].resize(documents);
+    for (std::size_t d = 0; d < documents; ++d) {
+      auto& values = out._values[f][d];
+      const std::size_t count = in.count(in.remaining());
+      std::int64_t time = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        double value = 0;
+        if (out._fields[f].type == FieldType::kNumber) {
+          value = finite(in.f64());
+        } else {
+          time = i == 0 ? in.zigzag() : add_checked(time, in.varint());
+          value = static_cast<double>(time);
+        }
+        if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
+        values.push_back(value);
+      }
+    }
+  }
+  in.expect_done();
+
+  in = ByteReader(sections[4]);
+  out._stored.resize(documents);
+  for (std::size_t d = 0; d < documents; ++d) {
+    const std::size_t count = in.count(in.remaining());
+    for (std::size_t i = 0; i < count; ++i) {
+      const std::size_t f = in.count(field_count == 0 ? 0 : field_count - 1);
+      if (field_count == 0 || !out._fields[f].stored) throw FormatError("segment: a stored value of a field not stored");
+      out._stored[d].emplace_back(f, read_value(in, out._fields[f]));
+    }
+  }
+  in.expect_done();
+  return out;
+}
+
+std::optional<std::size_t> Segment::field_number(std::string_view name) const {
+  for (std::size_t f = 0; f < _fields.size(); ++f)
+    if (_fields[f].name == name) return f;
+  return std::nullopt;
+}
+
+std::optional<std::uint32_t> Segment::find(std::string_view id) const {
+  const auto found = std::lower_bound(_ids.begin(), _ids.end(), id);
+  if (found == _ids.end() || *found != id) return std::nullopt;
+  return static_cast<std::uint32_t>(found - _ids.begin());
+}
+
+std::uint32_t Segment::length(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || !scored(_fields[field]) || document >= _ids.size())
+    throw std::invalid_argument("segment: no length for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _lengths[field][document];
+}
+
+FieldStatistics Segment::statistics(std::size_t field) const {
+  if (field >= _fields.size() || !scored(_fields[field])) throw std::invalid_argument("segment: no statistics for field " + std::to_string(field));
+  return _statistics[field];
+}
+
+const std::vector<double>& Segment::values(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || !ordered(_fields[field]) || document >= _ids.size())
+    throw std::invalid_argument("segment: no values for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _values[field][document];
+}
+
+std::vector<std::pair<std::string, schema::Value>> Segment::stored(std::uint32_t document) const {
+  std::vector<std::pair<std::string, schema::Value>> out;
+  for (const auto& [field, value] : _stored.at(document)) out.emplace_back(_fields[field].name, value);
+  return out;
+}
+
+}  // namespace fintan::segment

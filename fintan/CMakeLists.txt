@@ -29,6 +29,9 @@ add_library(fintan SHARED
   reference/reference_index.cpp
   schema/document.cpp
   schema/schema.cpp
+  segment/encoding.cpp
+  segment/segment.cpp
+  segment/writer.cpp
   unicode/normalize.cpp
   unicode/ucd.cpp
   unicode/utf8.cpp

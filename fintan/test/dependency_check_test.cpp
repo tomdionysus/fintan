@@ -12,7 +12,6 @@
 #include <filesystem>
 #include <optional>
 #include <regex>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -25,8 +24,8 @@
 
 // What the library may depend on, enforced (the design, sections 1 and 9). The library links Dannan and Dagda only,
 // so a host takes nothing else with it: its sources include Fintan's own headers, Dannan's, Dagda's and the standard
-// library's, and nothing of the server's or of any authenticator's. Lugh is a plugin of the server's: its headers are
-// included by its adapter alone, so the server builds and runs without Lugh's package.
+// library's, and nothing of the server's or of any authenticator's. Lugh is a plugin of the server's, a shared library
+// loaded at run time: its headers are included in plugins/auth_lugh/ alone, so fintand never links Lugh.
 
 using fintan::test::strip_comments;
 
@@ -54,9 +53,8 @@ bool library_may_include(const std::string& header) {
 
 bool names_lugh(const std::string& header) { return header.rfind("lugh/", 0) == 0; }
 
-// The one place Lugh's headers may be included: the Lugh authenticator, built only when Lugh's package is found. Add
-// it here in the commit that writes it.
-const std::set<std::string> kLughAdapters = {};
+// The one place Lugh's headers may be included: the Lugh plugin, built only when Lugh's package is found.
+bool in_lugh_plugin(const std::string& path) { return path.rfind("plugins/auth_lugh/", 0) == 0; }
 
 // Every include of the given sources that fails the rule, as "path:line: header".
 template <typename Rule>
@@ -110,14 +108,20 @@ TEST(DependencyCheck, TheLibraryIncludesOnlyItselfDannanDagdaAndTheStandardLibra
   EXPECT_TRUE(hits.empty()) << "the library includes only fintan/, dannan/, dagda/ and the standard library:\n" << report(hits);
 }
 
-TEST(DependencyCheck, OnlyTheLughAdapterIncludesLugh) {
+TEST(DependencyCheck, OnlyTheLughPluginIncludesLugh) {
   const std::filesystem::path root(FINTAN_SOURCE_DIR);
-  for (const auto& adapter : kLughAdapters)
-    EXPECT_TRUE(std::filesystem::exists(root / adapter)) << adapter << " is listed as Lugh's adapter and does not exist";
-  const auto sources = fintan::test::service_sources(root, {"fintan", "tools"});
-  const auto hits =
-      breaches(root, sources, [](const std::string& path, const std::string& header) { return !names_lugh(header) || kLughAdapters.count(path) != 0; });
-  EXPECT_TRUE(hits.empty()) << "Lugh's headers are included by its adapter alone:\n" << report(hits);
+  // The plugins are checked once they exist: a plugin other than Lugh's may not include Lugh either.
+  std::vector<std::string> tops = {"fintan", "tools"};
+  if (std::filesystem::exists(root / "plugins")) tops.push_back("plugins");
+  const auto sources = fintan::test::service_sources(root, tops);
+  const auto hits = breaches(root, sources, [](const std::string& path, const std::string& header) { return !names_lugh(header) || in_lugh_plugin(path); });
+  EXPECT_TRUE(hits.empty()) << "Lugh's headers are included in plugins/auth_lugh/ alone:\n" << report(hits);
+}
+
+TEST(DependencyCheck, TheLughPluginIsKnownByItsPath) {
+  EXPECT_TRUE(in_lugh_plugin("plugins/auth_lugh/plugin.cpp"));
+  EXPECT_FALSE(in_lugh_plugin("tools/fintand.cpp"));
+  EXPECT_FALSE(in_lugh_plugin("plugins/auth_other/plugin.cpp"));
 }
 
 TEST(DependencyCheck, TheLibraryLinksNoAuthenticator) {

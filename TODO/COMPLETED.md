@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-14: step 2, part 2c, queries on one segment
+
+`fintan/segment/searcher.{h,cpp}`: a `query::Request` over one segment and a deleted set,
+every query, BM25 from the segment's statistics, sort, cursor, window and aggregation. The
+norms now give a text field's value count (`Segment::holds`, for `exists`); the result types
+moved to `fintan/query/search.h`; the reference index sums stats in ascending value order.
+The differential gate: 24 seeded corpora by 60 generated requests and their cursor pages,
+the same answer as the reference index, scores included; 16 more with deletes, all but
+scores; it fails if fewer than a fifth of the requests give hits or none is refused. Red
+on a stub, 0 of 3; green, 110 of 110 on corvus-jupiter.
+
 ## 2026-12-14: step 2, part 2b, terms
 
 The segment's term dictionary (byte order, prefix-compressed blocks of 32, the sparse

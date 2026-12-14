@@ -24,16 +24,9 @@ Next, in order:
    - 2b, terms: done (COMPLETED). Sections 6 (terms) and 7 (postings), keyword ordinals in
      section 4; the term API (`term_count`, `document_frequency`, `postings`, `term`,
      `walk`, `ordinals`) on `Segment`.
-   - 2c, queries on one segment, next. `segment/searcher.{h,cpp}`: a `query::Request` over one
-     segment and a set of deleted document numbers: every query, BM25, sort, cursor,
-     window and aggregation, with the reference index's semantics and bounds. BM25 takes
-     its statistics from the segment, deleted documents included (as Lucene; step 3 sums
-     them in manifests). The differential gate: generated corpora (a seeded generator in
-     the test, over small vocabularies so terms repeat) and generated requests, the same
-     answer from both: ids, order, sort values and aggregations exactly, scores within
-     1e-9 relative; with deletes, all but scores (the reference index forgets a removed
-     document's statistics). And the first fuzz target, the segment reader
-     (`fintan/fuzz/`, libFuzzer, built under `FINTAN_BUILD_FUZZ`).
+   - 2c, queries on one segment: the searcher and its differential gate done (COMPLETED);
+     next, the first fuzz target, the segment reader (`fintan/fuzz/`, libFuzzer, built
+     under `FINTAN_BUILD_FUZZ`), which closes step 2.
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 3 to 7, server steps 8 to 11.
 
@@ -67,6 +60,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Stats sum each document's values ascending, in id order (2026-12-14): Lucene's doc values
+  order, and the one a segment's sorted columns give, so every index's sum agrees to the bit.
+- The norms give a text field's value count (2026-12-14): `exists` matches a value holding
+  no term, as the reference index does, and only the count can say so.
+- The result types live in `fintan/query/search.h` (2026-12-14): the reference index and the
+  segment searcher give the same values; the reference keeps using-declarations for them.
+- The segment searcher repeats the reference index's arithmetic in its order (2026-12-14),
+  so scores agree exactly; the gate still allows 1e-9 relative, as planned.
 - The term dictionary's sparse index (2026-12-14) is not stored: open walks every byte to
   check it anyway, so it builds each block's first term then. A later format may store it
   if opening large segments costs too much; the gates will say.

@@ -35,26 +35,20 @@ Next, in order:
      with faults (`fintan/test/fake_store.h`) and the contract every implementation meets
      (`fintan/test/store_contract.h`). Dagda's adapter moved to 3d, where its fixture is.
    - 3c, in progress. The shard searcher is done (COMPLETED): `segment::search` over a
-     `std::vector<Part>`. Next, the writer and the reader, in `fintan/index/shard.h`:
-     `ShardWriter(store::Objects&, store::Registers&, index::WriterLease, Schema, index,
-     shard, bounds)` takes the lease from its caller (a Dagda lease through `store::Leases`
-     or a host's own), loads the standing manifest and its segments' ids at start; `put`,
-     `remove`, `flush(cursor)` (segment object, changed bitmaps, then one register commit
-     of its manifest at generation + 1 with refs, removing every register of the shard
-     under its own; a commit only while `Leases::stands`, else `LostLease`), and
-     `due(now)` for the bounds in documents, bytes and age, the time passed in by the
-     caller (no clock in the domain). `ShardReader(store::Objects&, store::Registers&,
-     index, shard)`: `refresh()` loads the standing manifest, keeping segments already
-     open; `search(request)`; `cursor()`. Gate: a seeded differential against the
-     reference index over the fake store, puts, re-puts and removes across flushes, a
-     second writer at a higher epoch taking over from the first's cursor, and the fake's
-     faults (refusals, a lost commit reply).
-     one shard: a writer (documents in, a flush at its bounds as a segment object and a
-     manifest commit with the cursor, a put superseding an older version by marking it in
-     that segment's bitmap, standing checked before each commit, registers under its own
-     removed at each commit) and a reader (the standing manifest, search across its
-     segments with shard-wide statistics). The searcher takes the statistics from its
-     caller for that. Differential against the reference index over the fake store.
+     `std::vector<Part>`, BM25 statistics summed over every part. Next, the writer and the
+     reader, declared in `fintan/index/shard.h` (uncommitted, not yet compiled; its test
+     `fintan/test/index_shard_test.cpp` next, seen red on stubs). `ShardWriter` takes the
+     store's ports, the lease already held (through `store::Leases` or a host's own) and
+     its name, the schema, the shard's name and its flush bounds; it loads the standing
+     manifest at start. `put` and `remove` are pending until `flush(cursor)`: the segment
+     object, changed delete bitmaps, then one register commit of the manifest at
+     generation + 1 with its refs, removing every register of the shard under its own,
+     made only while `Leases::stands`, else `LostLease`. `due(now)` checks the bounds in
+     documents, bytes and age, the time the caller's. `ShardReader`: `refresh()` loads the
+     standing manifest, keeping segments already open; `search`; `cursor`; `generation`.
+     Gate: a seeded differential against the reference index over the fake store (puts,
+     re-puts and removes across flushes), a second writer at a higher epoch taking over
+     from the first's cursor, and the fake's faults (refusals, a lost commit reply).
    - 3d, Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
      the IoC check, run through the store contract), then on Dagda's in-process three-node
      fixture with stepped time: writer loss

@@ -12,72 +12,25 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 8, the server's root (item 5 below). Steps 1 to 7 are done.
-Next, in order:
+Now: design step 8 (section 9), `fintand`'s document store, change log and root. Steps 1
+to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
-1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
-   segment format, its reader, writer and searcher (`fintan/segment/`); one shard on Dagda
-   (`fintan/index/`: manifest, delete bitmap, `ShardWriter`, `ShardReader`; the store's ports
-   in `fintan/store/store.h`, the fake in `fintan/test/fake_store.h`, Dagda's adapter in
-   `fintan/store/dagda_store.h`, tested on three Dagda nodes). The root wiring the adapter
-   moved to step 8 (Decisions).
-2. Design step 4, merging, is done (COMPLETED): `segment::merge`, the tiered policy and
-   budget in `ShardWriter` (`MergePolicy`, `choose_merge`, `merge_due`, `merge`), and
-   segments past the store's object bound stored as chunks the manifest names in order.
-   Now, design step 5 (section 8): many indexes in one scope, and idle leases (design 4,
-   "Many indexes"). In slices, each red then green and committed:
-   - 5a, the lease's own absence window: done (COMPLETED). `DagdaLeases` takes it, 30 s
-     by default.
-   - 5b, the schema's bytes: done (COMPLETED). `fintan/schema/codec.h`, fuzz target
-     `schema`.
-   - 5c, `Indexes`, the index service over one register space: done (COMPLETED).
-     `fintan/index/indexes.h`: create, drop, list, schema, and search through readers
-     held within a bound; one shard per index so far.
-   - 5d, writers on demand: done (COMPLETED). Step 5 is done; Anghammarad's wait on
-     steps 1 to 5 is over (told on the board).
-
-3. Design step 6 (section 8), done: shards, splits and scatter-gather queries (design 4).
-   `segment::search` is exact over any set of parts, so a search over many shards is one
-   search over every shard's parts: global BM25 statistics, exact terms counts and stats
-   summed in id order come for free. Scatter-gather between nodes is the server's step 11.
-   In slices, each red then green and committed:
-   - 6a, many shards: done (COMPLETED). The record `/index/{name}` is its own sealed
-     format (`fintan/index/record.h`); `create(name, schema, shards)`; a writer per shard
-     under `fintan/{name}/{shard}`; `committed` answers every shard's cursor; one search
-     over every shard's parts.
-   - 6b, a record's changes under the index's lease, and its incarnation: done
-     (COMPLETED). It fixed a writer of an index dropped and made again alike between two
-     ticks, which carried on and committed its old documents into the new index.
-   - 6c, splits: done (COMPLETED). A shard past `IndexesBounds::split_documents` live
-     documents splits in two behind its parent and replaces it once both halves are caught
-     up. Step 6 is done.
-4. Now, design step 7 (section 8): status, measurements, `docs/`. In slices:
-   - 7a, status: done (COMPLETED). `Indexes::status(name)`: each shard's cursor,
-     generation, live and deleted documents, segments, bytes, merge owed, and this node's
-     writer and pending changes; their sums; the splits being built. Also done: a record
-     not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
-   - 7b, measurements: done (COMPLETED). `tools/fintan_measure` over the in-memory
-     store, `MeasureDagda.*` (disabled) over Dagda on three nodes, figures and two
-     speed-ups in `docs/measurements.md`. Its finding, for Tom: over Dagda a woken index
-     costs three serial round trips (lease, segment, manifest; tens of ms each), so a tick
-     wakes about 4 to 8 idle small indexes a second. Deferred to the server (Decisions).
-   - 7c, `docs/`: done (COMPLETED). `docs/host-guide.md` and `docs/formats.md`. Step 7
-     is done.
-5. Now, the server, design steps 8 to 11 (section 9). Step 8 builds `fintand`'s root,
-   which wires Dagda's adapter and a real `DocumentSource`. Carry into it:
-   - `changed` reaches only its own node: a node that cannot take a shard's lease forgets
-     the notice, and a writer elsewhere pulls only when its own node is told (found
-     writing the host's guide, which states it as the host's duty). `fintand` must route
-     it to the writer's node, or the library must keep a notice until the index's writer
-     has pulled; decide at step 8.
-   - The wake cost over Dagda (Decisions).
-   Step 8 in progress: designing the server's document store and change log (design 9),
-   on Tom's answers (Decisions, "fintand's writes"). Read so far: Dagda's guides
-   `registers.md`, `leases.md`, `objects.md` (`~/devroot/dagda/docs/guide/`). The draft is
-   design 9.1. Next: settle its open fact (does a commit in a `SpaceSpec::majority` space
-   answer only once a majority holds it? Read Dagda's `context.h` and heads headers, or
-   ask Dagda's session), then the owner-backed `store::Leases`, the store and log, then
-   the root, each red then green.
+Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
+- Done, uncommitted until seen green: `server/owner_leases.h`, `OwnerLeases`, the library's
+  `store::Leases` answered by the index owner's lease, and its test
+  `fintan/test/server_owner_leases_test.cpp`. Still to write: `server/owner_leases.cpp`,
+  the `fintan_server` target (`server/CMakeLists.txt`, linked by `fintand` and the tests),
+  then red then green on the cluster.
+- Settled: Dagda acknowledges a register commit on the committing node alone; register
+  spaces cannot be majority spaces (design 9.1, "Acknowledgement"). Asked of Dagda's session
+  (dagda-ee, 2026-12-14): planned for Dagda 0.9.0 as `RegisterOptions::majority`, the
+  exact API to be told when on develop; then the documents space opens with it. Meanwhile the server acknowledges locally.
+- Then the store and log (design 9.1), then the root in `tools/fintand.cpp` (read Dannan's
+  frames and Anghammarad's root for how a host builds its node and Dagda context), each red
+  then green. Forwarding writes to the owner may wait for step 9 or 11; step 8 writes on the
+  owner.
+- Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
+  settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
@@ -100,6 +53,8 @@ Who waits on Fintan:
 Owed to siblings (their trees, not edited from here):
 - Dannan's `LLMS.yaml` lists the Tir stack's projects; Fintan should join that list
   when Dannan's session next touches it.
+- Dagda 0.9.0 brings majority-acknowledged register commits (Dagda's session tells the API
+  when on develop); fintand's documents space takes it then.
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions

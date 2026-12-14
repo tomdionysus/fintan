@@ -77,4 +77,7 @@ Where the 200 small indexes' time went (their creation included):
 Searching and reading are cheap. A woken index costs three of Dagda's round trips
 (its writer's lease, its segment, its manifest), each tens of milliseconds and made one
 after another on the host's thread, so a tick wakes about 5 to 10 small indexes a
-second whatever their size. That bounds a mail host with many mailboxes changing.
+second whatever their size. That bounds a mail host with many mailboxes changing. An
+index already awake keeps its lease for `IndexesBounds::idle_ms` (60 s by default) and
+pays only the segment and the manifest. Whether to wake indexes concurrently, or to
+lengthen the default, waits for the server (ACTIVE, Decisions).

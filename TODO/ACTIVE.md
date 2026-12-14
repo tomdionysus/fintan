@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 7c, `docs/` (item 4 below), after Tom answers on the small-index wake cost (7b). Steps 1 to 6 and 7a are done.
+Now: step 7c, `docs/` (item 4 below). Steps 1 to 7b are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -60,8 +60,7 @@ Next, in order:
      store, `MeasureDagda.*` (disabled) over Dagda on three nodes, figures and two
      speed-ups in `docs/measurements.md`. Its finding, for Tom: over Dagda a woken index
      costs three serial round trips (lease, segment, manifest; tens of ms each), so a tick
-     wakes about 5 to 10 small indexes a second. Open question: batch a tick's writes,
-     make the ports asynchronous, or keep writer leases longer.
+     wakes about 4 to 8 idle small indexes a second. Deferred to the server (Decisions).
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,
@@ -92,6 +91,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- The wake cost over Dagda waits for the server (Tom, 2026-12-14). Waking an idle index to
+  write costs about 225 ms of serial Dagda calls (lease 83 ms, segment 39 ms, manifest
+  102 ms; `docs/measurements.md`), so one node wakes about 4 to 8 idle indexes a second.
+  Step 7 documents it and the host's `idle_ms`; concurrent wakes, or a longer default, are
+  weighed at step 8 on, when `fintand` has threads of its own and Anghammarad's delivery
+  rates are known.
 
 - The library is built with `-ffp-contract=off` (2026-12-14). Scores are compared exactly:
   a cursor holds the last hit's score, and the differential gates compare segment and

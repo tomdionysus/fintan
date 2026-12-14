@@ -21,7 +21,13 @@ Next, in order:
    - 2a, the container and the per-document parts: done (COMPLETED). The format is
      described in `fintan/segment/segment.h`; the reader decodes the per-document parts
      into memory at open (the term dictionary, 2b, is read in place).
-   - 2b, terms, next. Per text and keyword field a term dictionary, terms in byte order in
+   - 2b, terms, in progress (uncommitted): `segment.h` already declares sections 6 terms and
+     7 postings, keyword ordinals in section 4, `Offset`, `Posting`, `kBlockTerms` 32,
+     `kValueGap` 100 and the term API (`term_count`, `document_frequency`, `postings`,
+     `term`, `walk`, `ordinals`), with stubs in `segment.cpp`. Next: the tests
+     (`fintan/test/segment_terms_test.cpp`: lookups, postings with gaps and offsets, prefix
+     walks across blocks of 100 terms, a walk stopped early, keyword ordinals), red on
+     jupiter, then the writer and reader, green, COMPLETED. The plan as written: Per text and keyword field a term dictionary, terms in byte order in
      blocks of 32, each prefix-compressed (shared length, suffix, document frequency,
      postings offset), with a sparse index of each block's first term; postings as
      delta-varint document numbers and frequencies, positions (text only, delta, with the

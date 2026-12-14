@@ -36,7 +36,30 @@ Next, in order:
      steps 1 to 5 is over (told on the board).
 
 3. Now, design step 6 (section 8): shards, splits and scatter-gather queries (design 4).
-   Plan it in slices in this file before writing code, as step 5 was. Then step 7 (status,
+   `segment::search` is exact over any set of parts, so a search over many shards is one
+   search over every shard's parts: global BM25 statistics, exact terms counts and stats
+   summed in id order come for free. Scatter-gather between nodes is the server's step 11.
+   In slices, each red then green and committed:
+   - 6a, many shards: the record becomes its own sealed format ("FNTR", format 1: the
+     schema's bytes, the next shard number, and the shards, each a number and the range
+     [lo, hi) of a 64-bit hash of the id it holds; one shard [0, 2^64) by default).
+     `create(name, schema, shards)` splits the range evenly (at most `kMaxShards`, 1024 as
+     Elasticsearch). The hash is written down here (FNV-1a 64 over the id's bytes, then
+     a 64-bit finaliser so short ids spread), as is the record. Writers per shard, the
+     lease `fintan/{name}/{shard}`, each pulling the index's stream and keeping its own
+     range's ids. `committed(name)` answers every shard's cursor; the host acknowledges up
+     to the least in its own order, so cursors stay opaque. Search: a reader per shard,
+     one `segment::search` over them all (`ShardReader` lends its parts).
+   - 6b, splits: a shard past `IndexesBounds::split_documents` (live documents in its
+     manifest) is split by its writer's node: it takes the two children's leases (new
+     shard numbers, the halves of the range), records them in the record as the parent's
+     children, and in each tick after the parent's own work pulls the children from ""
+     until a short batch, then flushes them and switches the record to the children,
+     removing the parent's registers in the same commit. The children are then at least
+     as far as anything the parent committed, so nothing is lost, and no cursor is
+     compared. A node that loses any of the three leases abandons the split; the next
+     writer of the parent starts it again (the children's registers are removed first).
+   Then step 7 (status, Then step 7 (status,
    measurements: index documents, segments and lag per design 6; `docs/`), then the server,
    steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
    `DocumentSource`).
@@ -65,6 +88,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- One pull for catch-up and rebuild (2026-12-14). Design 6's `all(cursor, limit)` folds
+  into `changes_since`: a writer starting from the empty cursor asks `changes_since("")`,
+  and a host whose change log is compacted (mail's is) answers it with a walk of every
+  document followed by its log's tail, its cursor saying which part it is in. The cursor
+  is opaque to Fintan, so the seam between the walk and the tail stays with the host,
+  which alone knows its log, and the port keeps one method.
 
 - Writers pull (2026-12-14). The host says an index changed (`Indexes::changed`), and a
   tick pulls `changes_since` from the writer's cursor, rather than the host pushing

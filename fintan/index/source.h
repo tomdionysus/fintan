@@ -19,7 +19,8 @@
 // The host's documents (design 6): the port an index's writer pulls its changes from, in the host's order, past a
 // cursor only the host reads. The mail host's source is an account's changes past a MODSEQ; fintand's, the documents it
 // stores. A writer commits the cursor that follows the last change it flushed, so the writer after it, on any node,
-// pulls from there.
+// pulls from there. From the empty cursor the source answers every document the index should hold, which is how an
+// index is built and rebuilt: a host whose log is compacted walks its documents, then its log's tail.
 
 namespace fintan::index {
 

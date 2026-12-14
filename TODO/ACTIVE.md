@@ -21,24 +21,10 @@ Next, in order:
    - 2a, the container and the per-document parts: done (COMPLETED). The format is
      described in `fintan/segment/segment.h`; the reader decodes the per-document parts
      into memory at open (the term dictionary, 2b, is read in place).
-   - 2b, terms, in progress (uncommitted): `segment.h` already declares sections 6 terms and
-     7 postings, keyword ordinals in section 4, `Offset`, `Posting`, `kBlockTerms` 32,
-     `kValueGap` 100 and the term API (`term_count`, `document_frequency`, `postings`,
-     `term`, `walk`, `ordinals`), with stubs in `segment.cpp`. Next: the tests
-     (`fintan/test/segment_terms_test.cpp`: lookups, postings with gaps and offsets, prefix
-     walks across blocks of 100 terms, a walk stopped early, keyword ordinals), red on
-     jupiter, then the writer and reader, green, COMPLETED. The plan as written: Per text and keyword field a term dictionary, terms in byte order in
-     blocks of 32, each prefix-compressed (shared length, suffix, document frequency,
-     postings offset), with a sparse index of each block's first term; postings as
-     delta-varint document numbers and frequencies, positions (text only, delta, with the
-     reference index's gap of 100 between values), and for a stored text field each
-     position's value number and byte offsets (for highlighting, step 10). The reader
-     gives exact lookup, an ordered walk from a prefix, and a full walk a predicate filters
-     (wildcard, regexp and fuzzy through `query/term_match`). And the keyword columns,
-     moved here from 2a since they index the dictionary: each document's ordinals in the
-     field's term order. Tests against the
-     reference index's terms on sample documents.
-   - 2c, queries on one segment. `segment/searcher.{h,cpp}`: a `query::Request` over one
+   - 2b, terms: done (COMPLETED). Sections 6 (terms) and 7 (postings), keyword ordinals in
+     section 4; the term API (`term_count`, `document_frequency`, `postings`, `term`,
+     `walk`, `ordinals`) on `Segment`.
+   - 2c, queries on one segment, next. `segment/searcher.{h,cpp}`: a `query::Request` over one
      segment and a set of deleted document numbers: every query, BM25, sort, cursor,
      window and aggregation, with the reference index's semantics and bounds. BM25 takes
      its statistics from the segment, deleted documents included (as Lucene; step 3 sums
@@ -81,6 +67,9 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- The term dictionary's sparse index (2026-12-14) is not stored: open walks every byte to
+  check it anyway, so it builds each block's first term then. A later format may store it
+  if opening large segments costs too much; the gates will say.
 - Segment integrity (2026-12-14): one CRC-32C over the whole segment, checked at open
   before anything is answered, and every section decoded through a bounded reader that
   throws `segment::FormatError` (a `std::runtime_error`, since bad bytes from a store are

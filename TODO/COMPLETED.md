@@ -2,6 +2,14 @@
 
 The record, newest first.
 
+## 2026-12-14: step 2, part 2b, terms
+
+The segment's term dictionary (byte order, prefix-compressed blocks of 32, the sparse
+index built at open) and postings (delta document numbers and frequencies; a text field's
+positions, with the reference index's gap of 100 between values; a stored text field's
+offsets: value number and bytes), and keyword ordinal columns. Every posting is checked at
+open. Red on stubs, 5 of 5 failing; green, 106 of 106 on corvus-jupiter.
+
 ## 2026-12-14: step 2, part 2a, the segment container
 
 `fintan/segment/`: `encoding` (LEB128 varints, zigzag, little-endian fixed integers,

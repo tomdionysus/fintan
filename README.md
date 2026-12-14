@@ -1,0 +1,49 @@
+# Fintan - The Full-Text Index
+
+[![CI](https://github.com/tomdionysus/fintan/actions/workflows/ci.yml/badge.svg)](https://github.com/tomdionysus/fintan/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/tomdionysus/fintan/graph/badge.svg)](https://codecov.io/gh/tomdionysus/fintan)
+[![CodeQL](https://github.com/tomdionysus/fintan/actions/workflows/codeql.yml/badge.svg)](https://github.com/tomdionysus/fintan/actions/workflows/codeql.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+Fintan is a full-text index in two parts:
+
+- **The library, `fintan::fintan`.** A system that runs on
+  [Dannan](https://github.com/tomdionysus/dannan), the network, and
+  [Dagda](https://github.com/tomdionysus/dagda), the store, links it to index and search its
+  own documents on its own cluster. It links those two and nothing else. Segments are immutable
+  Dagda objects, a writer per shard holds a Dagda lease, and readers follow new manifests as
+  they are committed.
+- **The server, `fintand`.** A host of the library like any other, on a cluster of its own,
+  serving the Elasticsearch 8 API: documents, `_bulk`, `_search` with the common Query DSL, and
+  aggregations. Sign-in is a plugin, [Lugh](https://github.com/tomdionysus/lugh) the main one;
+  with none configured it listens on loopback only.
+
+Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
+
+**Status:** version 0.1.0, the scaffold. Nothing indexes yet. The design is
+[`TODO/2026-12-14-design.md`](TODO/2026-12-14-design.md) and the plan is
+[`TODO/ACTIVE.md`](TODO/ACTIVE.md).
+
+## Project map
+
+[`LLMS.yaml`](LLMS.yaml) is the machine-readable map of this project: what it is, its
+interfaces, the standards it follows, its dependencies and its documents.
+
+## Building
+
+On Debian 13 with `libdannan-dev` and `libdagda-dev` from the tomcully.com apt source:
+
+```bash
+cmake -S . -B build -G Ninja -DFINTAN_BUILD_TESTING=ON
+cmake --build build
+./build/fintan_tests
+./build/fintand --version
+```
+
+A host uses the installed library with `find_package(fintan 0.1.0 CONFIG REQUIRED)` and links
+`fintan::fintan`, which brings Dagda and Dannan with it. `-DFINTAN_BUILD_SERVER=OFF` builds the
+library alone.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
+[`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part
+keeps.

@@ -199,6 +199,9 @@ dependencies:
     description: The relevance ranking, as Robertson and Zaragoza set it out.
 
 documentation:
+  - title: Overview
+    path: README.md
+    kind: overview
   - title: Design
     path: TODO/2026-12-14-design.md
     kind: design
@@ -212,3 +215,6 @@ documentation:
     path: TODO/ACTIVE.md
     kind: design
     authority: informative
+  - title: Contributing
+    path: CONTRIBUTING.md
+    kind: contributing

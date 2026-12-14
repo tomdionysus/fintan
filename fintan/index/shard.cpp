@@ -8,6 +8,7 @@
 #include "fintan/index/shard.h"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 #include "fintan/segment/encoding.h"
@@ -55,6 +56,27 @@ std::size_t weight(const schema::Document& document) {
   return bytes;
 }
 
+// A new segment's manifest entry: none of its documents deleted.
+SegmentEntry entry_of(const segment::Segment& added, std::string object, std::size_t bytes, const schema::Schema& schema) {
+  SegmentEntry entry;
+  entry.object = std::move(object);
+  entry.bytes = bytes;
+  entry.documents = static_cast<std::uint32_t>(added.size());
+  for (const auto& field : schema.fields()) {
+    const auto number = added.field_number(field.name);
+    const bool scored = field.type == schema::FieldType::kText || field.type == schema::FieldType::kKeyword;
+    entry.fields.push_back(number && scored ? added.statistics(*number) : segment::FieldStatistics{});
+  }
+  return entry;
+}
+
+std::uint64_t live_bytes(const SegmentEntry& entry) {
+  if (entry.documents == 0) return 0;
+  const auto live = entry.documents - entry.deleted;
+  // bytes * live / documents, without passing 64 bits.
+  return entry.bytes / entry.documents * live + entry.bytes % entry.documents * live / entry.documents;
+}
+
 void check_id(std::string_view id) {
   if (id.empty() || id.size() > schema::kMaxDocumentId) throw std::invalid_argument("a document id of " + std::to_string(id.size()) + " bytes");
 }
@@ -62,14 +84,15 @@ void check_id(std::string_view id) {
 }  // namespace
 
 ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, std::string lease_name, WriterLease lease,
-                         schema::Schema schema, ShardName name, FlushBounds bounds)
+                         schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy)
     : _objects(objects),
       _registers(registers),
       _leases(leases),
       _lease_name(std::move(lease_name)),
       _schema(std::move(schema)),
       _name(std::move(name)),
-      _bounds(bounds) {
+      _bounds(bounds),
+      _policy(policy) {
   if (lease.holder.empty()) throw std::invalid_argument("a writer lease with no holder");
   const Found found = find(_registers, _name);
   if (found.standing) {
@@ -170,28 +193,13 @@ void ShardWriter::flush(std::string cursor) {
   std::optional<segment::Segment> added;
   if (writer.size() > 0) {
     std::string bytes = writer.finish();
-    SegmentEntry entry;
-    entry.object = _objects.put(bytes);
+    const std::size_t size = bytes.size();
+    std::string object = _objects.put(bytes);
     added = segment::Segment::open(std::move(bytes));
-    entry.documents = static_cast<std::uint32_t>(added->size());
-    for (const auto& field : _schema.fields()) {
-      const auto number = added->field_number(field.name);
-      const bool scored = field.type == schema::FieldType::kText || field.type == schema::FieldType::kKeyword;
-      entry.fields.push_back(number && scored ? added->statistics(*number) : segment::FieldStatistics{});
-    }
-    next.segments.push_back(std::move(entry));
+    next.segments.push_back(entry_of(*added, std::move(object), size, _schema));
     deleted.emplace_back(added->size());
   }
-
-  const auto key = register_key(_name.index, _name.shard, next.lease);
-  std::vector<store::RegisterOp> ops{store::RegisterOp::put(key, encode(next), refs(next))};
-  const Found found = find(_registers, _name);
-  for (std::size_t m = 0; m < found.keys.size(); ++m) {
-    if (stands_over(found.manifests[m].lease, next.lease)) throw LostLease("a manifest under a later lease stands over this writer's");
-    if (found.keys[m] != key) ops.push_back(store::RegisterOp::remove(found.keys[m]));
-  }
-  if (!_leases.stands(_lease_name, next.lease)) throw LostLease("the writer's lease no longer stands");
-  _registers.commit(std::move(ops));
+  commit(next);
 
   for (auto at = _where.begin(); at != _where.end();) {
     if (_pending.contains(at->first) || !moved[at->second.first]) {
@@ -208,6 +216,109 @@ void ShardWriter::flush(std::string cursor) {
   _pending.clear();
   _pending_bytes = 0;
   _first_pending_ms.reset();
+}
+
+void ShardWriter::commit(const Manifest& next) {
+  const auto key = register_key(_name.index, _name.shard, next.lease);
+  std::vector<store::RegisterOp> ops{store::RegisterOp::put(key, encode(next), refs(next))};
+  const Found found = find(_registers, _name);
+  for (std::size_t m = 0; m < found.keys.size(); ++m) {
+    if (stands_over(found.manifests[m].lease, next.lease)) throw LostLease("a manifest under a later lease stands over this writer's");
+    if (found.keys[m] != key) ops.push_back(store::RegisterOp::remove(found.keys[m]));
+  }
+  if (!_leases.stands(_lease_name, next.lease)) throw LostLease("the writer's lease no longer stands");
+  _registers.commit(std::move(ops));
+}
+
+std::vector<std::size_t> choose_merge(const std::vector<SegmentEntry>& segments, const MergePolicy& policy) {
+  if (policy.segments_per_tier < 2 || policy.floor_bytes == 0 || policy.max_bytes == 0 || policy.bytes_per_second == 0)
+    throw std::invalid_argument("a merge policy that cannot merge");
+  // By tier, the segments that may be merged: (live bytes, place), smallest first.
+  std::map<std::size_t, std::vector<std::pair<std::uint64_t, std::size_t>>> tiers;
+  for (std::size_t s = 0; s < segments.size(); ++s) {
+    const std::uint64_t live = live_bytes(segments[s]);
+    if (live > policy.max_bytes) continue;
+    std::size_t tier = 0;
+    for (std::uint64_t bound = policy.floor_bytes; live / policy.segments_per_tier >= bound; bound *= policy.segments_per_tier) ++tier;
+    tiers[tier].emplace_back(live, s);
+  }
+  for (auto& [tier, members] : tiers) {
+    if (members.size() < policy.segments_per_tier) continue;
+    std::sort(members.begin(), members.end());
+    std::vector<std::size_t> chosen;
+    std::uint64_t total = 0;
+    for (const auto& [live, s] : members) {
+      if (chosen.size() == policy.segments_per_tier || live > policy.max_bytes - total) break;
+      total += live;
+      chosen.push_back(s);
+    }
+    if (chosen.size() < 2) continue;
+    std::sort(chosen.begin(), chosen.end());
+    return chosen;
+  }
+  for (std::size_t s = 0; s < segments.size(); ++s) {
+    const auto& entry = segments[s];
+    if (entry.deleted > 0 && std::uint64_t{entry.deleted} * 100 >= std::uint64_t{policy.deleted_percent} * entry.documents &&
+        live_bytes(entry) <= policy.max_bytes)
+      return {s};
+  }
+  return {};
+}
+
+bool ShardWriter::merge_due(std::int64_t now_ms) const {
+  if (due(now_ms) || (_merge_after_ms && now_ms < *_merge_after_ms)) return false;
+  return !choose_merge(_manifest.segments, _policy).empty();
+}
+
+bool ShardWriter::merge(std::int64_t now_ms) {
+  if (!merge_due(now_ms)) return false;
+  const auto chosen = choose_merge(_manifest.segments, _policy);
+  if (!_leases.stands(_lease_name, _manifest.lease)) throw LostLease("the writer's lease no longer stands");
+
+  // As flush: nothing of this writer's changes until the commit has landed.
+  std::vector<segment::Segment> inputs;
+  std::uint64_t input_bytes = 0;
+  for (const std::size_t s : chosen) {
+    inputs.push_back(segment::Segment::open(fetch(_objects, _manifest.segments[s].object)));
+    input_bytes += _manifest.segments[s].bytes;
+  }
+  std::vector<segment::MergeSource> sources;
+  for (std::size_t i = 0; i < chosen.size(); ++i) sources.push_back({&inputs[i], _deleted[chosen[i]]});
+  std::string bytes = segment::merge(_schema, sources);
+
+  Manifest next = _manifest;
+  next.generation += 1;
+  std::vector<std::vector<bool>> deleted;
+  std::vector<std::optional<std::size_t>> moved(_manifest.segments.size());
+  next.segments.clear();
+  for (std::size_t s = 0; s < _manifest.segments.size(); ++s) {
+    if (std::binary_search(chosen.begin(), chosen.end(), s)) continue;
+    moved[s] = next.segments.size();
+    next.segments.push_back(_manifest.segments[s]);
+    deleted.push_back(_deleted[s]);
+  }
+  std::optional<segment::Segment> added;
+  added = segment::Segment::open(bytes);
+  if (added->size() > 0) {
+    next.segments.push_back(entry_of(*added, _objects.put(bytes), bytes.size(), _schema));
+    deleted.emplace_back(added->size());
+  }
+  commit(next);
+
+  for (auto at = _where.begin(); at != _where.end();) {
+    if (!moved[at->second.first]) {
+      at = _where.erase(at);
+    } else {
+      at->second.first = *moved[at->second.first];
+      ++at;
+    }
+  }
+  if (added->size() > 0)
+    for (std::uint32_t d = 0; d < added->size(); ++d) _where.insert_or_assign(added->id(d), std::pair{next.segments.size() - 1, d});
+  _manifest = std::move(next);
+  _deleted = std::move(deleted);
+  _merge_after_ms = now_ms + static_cast<std::int64_t>(input_bytes * 1000 / _policy.bytes_per_second);
+  return true;
 }
 
 ShardReader::ShardReader(store::Objects& objects, store::Registers& registers, ShardName name)

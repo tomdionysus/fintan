@@ -38,8 +38,8 @@ Manifest sample() {
   manifest.schema_version = 4;
   manifest.generation = 12;
   manifest.cursor = std::string("modseq\0 42", 10);
-  manifest.segments.push_back(SegmentEntry{"seg-1", "", 3, 0, {{3, 17}, {0, 0}}});
-  manifest.segments.push_back(SegmentEntry{"seg-2", "del-2", 9, 2, {{8, 40}, {9, 9}}});
+  manifest.segments.push_back(SegmentEntry{"seg-1", "", 3, 0, {{3, 17}, {0, 0}}, 4100});
+  manifest.segments.push_back(SegmentEntry{"seg-2", "del-2", 9, 2, {{8, 40}, {9, 9}}, 1u << 30});
   return manifest;
 }
 

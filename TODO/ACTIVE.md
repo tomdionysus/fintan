@@ -28,8 +28,11 @@ Next, in order:
    and committed, differential against the reference index:
    - 4a, merging segments: done (COMPLETED). `segment::merge` (`fintan/segment/writer.h`)
      gives the very bytes the writer gives for the live documents written whole.
-   - 4b, the policy and budget in `ShardWriter`, and committing a merge.
-   - 4c, chunking past the object bound.
+   - 4b, the policy and budget in `ShardWriter`, committing a merge: done (COMPLETED).
+     `MergePolicy` and `choose_merge`, `ShardWriter::merge_due(now)` and `merge(now)`
+     (`fintan/index/shard.h`); the manifest records each segment's bytes.
+   - 4c, now: chunking a segment past the object bound, so `max_bytes` (12 MiB now)
+     may pass Dagda's 16 MiB.
 3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
    `fintand`'s root, which wires Dagda's adapter).
 
@@ -57,6 +60,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Merging (2026-12-14). The manifest carries each segment's bytes, as the tiered policy
+  sizes segments by live bytes; manifest format 1 changed in place, as nothing is released.
+  A merge runs synchronously on the host's thread, as flush does, one at a time, so the
+  design's "merges at once" is one until a host needs more; its size is bounded by
+  max_bytes (12 MiB, under Dagda's 16 MiB object bound until 4c chunks segments). The
+  budget holds the next merge back by the bytes merged over bytes_per_second, against the
+  caller's clock. A merge may run with changes pending, but never while a flush is due.
 
 - A merge copies postings, norms, columns and stored values rather than re-analysing
   documents (2026-12-14): unstored text is not in a segment, so documents cannot be rebuilt.

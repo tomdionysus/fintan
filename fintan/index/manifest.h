@@ -24,8 +24,8 @@
 //   "FNTM", u16 format (1)
 //   lease      bytes holder, varint epoch, zigzag since (Unix milliseconds)
 //   varint the schema version, varint the generation (from 1, raised at every commit), bytes the host cursor
-//   varint segment count; per segment: bytes object id, bytes delete bitmap id (empty: none deleted), varint its
-//              documents, varint those deleted, varint field count, then per field: varint documents, varint total
+//   varint segment count; per segment: bytes object id, bytes delete bitmap id (empty: none deleted), varint the
+//              object's bytes, varint its documents, varint those deleted, varint field count, then per field: varint documents, varint total
 //              length
 //   u32 the CRC-32C of every byte before it
 
@@ -52,6 +52,7 @@ struct SegmentEntry {
   std::uint32_t documents = 0;
   std::uint32_t deleted = 0;
   std::vector<segment::FieldStatistics> fields;  // per field of the schema, in its order; zero for a field of no terms
+  std::uint64_t bytes = 0;                       // the segment object's size
 
   bool operator==(const SegmentEntry&) const = default;
 };

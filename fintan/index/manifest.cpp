@@ -82,6 +82,7 @@ std::string encode(const Manifest& manifest) {
     require(entry.fields.size() <= kMaxFields, "too many fields");
     out.bytes(entry.object);
     out.bytes(entry.deletes);
+    out.varint(entry.bytes);
     out.varint(entry.documents);
     out.varint(entry.deleted);
     out.varint(entry.fields.size());
@@ -110,6 +111,7 @@ Manifest decode(std::string_view bytes) {
     entry.object = std::string(in.bytes(kMaxIdBytes));
     check(!entry.object.empty(), "empty segment id");
     entry.deletes = std::string(in.bytes(kMaxIdBytes));
+    entry.bytes = in.varint();
     entry.documents = static_cast<std::uint32_t>(in.count(kMaxU32));
     entry.deleted = static_cast<std::uint32_t>(in.count(entry.documents));
     check(entry.deleted == 0 || !entry.deletes.empty(), "documents deleted without a bitmap");

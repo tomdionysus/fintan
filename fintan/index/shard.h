@@ -44,6 +44,23 @@ struct FlushBounds {
   std::int64_t age_ms = 1000;                // since the first pending change: "searchable soon"
 };
 
+// How a writer merges its segments (design 4): Lucene's tiered policy, simplified, within a budget. A segment's size is
+// its live bytes, its bytes less its deleted documents' share; tier t holds the segments whose size, raised to at least
+// floor_bytes, is from floor_bytes * segments_per_tier^t up to the next tier's.
+struct MergePolicy {
+  std::size_t segments_per_tier = 10;                       // a tier merges once it holds this many; at least 2
+  std::uint64_t floor_bytes = std::uint64_t{1} << 20;       // smaller segments share the lowest tier
+  std::uint64_t max_bytes = std::uint64_t{12} << 20;        // the most live bytes one merge takes; under the store's object bound
+  std::uint32_t deleted_percent = 30;                       // a segment with this share deleted, or more, is rewritten alone
+  std::uint64_t bytes_per_second = std::uint64_t{8} << 20;  // the budget: a merge of n bytes holds the next back n / this
+};
+
+// The segments the policy merges next, by their places in the manifest, ascending; none for none. The lowest full tier
+// first, its smallest segments up to segments_per_tier and max_bytes (at least two, or none of it); else the first
+// segment past deleted_percent. Throws std::invalid_argument for segments_per_tier below 2, or a zero floor_bytes,
+// max_bytes or bytes_per_second.
+std::vector<std::size_t> choose_merge(const std::vector<SegmentEntry>& segments, const MergePolicy& policy);
+
 struct ShardName {
   std::string index;
   std::uint32_t shard = 0;
@@ -55,7 +72,7 @@ class ShardWriter {
   // through store::Leases, or a host's own); `leases` checks it stands before each commit. Throws LostLease when a
   // manifest standing over `lease` is found, store::Unavailable when the store does not answer.
   ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, std::string lease_name, WriterLease lease, schema::Schema schema,
-              ShardName name, FlushBounds bounds);
+              ShardName name, FlushBounds bounds, MergePolicy policy = {});
 
   // Pending until the next flush; `now_ms` starts the age bound. A version below the one held for the id (live,
   // pending, or removed while this writer runs) changes nothing and answers false; an equal one replaces (a replay).
@@ -70,9 +87,22 @@ class ShardWriter {
   // no longer stands.
   void flush(std::string cursor);
 
+  // Whether merge(now_ms) would run one: the policy chooses segments, no flush is due (merges stay behind writes), and
+  // the budget allows, the time the caller's.
+  bool merge_due(std::int64_t now_ms) const;
+
+  // When merge_due, merges the segments the policy chooses and commits the manifest naming the merged segment in place
+  // of them, its cursor unchanged; answers whether it did. Pending changes stay pending, for the next flush. Throws as
+  // flush does, having changed nothing.
+  bool merge(std::int64_t now_ms);
+
   const Manifest& manifest() const { return _manifest; }
 
  private:
+  // Puts next as the shard's register, removing every other, while the lease stands. Throws LostLease, or
+  // store::Unavailable, having committed nothing of this writer's own.
+  void commit(const Manifest& next);
+
   store::Objects& _objects;
   store::Registers& _registers;
   store::Leases& _leases;
@@ -80,6 +110,7 @@ class ShardWriter {
   schema::Schema _schema;
   ShardName _name;
   FlushBounds _bounds;
+  MergePolicy _policy;
   Manifest _manifest;
   std::map<std::string, std::pair<std::size_t, std::uint32_t>, std::less<>> _where;  // live id to (segment, document)
   std::vector<std::vector<bool>> _deleted;                                           // per manifest segment
@@ -87,6 +118,7 @@ class ShardWriter {
   std::map<std::string, std::uint64_t, std::less<>> _versions;                       // every id seen: live, pending or removed
   std::size_t _pending_bytes = 0;
   std::optional<std::int64_t> _first_pending_ms;
+  std::optional<std::int64_t> _merge_after_ms;  // the budget: no merge before then
 };
 
 class ShardReader {

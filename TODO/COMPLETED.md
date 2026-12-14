@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-14: step 4, part 4b, the shard's writer merges
+
+`MergePolicy` and the pure `choose_merge` in `fintan/index/shard.h`: segments tiered by live
+bytes (floor, then a factor of segments_per_tier a tier), the lowest full tier's smallest that
+fit under max_bytes merged, else one segment past its deleted share rewritten alone.
+`ShardWriter::merge_due(now)` and `merge(now)`: never while a flush is due nor before the
+budget allows (input bytes over bytes_per_second), the lease checked, the merged segment
+committed in place of its inputs through the commit flush now shares, changes pending kept.
+The manifest records each segment's bytes (format 1 changed in place). Red: 9 of 9 on stubs.
+Green: the merge suites 9 of 9 five times over, then the full suite 158 of 158 on
+corvus-saturn.
+
 ## 2026-12-14: step 4, part 4a, merging segments
 
 `segment::merge(schema, sources)` in `fintan/segment/writer.h`: segments and their delete

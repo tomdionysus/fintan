@@ -2,6 +2,13 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1c-iii (second half), aggregations; step 1 done
+
+Named terms, histogram, date histogram and stats aggregations on a search request
+(`fintan/query/search.h`), their results on `reference::Results`, over every match and
+bounded at 65,536 buckets. Red with the results left unfilled, 4 of 4 failing; green, 90
+of 90 on corvus-jupiter. This ends design step 1.
+
 ## 2026-12-14: step 1, part 1c-iii (first half), sort, cursor and window
 
 `fintan/query/search.h`: a search request as a value (query, sort keys, from, size, an

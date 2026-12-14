@@ -2,52 +2,30 @@
 
 ## Resume here
 
-Fintan, "The Full-Text Index", is a library and a server. Step 1, the scaffold, is done
-(record: `TODO/COMPLETED.md`): both targets build, `fintan_tests` holds the version test,
-the IoC check and the dependency check, and the installed package is proven by a host in
-`test/package/`. The design is `TODO/2026-12-14-design.md`; `CONTRIBUTING.md` holds the
-rules; `LLMS.yaml` maps the project (re-run the checker, `build/llms-venv`, after changing
-it). Next, in order:
+Fintan, "The Full-Text Index", is a library and a server. The scaffold and design step 1
+(section 8) are done (record: `TODO/COMPLETED.md`): the Unicode layer, the stemmer, the
+analyser, the schema and the document, and the in-memory reference index every later format
+is tested against (`fintan/reference/`: put and remove by version, the query value
+`fintan/query/query.h`, BM25, sort, cursor and window, and the bounded aggregations, with the
+request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
+`CONTRIBUTING.md` holds the rules; `LLMS.yaml` maps the project (re-run the checker,
+`build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
+and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
+tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
+Next, in order:
 
-1. Design step 1 (section 8): the schema, the analysers (UAX #29 word segmentation, NFKC
-   case folding, stemming and n-grams as options) with the UCD tables generated at build
-   time from data files kept in the tree, and the in-memory reference index every later
-   format is tested against. Tests first, from UAX #29's and UAX #15's own test files.
-   Part 1a, the Unicode layer, is done (COMPLETED). Dev loop: `build/dev.sh`
-   (incremental Release build and tests, `-j2`, nice 19) copied to
-   `/root/fintan-work/dev.sh` on a claimed machine, the tree rsynced to `src/`.
-   Part 1b, the stemmer, the analyser, the schema and the document, is done (COMPLETED).
-   Part 1c, tests first: the in-memory reference index every later format is
-   tested against (`fintan/reference/`): put and remove documents (the host's version
-   wins), term, phrase, prefix, wildcard, regexp, fuzzy and range queries with `must`,
-   `should` and `must_not`, BM25 or a field sort, a window and a cursor, and terms,
-   histogram, date histogram and stats aggregations, each bounded.
-   In three slices, each red then green and committed; next is 1c-iii:
-   - 1c-i: `ReferenceIndex(schema)`: `put(document)` (validated; a version lower than the
-     one held is ignored and reported), `remove(id, version)`, `size()`; queries as a
-     plain value (`fintan/query/query.h`: term, match (the field's analyser applied to the
-     query text, any term), bool with must, should, must_not and minimum_should_match);
-     `search(query, from, size)` gives hits {id, score} by BM25 (Lucene's: k1 1.2, b 0.75,
-     idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
-     Done (COMPLETED).
-   - 1c-ii: done (COMPLETED).
-   - 1c-iii, in two parts. Sort, cursor and window: done (COMPLETED). Next, the
-     aggregations: terms, histogram, date histogram (fixed interval in milliseconds) and
-     stats, on number, time and keyword fields, over the hits a request's query matches
-     (not its window), each bounded at 65,536 buckets (Elasticsearch's search.max_buckets),
-     a terms aggregation by its size (most documents first, then the term). Add them to
-     `query::Request` (`fintan/query/search.h`) as named aggregations and their results to
-     `reference::Results`. Tests first, red on stubs, then green, COMPLETED and this list.
-
+1. Design step 2 (section 8): the segment format, its writer and reader, and queries on one
+   segment, tests first and differential against the reference index. Its detailed plan
+   goes here before code.
 2. Before step 3: settle the two design checks below.
-3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
+3. Then the rest of section 8: library steps 3 to 7, server steps 8 to 11.
 
 Open design checks (before step 3, manifests and the lease):
 - A stale writer's register can reappear after removal and pin its segments: the current
   writer removes lower epochs whenever it sees one, not only at takeover.
 - Confirm with Dagda that a lease's epochs only increase across holders.
 
-The gate, as run for step 1: rsync the tree to a cluster machine under a claim, then
+The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
 install; build and run `test/package/`. `tools/ci.sh release` does the same with the stack
 built from its tags.
@@ -72,6 +50,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Aggregations (2026-12-14), as Elasticsearch's terms, histogram (min_doc_count 0),
+  date histogram (fixed interval only) and stats: over every document the query matches,
+  not the window; a document counts once per bucket, stats take every value; a terms
+  aggregation orders by count then value. Each is bounded at 65,536 buckets (search.max_buckets),
+  a histogram by the span from its least key to its greatest, so an interval too fine for
+  the data is refused rather than truncated.
 - Sorting (2026-12-14), as Elasticsearch: every order ends with the id, ascending, so it is
   total and a cursor (`search_after`: the last hit's sort values and id) is exact; with no
   keys the score orders, descending, and is the sort value. A document with several values

@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,12 +37,12 @@ inline void check_objects(store::Objects& objects) {
 
 template <class Settle>
 void check_registers(store::Registers& registers, const std::string& prefix, Settle settle) {
-  int notices = 0;
+  std::atomic<int> notices = 0;
   const auto token = registers.watch([&notices] { ++notices; });
   registers.commit({store::RegisterOp::put(prefix + "a/1", "one", {}), store::RegisterOp::put(prefix + "a/2", "two", {}),
                     store::RegisterOp::put(prefix + "b/1", "other", {})});
-  settle([&notices] { return notices > 0; });
-  EXPECT_GT(notices, 0);
+  settle([&notices] { return notices.load() > 0; });
+  EXPECT_GT(notices.load(), 0);
   EXPECT_EQ(registers.read(prefix + "a/1"), "one");
   EXPECT_EQ(registers.read(prefix + "a/3"), std::nullopt);
   EXPECT_EQ(registers.list(prefix + "a/"), (std::vector<std::pair<std::string, std::string>>{{prefix + "a/1", "one"}, {prefix + "a/2", "two"}}));
@@ -51,9 +52,9 @@ void check_registers(store::Registers& registers, const std::string& prefix, Set
   EXPECT_EQ(registers.list(prefix + "a/"), (std::vector<std::pair<std::string, std::string>>{{prefix + "a/2", "two again"}}));
 
   registers.unwatch(token);
-  const auto before = notices;
+  const int before = notices;
   registers.commit({store::RegisterOp::put(prefix + "c", "unwatched", {})});
-  EXPECT_EQ(notices, before);
+  EXPECT_EQ(notices.load(), before);
 }
 
 inline void check_leases(store::Leases& leases, const std::string& name) {

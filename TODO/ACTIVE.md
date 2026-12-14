@@ -19,15 +19,12 @@ it). Next, in order:
    Part 1b, in this order, tests first each time:
    - Done: `fintan/analysis/porter2.{h,cpp}`, `stem_english`, after Snowball's
      `english.sbl`; all 42,649 words of Snowball's vocabulary stem as Snowball does.
-   - `fintan/analysis/analyser.{h,cpp}`: `AnalyserOptions` {stemming none or English,
-     edge n-grams none or {min, max}}; `analyse(utf8, options)` gives tokens {term in
-     UTF-8, position, byte begin, byte end}: decode keeping byte offsets, `words`,
-     `nfkc_casefold` each word, stem, then n-grams. A keyword field folds or not, whole.
-   - `fintan/schema/schema.{h,cpp}`: field types text, keyword, number, time; stored or
-     not; per text field its analyser; a schema version; validation (unique names, at most
-     255 bytes, adding a field is a new version, changing or removing one refused).
-   - `fintan/schema/document.h`: id (opaque bytes, at most 256), the host's version,
-     field values; validated against a schema.
+   - In progress: the analyser (`fintan/analysis/analyser`), the schema and the document
+     (`fintan/schema/schema`, `document`), and `decode_utf8` with each code point's byte.
+     Tests and stubs are in the tree, not yet built; the real code waits in
+     `build/real/` (analyser.cpp, utf8.cpp, schema.cpp, document.cpp), to be copied over
+     the stubs after the red run. Blocked: the whole cluster stopped answering at about
+     17:45Z on 2026-12-14 (ssh "Host is down", the claim board unreachable).
    Then part 1c: the in-memory reference index (queries, BM25, sort, aggregations).
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
@@ -62,6 +59,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Analysis and schema bounds (2026-12-14), matching Elasticsearch where it has one: a term
+  is at most 255 bytes (a longer word is dropped but keeps its position, so no phrase
+  matches across it; a longer keyword is refused); token offsets are bytes of the UTF-8
+  given (the server converts for its clients); edge n-grams keep the whole term, the grams
+  at its position, at most 64 code points; unfolded text is NFC. A keyword is exact unless
+  folded. Field names are 1 to 255 bytes of UTF-8, none starting with `_` (Elasticsearch's
+  metadata); at most 1,000 fields. Time is milliseconds since the Unix epoch, a number a
+  finite double; a field has several values by repeating its name.
 - Fintan is also a server (Tom, 2026-12-14): `fintand`, in this repository as its own
   target, serving the Elasticsearch 8 API, core and aggregations (design 9). It keeps its
   own documents and change log in Dagda at full durability, and its indexes stay derived

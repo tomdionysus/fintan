@@ -16,11 +16,8 @@ Now: design step 8 (section 9), `fintand`'s document store, change log and root.
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
-- Done, uncommitted until seen green: `server/owner_leases.h`, `OwnerLeases`, the library's
-  `store::Leases` answered by the index owner's lease, and its test
-  `fintan/test/server_owner_leases_test.cpp`. Still to write: `server/owner_leases.cpp`,
-  the `fintan_server` target (`server/CMakeLists.txt`, linked by `fintand` and the tests),
-  then red then green on the cluster.
+- Done (COMPLETED): `server/`, the static library `fintan_server`, and its first part
+  `OwnerLeases`, the library's `store::Leases` answered by the index owner's lease.
 - Settled: Dagda acknowledges a register commit on the committing node alone; register
   spaces cannot be majority spaces (design 9.1, "Acknowledgement"). Asked of Dagda's session
   (dagda-ee, 2026-12-14): planned for Dagda 0.9.0 as `RegisterOptions::majority`, the

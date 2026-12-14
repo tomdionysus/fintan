@@ -29,6 +29,7 @@ add_executable(fintan_tests
   segment_searcher_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
+  server_owner_leases_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp
   dependency_check_test.cpp
@@ -43,7 +44,7 @@ add_executable(fintan_tests
 )
 target_include_directories(fintan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # The fuzz targets' registrations, run by the smoke test.
-target_link_libraries(fintan_tests PRIVATE fintan fintan_fuzz_targets dagda::test_fixtures GTest::gtest_main fintan_warnings)
+target_link_libraries(fintan_tests PRIVATE fintan fintan_server fintan_fuzz_targets dagda::test_fixtures GTest::gtest_main fintan_warnings)
 # The IoC and dependency checks read the sources they check; the version test compares with the project and its pins.
 target_compile_definitions(fintan_tests PRIVATE FINTAN_SOURCE_DIR="${PROJECT_SOURCE_DIR}" FINTAN_PROJECT_VERSION="${PROJECT_VERSION}"
                                                 FINTAN_DANNAN_MINIMUM="${FINTAN_DANNAN_MINIMUM}" FINTAN_DAGDA_MINIMUM="${FINTAN_DAGDA_MINIMUM}")

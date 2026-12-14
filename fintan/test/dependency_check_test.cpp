@@ -111,7 +111,7 @@ TEST(DependencyCheck, TheLibraryIncludesOnlyItselfDannanDagdaAndTheStandardLibra
 TEST(DependencyCheck, OnlyTheLughPluginIncludesLugh) {
   const std::filesystem::path root(FINTAN_SOURCE_DIR);
   // The plugins are checked once they exist: a plugin other than Lugh's may not include Lugh either.
-  std::vector<std::string> tops = {"fintan", "tools"};
+  std::vector<std::string> tops = {"fintan", "server", "tools"};
   if (std::filesystem::exists(root / "plugins")) tops.push_back("plugins");
   const auto sources = fintan::test::service_sources(root, tops);
   const auto hits = breaches(root, sources, [](const std::string& path, const std::string& header) { return !names_lugh(header) || in_lugh_plugin(path); });

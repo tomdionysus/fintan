@@ -121,6 +121,8 @@ fintan/<subsystem>/            header and source side by side, included as
 fintan/test/                   <subsystem>_<thing>_test.cpp, flat, one binary fintan_tests;
                                fixtures in fintan/test/fixtures/ (header-only)
 fintan/fuzz/                   libFuzzer targets, <format>_fuzz.cpp, one per parser
+server/                        fintand's own components, the static library fintan_server,
+                               linked by fintand and the tests; included as "server/x.h"
 tools/                         fintand.cpp, the server's composition root; ucd_gen.cpp, the
                                build tool that writes the Unicode tables; ci.sh
 plugins/auth_lugh/             the Lugh authentication plugin, loaded at run time

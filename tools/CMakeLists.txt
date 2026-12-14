@@ -7,7 +7,7 @@
 
 # fintand, the server and its composition root: a host of the library like any other.
 add_executable(fintand fintand.cpp)
-target_link_libraries(fintand PRIVATE fintan fintan_warnings)
+target_link_libraries(fintand PRIVATE fintan_server fintan_warnings)
 
 install(TARGETS fintand RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 

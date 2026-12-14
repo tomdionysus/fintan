@@ -24,7 +24,7 @@
 // Inversion of control, enforced. Outside the composition root and the adapters, nothing names a clock, the
 // environment, a thread, a process or a file write, a concrete adapter or sink, or a lock that is not Dannan's. As
 // Anghammarad's, from Lugh's node_ioc_check_test.cpp, itself from T.O.M.S's ioc-acceptance; a rule from the first
-// commit, so any hit fails. The library and the server are checked; the tests and fuzz targets are not the service.
+// commit, so any hit fails. The library and the server (server/, tools/) are checked; the tests and fuzz targets are not the service.
 
 using fintan::test::strip_comments;
 
@@ -132,7 +132,7 @@ TEST(IocCheck, CommentsAreNotSearched) {
 
 TEST(IocCheck, NothingOutsideTheCompositionRootAndTheAdapters) {
   const std::filesystem::path root(FINTAN_SOURCE_DIR);
-  const auto sources = fintan::test::service_sources(root, {"fintan", "tools"});
+  const auto sources = fintan::test::service_sources(root, {"fintan", "server", "tools"});
   // The tree is young: the version source and the root. Raise this as it grows, so a moved tree is noticed.
   ASSERT_GE(sources.size(), 2u) << "the source tree was not found at " << root;
   for (const auto& adapter : kAdapters) EXPECT_TRUE(std::filesystem::exists(root / adapter)) << adapter << " is listed as an adapter and does not exist";

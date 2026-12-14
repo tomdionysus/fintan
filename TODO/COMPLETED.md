@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-14: step 8, part 8a, the owner's leases
+
+- `server/`, fintand's own components as the static library `fintan_server`, linked by
+  `fintand` and the tests; the IoC and Lugh checks now read `server/` too.
+- `server/owner_leases.h`: `OwnerLeases`, the library's `store::Leases` as fintand gives
+  them. `fintan/{index}` and `fintan/{index}/{shard}` are both the index owner's lease, so
+  the library writes where the index's writes arrive; release lets nothing go; other names
+  throw `std::invalid_argument`. Four tests, seen red against a stub, then green.
+- Dagda acknowledges a register commit on the committing node alone; Dagda 0.9.0 brings
+  `RegisterOptions::majority` (design 9.1, "Acknowledgement").
+- Full suite on corvus-venus: 203 of 203 (2 disabled).
+
 ## 2026-12-14: step 7, part 7c, the documents (step 7 done)
 
 - `docs/host-guide.md`: linking, the ports and their Dagda adapters, a host's own leases,

@@ -1,0 +1,11 @@
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+
+# fintand's own components, built over the library; the root in tools/fintand.cpp wires them.
+add_library(fintan_server STATIC owner_leases.cpp)
+target_include_directories(fintan_server PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(fintan_server PUBLIC fintan PRIVATE fintan_warnings)

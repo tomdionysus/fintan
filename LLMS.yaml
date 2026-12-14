@@ -61,7 +61,8 @@ project:
       short absence window.
       The index service: indexes created, dropped, listed and searched in one register
       space, and written on demand from the host's document source under a lease each,
-      let go when idle. Not yet: shards and splits, status, and fintand.
+      let go when idle; an index held in many shards by id hash, each with its own writer,
+      searched as one. Not yet: splits, status, and fintand.
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

@@ -21,6 +21,7 @@
 #include "fintan/query/search.h"
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
+#include "fintan/segment/searcher.h"
 #include "fintan/segment/segment.h"
 #include "fintan/segment/writer.h"
 #include "fintan/store/store.h"
@@ -129,6 +130,9 @@ class ShardReader {
   // answer, segment::FormatError for an object that is not what the manifest says.
   void refresh();
   query::Results search(const query::Request& request) const;
+  // Appends the standing manifest's segments, as one search over many shards takes them; they are this reader's, valid
+  // until its next refresh.
+  void parts(std::vector<segment::Part>& out) const;
   // The standing manifest's host cursor; empty before the first commit.
   const std::string& cursor() const;
   std::uint64_t generation() const;

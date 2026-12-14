@@ -13,6 +13,7 @@ add_executable(fintan_tests
   index_indexes_test.cpp
   index_manifest_test.cpp
   index_merge_test.cpp
+  index_record_test.cpp
   index_shard_dagda_test.cpp
   index_shard_test.cpp
   query_term_match_test.cpp

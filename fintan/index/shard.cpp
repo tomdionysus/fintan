@@ -377,9 +377,13 @@ void ShardReader::refresh() {
 }
 
 query::Results ShardReader::search(const query::Request& request) const {
-  std::vector<segment::Part> parts;
-  for (std::size_t s = 0; s < _manifest.segments.size(); ++s) parts.push_back({*_segments.at(key_of(_manifest.segments[s])), _deleted[s]});
-  return segment::search(parts, request);
+  std::vector<segment::Part> all;
+  parts(all);
+  return segment::search(all, request);
+}
+
+void ShardReader::parts(std::vector<segment::Part>& out) const {
+  for (std::size_t s = 0; s < _manifest.segments.size(); ++s) out.push_back({*_segments.at(key_of(_manifest.segments[s])), _deleted[s]});
 }
 
 const std::string& ShardReader::cursor() const { return _manifest.cursor; }

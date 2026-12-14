@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "fintan/schema/codec.h"
+#include "fintan/segment/searcher.h"
 #include "fintan/unicode/utf8.h"
 
 namespace fintan::index {
@@ -26,7 +26,12 @@ std::string record_key(std::string_view name) { return std::string(kRecordPrefix
 // Every register of the index's shards.
 std::string shards_prefix(std::string_view name) { return std::string(name) + "/"; }
 
-std::string lease_name(std::string_view name) { return "fintan/" + std::string(name) + "/0"; }
+std::string lease_name(std::string_view name, std::uint32_t shard) { return "fintan/" + std::string(name) + "/" + std::to_string(shard); }
+
+bool holds(const ShardRange& range, std::string_view id) {
+  const auto hash = id_hash(id);
+  return hash >= range.first && hash <= range.last;
+}
 
 }  // namespace
 
@@ -61,10 +66,11 @@ void Indexes::close(std::string_view name) {
   _open.erase(found);
 }
 
-bool Indexes::create(std::string_view name, const schema::Schema& schema) {
+bool Indexes::create(std::string_view name, const schema::Schema& schema, std::size_t shards) {
+  auto bytes = encode_record(make_record(schema, shards));
   if (record(name)) return false;
   std::vector<store::RegisterOp> ops;
-  ops.push_back(store::RegisterOp::put(record_key(name), schema::encode(schema), {}));
+  ops.push_back(store::RegisterOp::put(record_key(name), std::move(bytes), {}));
   for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
   _registers.commit(std::move(ops));
   close(name);
@@ -90,55 +96,65 @@ std::vector<std::string> Indexes::list() {
 std::optional<schema::Schema> Indexes::schema(std::string_view name) {
   const auto bytes = record(name);
   if (!bytes) return std::nullopt;
-  return schema::decode(*bytes);
+  return decode_record(*bytes).schema;
 }
 
-std::optional<std::string> Indexes::committed(std::string_view name) {
-  if (!record(name)) return std::nullopt;
-  std::vector<Manifest> manifests;
-  for (const auto& [key, value] : _registers.list(shard_prefix(name, 0))) manifests.push_back(decode(value));
-  const auto at = standing(manifests);
-  return at ? manifests[*at].cursor : std::string();
+std::optional<std::vector<std::string>> Indexes::committed(std::string_view name) {
+  const auto bytes = record(name);
+  if (!bytes) return std::nullopt;
+  std::vector<std::string> cursors;
+  for (const auto& range : decode_record(*bytes).shards) {
+    std::vector<Manifest> manifests;
+    for (const auto& [key, value] : _registers.list(shard_prefix(name, range.shard))) manifests.push_back(decode(value));
+    const auto at = standing(manifests);
+    cursors.push_back(at ? manifests[*at].cursor : std::string());
+  }
+  return cursors;
 }
 
 void Indexes::changed(std::string_view name) {
   check_index_name(name);
-  if (const auto found = _writing.find(name); found != _writing.end()) {
-    found->second.changed = true;
-  } else if (std::find(_changed.begin(), _changed.end(), name) == _changed.end()) {
-    _changed.emplace_back(name);
+  for (auto at = _writing.lower_bound(WriterKey{std::string(name), 0}); at != _writing.end() && at->first.first == name; ++at) at->second.changed = true;
+  // Shards this node is not writing yet are tried at the next tick.
+  if (std::find(_changed.begin(), _changed.end(), name) == _changed.end()) _changed.emplace_back(name);
+}
+
+void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
+  const auto bytes = record(name);
+  if (!bytes) return;
+  const auto decoded = decode_record(*bytes);
+  for (const auto& range : decoded.shards) {
+    WriterKey key{name, range.shard};
+    if (_writing.contains(key)) continue;
+    const auto lease_at = lease_name(name, range.shard);
+    const auto lease = _leases.acquire(lease_at);
+    if (!lease) continue;  // another node writes the shard
+    try {
+      ShardWriter writer(_objects, _registers, _leases, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush, _bounds.merge);
+      auto cursor = writer.manifest().cursor;
+      _writing.emplace(std::move(key), Writing{*bytes, range, *lease, std::move(writer), std::move(cursor), true, now_ms});
+    } catch (const LostLease&) {
+      continue;
+    } catch (...) {
+      _leases.release(lease_at, *lease);
+      throw;
+    }
   }
 }
 
-bool Indexes::open_writer(const std::string& name, std::int64_t now_ms) {
-  auto bytes = record(name);
-  if (!bytes) return false;
-  const auto lease = _leases.acquire(lease_name(name));
-  if (!lease) return false;  // another node writes it
-  try {
-    ShardWriter writer(_objects, _registers, _leases, lease_name(name), *lease, schema::decode(*bytes), ShardName{name, 0}, _bounds.flush, _bounds.merge);
-    auto cursor = writer.manifest().cursor;
-    _writing.emplace(name, Writing{std::move(*bytes), *lease, std::move(writer), std::move(cursor), true, now_ms});
-  } catch (const LostLease&) {
-    return false;
-  } catch (...) {
-    _leases.release(lease_name(name), *lease);
-    throw;
-  }
-  return true;
-}
+void Indexes::let_go(const WriterKey& key, Writing& writing) { _leases.release(lease_name(key.first, key.second), writing.lease); }
 
-void Indexes::let_go(Writing& writing, const std::string& name) { _leases.release(lease_name(name), writing.lease); }
-
-bool Indexes::tick_writer(const std::string& name, Writing& writing, std::int64_t now_ms, TickReport& report) {
+bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report) {
+  const auto& name = key.first;
   if (record(name) != writing.record) {  // dropped, or created again: nothing of this writer's is committed back
-    let_go(writing, name);
+    let_go(key, writing);
     return false;
   }
   auto& writer = writing.writer;
   for (std::size_t pull = 0; writing.changed && pull < _bounds.pulls; ++pull) {
     auto changes = _source.changes_since(name, writing.cursor, _bounds.batch);
     for (auto& change : changes.changes) {
+      if (!holds(writing.range, change.id)) continue;  // another shard's
       if (!change.document) {
         writer.remove(change.id, change.version, now_ms);
         continue;
@@ -164,7 +180,7 @@ bool Indexes::tick_writer(const std::string& name, Writing& writing, std::int64_
     writer.merge(now_ms);
   }
   if (!writing.changed && writer.pending() == 0 && now_ms - writing.active_ms >= _bounds.idle_ms) {
-    let_go(writing, name);
+    let_go(key, writing);
     return false;
   }
   return true;
@@ -176,7 +192,7 @@ TickReport Indexes::tick(std::int64_t now_ms) {
   _changed.clear();
   for (auto& name : changed) {
     try {
-      open_writer(name, now_ms);
+      open_writers(name, now_ms);
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(name);
       _changed.push_back(std::move(name));  // asked again at the next tick
@@ -189,7 +205,7 @@ TickReport Indexes::tick(std::int64_t now_ms) {
     } catch (const LostLease&) {
       keep = false;  // another writer holds the index: its lease is not this node's to release
     } catch (const store::Unavailable&) {
-      report.unavailable.push_back(at->first);
+      report.unavailable.push_back(at->first.first);
     }
     at = keep ? std::next(at) : _writing.erase(at);
   }
@@ -205,15 +221,21 @@ std::optional<query::Results> Indexes::search(std::string_view name, const query
   }
   if (!bytes) return std::nullopt;
   if (found == _open.end()) {
-    schema::decode(*bytes);  // a record not of its format is refused before a reader opens under it
+    const auto decoded = decode_record(*bytes);  // a record not of its format is refused before a reader opens under it
+    std::vector<ShardReader> readers;
+    for (const auto& range : decoded.shards) readers.emplace_back(_objects, _registers, ShardName{std::string(name), range.shard});
     if (_open.size() == _bounds.readers) close(std::string(_recent.back()));
     _recent.emplace_front(name);
-    found = _open.emplace(std::string(name), Open{*bytes, ShardReader(_objects, _registers, ShardName{std::string(name), 0}), _recent.begin()}).first;
+    found = _open.emplace(std::string(name), Open{*bytes, std::move(readers), _recent.begin()}).first;
   } else {
     _recent.splice(_recent.begin(), _recent, found->second.recent);
   }
-  found->second.reader.refresh();  // on a throw, the reader is as it was
-  return found->second.reader.search(request);
+  std::vector<segment::Part> parts;
+  for (auto& reader : found->second.readers) {
+    reader.refresh();  // on a throw, each reader is as it was
+    reader.parts(parts);
+  }
+  return segment::search(parts, request);
 }
 
 }  // namespace fintan::index

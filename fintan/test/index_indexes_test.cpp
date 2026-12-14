@@ -21,6 +21,7 @@
 #include "fintan/index/manifest.h"
 #include "fintan/index/shard.h"
 #include "fintan/index/source.h"
+#include "fintan/reference/reference_index.h"
 #include "fintan/segment/encoding.h"
 #include "fintan/test/differential.h"
 #include "fintan/test/fake_store.h"
@@ -33,7 +34,9 @@ using fintan::index::Change;
 using fintan::index::Changes;
 using fintan::index::Indexes;
 using fintan::index::IndexesBounds;
+using fintan::index::kMaxShards;
 using fintan::index::ShardName;
+using fintan::index::ShardReader;
 using fintan::index::ShardWriter;
 using fintan::schema::Document;
 using fintan::test::FakeCluster;
@@ -88,6 +91,13 @@ void write(FakeNode& node, const std::string& index, const std::vector<std::stri
   for (const auto& id : ids) writer.put(Document{id, 1, {{"body", std::string("red fox")}}}, 0);
   writer.flush(cursor);
   node.release(lease_name, *lease);
+}
+
+// A one-shard index's cursor.
+std::optional<std::string> sole(const std::optional<std::vector<std::string>>& cursors) {
+  if (!cursors) return std::nullopt;
+  EXPECT_EQ(cursors->size(), 1u);
+  return cursors->empty() ? std::string() : cursors->front();
 }
 
 query::Request everything() {
@@ -255,11 +265,11 @@ TEST(IndexesWriting, WritesAChangedIndexFromItsSource) {
   EXPECT_TRUE(report.unavailable.empty());
   EXPECT_TRUE(report.refused.empty());
   EXPECT_EQ(indexes.writers(), 1u);
-  EXPECT_EQ(indexes.committed("mail"), "");  // pending until the flush's age bound
+  EXPECT_EQ(sole(indexes.committed("mail")), "");  // pending until the flush's age bound
   indexes.tick(999);
-  EXPECT_EQ(indexes.committed("mail"), "");
+  EXPECT_EQ(sole(indexes.committed("mail")), "");
   indexes.tick(1000);
-  EXPECT_EQ(indexes.committed("mail"), "3");
+  EXPECT_EQ(sole(indexes.committed("mail")), "3");
   EXPECT_EQ(ids_of(indexes.search("mail", everything())).size(), 3u);
 
   source.remove("mail", "a", 2);
@@ -267,13 +277,13 @@ TEST(IndexesWriting, WritesAChangedIndexFromItsSource) {
   indexes.changed("mail");
   indexes.tick(1500);
   indexes.tick(2500);
-  EXPECT_EQ(indexes.committed("mail"), "5");
+  EXPECT_EQ(sole(indexes.committed("mail")), "5");
   auto ids = ids_of(indexes.search("mail", everything()));
   std::sort(ids.begin(), ids.end());
   EXPECT_EQ(ids, (std::vector<std::string>{"b", "c", "d"}));
   ASSERT_FALSE(source.asked.empty());
   EXPECT_EQ(source.asked.back(), (std::pair<std::string, std::string>{"mail", "3"}));
-  EXPECT_FALSE(indexes.committed("other"));
+  EXPECT_FALSE(sole(indexes.committed("other")));
 }
 
 TEST(IndexesWriting, PullsInBatchesWithinATick) {
@@ -294,7 +304,7 @@ TEST(IndexesWriting, PullsInBatchesWithinATick) {
   indexes.tick(2);
   EXPECT_EQ(source.asked.size(), 4u);
   indexes.tick(1000);
-  EXPECT_EQ(indexes.committed("mail"), "7");
+  EXPECT_EQ(sole(indexes.committed("mail")), "7");
   EXPECT_THROW(Indexes(node, node, node, source, within_bounds(1, 0, 1)), std::invalid_argument);
   EXPECT_THROW(Indexes(node, node, node, source, within_bounds(1, 1, 0)), std::invalid_argument);
 }
@@ -342,7 +352,7 @@ TEST(IndexesWriting, CatchesUpFromTheStandingCursorOnAnotherNode) {
   ASSERT_FALSE(source.asked.empty());
   EXPECT_EQ(source.asked.back(), (std::pair<std::string, std::string>{"mail", "3"}));
   on_b.tick(71000);
-  EXPECT_EQ(on_b.committed("mail"), "5");
+  EXPECT_EQ(sole(on_b.committed("mail")), "5");
   EXPECT_EQ(ids_of(on_a.search("mail", everything())).size(), 5u);
 }
 
@@ -402,7 +412,7 @@ TEST(IndexesWriting, ReportsAndPassesARefusedDocument) {
   EXPECT_EQ(report.refused[0].id, "bad");
   EXPECT_FALSE(report.refused[0].why.empty());
   indexes.tick(1000);
-  EXPECT_EQ(indexes.committed("mail"), "3");
+  EXPECT_EQ(sole(indexes.committed("mail")), "3");
   EXPECT_EQ(ids_of(indexes.search("mail", everything())).size(), 2u);
 }
 
@@ -427,9 +437,9 @@ TEST(IndexesWriting, RetriesWhatTheStoreOrSourceDidNotAnswer) {
 
   cluster.refuse_next(1);  // the record read before the flush
   EXPECT_EQ(indexes.tick(1002).unavailable, (std::vector<std::string>{"mail"}));
-  EXPECT_EQ(indexes.committed("mail"), "");
+  EXPECT_EQ(sole(indexes.committed("mail")), "");
   EXPECT_TRUE(indexes.tick(1003).unavailable.empty());
-  EXPECT_EQ(indexes.committed("mail"), "2");
+  EXPECT_EQ(sole(indexes.committed("mail")), "2");
 }
 
 TEST(IndexesWriting, ALostLeaseLetsTheWriterGo) {
@@ -445,5 +455,112 @@ TEST(IndexesWriting, ALostLeaseLetsTheWriterGo) {
   const auto report = indexes.tick(1000);
   EXPECT_TRUE(report.unavailable.empty());
   EXPECT_EQ(indexes.writers(), 0u);
-  EXPECT_EQ(indexes.committed("mail"), "");
+  EXPECT_EQ(sole(indexes.committed("mail")), "");
+}
+
+// A sharded index answers every request as one index of the same documents does: one search over every shard's segments.
+TEST(IndexesSharding, AnswersAsTheReferenceIndex) {
+  using fintan::test::differential::differ;
+  using fintan::test::differential::Generator;
+  using fintan::test::differential::Tally;
+  Tally tally;
+  for (std::uint64_t seed = 801; seed < 809; ++seed) {
+    Generator generate(seed);
+    FakeCluster cluster;
+    FakeSource source;
+    FakeNode node(cluster, "n1");
+    Indexes indexes(node, node, node, source);
+    ASSERT_TRUE(indexes.create("mail", schema(), 1 + seed % 5));
+    fintan::reference::ReferenceIndex reference(schema());
+    for (const auto& document : generate.corpus(60)) {
+      reference.put(document);
+      source.changes["mail"].push_back(Change{document.id, document.version, document});
+    }
+    indexes.changed("mail");
+    indexes.tick(0);
+    indexes.tick(1000);
+    const auto cursors = indexes.committed("mail");
+    ASSERT_TRUE(cursors);
+    EXPECT_EQ(cursors->size(), 1 + seed % 5);
+    for (const auto& cursor : *cursors) EXPECT_EQ(cursor, std::to_string(source.changes["mail"].size()));
+    const auto search = [&](const query::Request& request) { return *indexes.search("mail", request); };
+    for (int r = 0; r < 40; ++r)
+      differ(tally, reference, search, generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
+  }
+  EXPECT_GT(tally.hits, 8 * 40 / 5) << tally.refused << " refused";
+}
+
+TEST(IndexesSharding, KeepsEachShardsOwnIds) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  ASSERT_TRUE(indexes.create("mail", schema(), 4));
+  for (int i = 0; i < 200; ++i) source.put("mail", "m" + std::to_string(i));
+  source.remove("mail", "m7", 2);
+  indexes.changed("mail");
+  indexes.tick(0);
+  EXPECT_EQ(indexes.writers(), 4u);
+  indexes.tick(1000);
+  const auto record = fintan::index::decode_record(*node.read("/index/mail"));
+  std::size_t total = 0;
+  for (const auto& range : record.shards) {
+    ShardReader reader(node, node, ShardName{"mail", range.shard});
+    reader.refresh();
+    const auto ids = ids_of(reader.search(everything()));
+    EXPECT_GT(ids.size(), 20u) << range.shard;
+    for (const auto& id : ids) EXPECT_EQ(fintan::index::shard_holding(record, fintan::index::id_hash(id)), range.shard) << id;
+    total += ids.size();
+    EXPECT_EQ(registers_under(cluster, "mail/" + std::to_string(range.shard) + "/"), 1u);
+  }
+  EXPECT_EQ(total, 199u);
+  EXPECT_EQ(ids_of(indexes.search("mail", everything())).size(), 100u);  // the request's window
+  EXPECT_EQ(indexes.search("mail", everything())->total, 199u);
+}
+
+TEST(IndexesSharding, RefusesAShardCountItCannotHold) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  EXPECT_THROW(indexes.create("mail", schema(), 0), std::invalid_argument);
+  EXPECT_THROW(indexes.create("mail", schema(), kMaxShards + 1), std::invalid_argument);
+  EXPECT_TRUE(indexes.list().empty());
+  EXPECT_TRUE(indexes.create("mail", schema(), kMaxShards));
+  EXPECT_EQ(indexes.committed("mail")->size(), kMaxShards);
+}
+
+TEST(IndexesSharding, TakesEachShardsLeaseOnItsOwn) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  Indexes on_b(b, b, b, source);
+  ASSERT_TRUE(on_a.create("mail", schema(), 3));
+  for (int i = 0; i < 30; ++i) source.put("mail", "m" + std::to_string(i));
+  const auto held = b.acquire("fintan/mail/1");  // b holds shard 1's lease, as its writer would
+  ASSERT_TRUE(held);
+  on_a.changed("mail");
+  on_a.tick(0);
+  EXPECT_EQ(on_a.writers(), 2u);
+  on_a.tick(1000);
+  EXPECT_EQ(*on_a.committed("mail"), (std::vector<std::string>{"30", "", "30"}));
+  b.release("fintan/mail/1", *held);
+
+  on_b.changed("mail");
+  on_b.tick(2000);
+  EXPECT_EQ(on_b.writers(), 1u);  // a holds the other two
+  on_b.tick(3000);
+  EXPECT_EQ(*on_b.committed("mail"), (std::vector<std::string>{"30", "30", "30"}));
+  EXPECT_EQ(on_a.search("mail", everything())->total, 30u);
+
+  cluster.take_over("fintan/mail/0", "n2");  // a loses one shard's lease: only that writer goes, at its next commit
+  for (int i = 0; i < 30; ++i) source.put("mail", "late" + std::to_string(i));
+  on_a.changed("mail");
+  on_a.tick(4000);
+  EXPECT_EQ(on_a.writers(), 2u);
+  on_a.tick(5000);
+  EXPECT_EQ(on_a.writers(), 1u);
+  EXPECT_EQ(*on_a.committed("mail"), (std::vector<std::string>{"30", "30", "60"}));
 }

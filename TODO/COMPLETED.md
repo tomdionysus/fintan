@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2026-12-14: step 6, part 6a, many shards
+
+`fintan/index/record.h`: the index record as its own sealed format, "FNTR" format 1 (the
+schema's bytes, the next shard number, each shard's number and inclusive hash range,
+CRC-32C), refused as a FormatError unless its shards cover every hash once in order;
+`make_record` splits evenly (1 to 1024 shards), `id_hash` is FNV-1a 64 then SplitMix64's
+finaliser, `shard_holding` finds a hash's shard. Fuzz targets `record` and `record_sealed`
+(about a million runs, no finding). `Indexes::create(name, schema, shards)`; a writer per
+shard under `fintan/{name}/{shard}`, each keeping its own range's ids from the index's
+stream; a shard another node holds is left to it, and a lost lease lets only that shard's
+writer go; `committed` answers each shard's cursor; a search is one `segment::search` over
+every shard's parts (`ShardReader::parts`), checked against the reference index through
+`differ` with 1 to 5 shards. Red: six tests on a stub. Green: the index tests 23 of 23,
+the full suite 187 of 187 on corvus-venus.
+
 ## 2026-12-14: step 5, part 5d, writers on demand; step 5 done
 
 `fintan/index/source.h`, the host's port: `DocumentSource::changes_since(index, cursor,

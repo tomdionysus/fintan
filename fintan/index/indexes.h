@@ -14,24 +14,29 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "fintan/index/record.h"
 #include "fintan/index/shard.h"
 #include "fintan/index/source.h"
 #include "fintan/query/search.h"
 #include "fintan/schema/schema.h"
 #include "fintan/store/store.h"
 
-// The indexes in one register space (design 4, "Many indexes"): each index a record at `/index/{name}` holding its
-// schema's bytes (fintan/schema/codec.h), and its shards' manifests under `{name}/`. A record's key starts with '/', which
-// no index name does, so no manifest key is ever a record's. Searches go through shard readers held within a bound,
-// the least recently searched let go first, so a node serving ten thousand small indexes does not hold them all open.
+// The indexes in one register space (design 4, "Many indexes"): each index a record at `/index/{name}`
+// (fintan/index/record.h: its schema and its shards), and its shards' manifests under `{name}/{shard}/`. A record's key
+// starts with '/', which no index name does, so no manifest key is ever a record's. A search is one search over every
+// shard's segments, so its statistics, counts and order are the whole index's, as one shard's would be. Searches go
+// through readers held within a bound, the least recently searched index let go first, so a node serving ten thousand
+// small indexes does not hold them all open.
 //
-// Writers are on demand. The host says an index has changed; at its next tick this node takes the index's writer lease
-// (`fintan/{name}/0`, through store::Leases: Dagda's, or the host's own), opens its writer at the standing manifest, and
-// pulls the host's changes from that manifest's cursor (fintan/index/source.h). Ticks flush when the writer is due,
-// merge within the budget, and let the lease go once the writer has been idle, nothing pending, for idle_ms. The host's
-// root calls tick from its own timer: the library names no thread and no clock.
+// Writers are on demand, one per shard. The host says an index has changed; at its next tick this node takes the lease
+// of each of the index's shards it can (`fintan/{name}/{shard}`, through store::Leases: Dagda's, or the host's own),
+// opens the shard's writer at its standing manifest, and pulls the host's changes from that manifest's cursor
+// (fintan/index/source.h), keeping those whose id hashes into the shard's range. Ticks flush when a writer is due, merge
+// within the budget, and let the lease go once the writer has been idle, nothing pending, for idle_ms. The host's root
+// calls tick from its own timer: the library names no thread and no clock.
 
 namespace fintan::index {
 
@@ -74,10 +79,10 @@ class Indexes {
   // Throws std::invalid_argument for a bound of 0 readers, batch or pulls, or a merge policy choose_merge refuses.
   Indexes(store::Objects& objects, store::Registers& registers, store::Leases& leases, DocumentSource& source, IndexesBounds bounds = {});
 
-  // Creates the index with this schema, its record committed together with the removal of any register left under its
-  // name; false, changing nothing, when this node already sees one. Throws std::invalid_argument for a name
-  // check_index_name refuses.
-  bool create(std::string_view name, const schema::Schema& schema);
+  // Creates the index with this schema and this many shards, splitting the ids' hashes evenly, its record committed
+  // together with the removal of any register left under its name; false, changing nothing, when this node already sees
+  // one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record refuses.
+  bool create(std::string_view name, const schema::Schema& schema, std::size_t shards = 1);
 
   // Removes the index's record and every register under its name in one commit, so the collector frees its objects;
   // false when this node sees no such index. Throws as create does.
@@ -93,32 +98,35 @@ class Indexes {
   // created again, since its reader was opened is read afresh.
   std::optional<query::Results> search(std::string_view name, const query::Request& request);
 
-  // The cursor of the index's standing manifest: every change the host's source gave before it is committed and
-  // searchable. Empty before the first flush; none when this node sees no such index.
-  std::optional<std::string> committed(std::string_view name);
+  // The cursor of each of the index's shards' standing manifests, in the record's order: every change the host's source
+  // gave before a shard's cursor is committed and searchable if it is the shard's. The host acknowledges a change once
+  // every shard's cursor is past it, in its own order of cursors. A shard's is empty before its first flush; none when
+  // this node sees no such index.
+  std::optional<std::vector<std::string>> committed(std::string_view name);
 
   // The host has changes for the index: the next tick writes them, here if this node can take the index's lease.
   // Throws as create does.
   void changed(std::string_view name);
 
   // Opens writers for the indexes changed, pulls, flushes, merges, and lets idle writers go; `now_ms` is the host's
-  // clock. A writer whose lease is lost, or whose index is dropped or created again, is let go.
+  // clock. A writer whose lease is lost, or whose index's record changes (dropped, or created again), is let go.
   TickReport tick(std::int64_t now_ms);
 
   // The indexes held open for search.
   std::size_t open_readers() const { return _open.size(); }
-  // The indexes this node is writing.
+  // The shards this node is writing.
   std::size_t writers() const { return _writing.size(); }
 
  private:
   struct Open {
-    std::string record;  // the record the reader was opened under
-    ShardReader reader;
+    std::string record;                // the record the readers were opened under
+    std::vector<ShardReader> readers;  // one per shard, in the record's order
     std::list<std::string>::iterator recent;
   };
 
   struct Writing {
     std::string record;  // the record the writer was opened under
+    ShardRange range;
     WriterLease lease;
     ShardWriter writer;
     std::string cursor;          // the source's cursor past every change pulled
@@ -129,11 +137,13 @@ class Indexes {
   // The record's bytes, read under a checked name; none for none.
   std::optional<std::string> record(std::string_view name);
   void close(std::string_view name);
-  // Opens the index's writer when this node can take its lease; answers whether it is writing.
-  bool open_writer(const std::string& name, std::int64_t now_ms);
+  using WriterKey = std::pair<std::string, std::uint32_t>;  // the index and the shard
+
+  // Opens a writer for each of the index's shards this node is not writing and can take the lease of.
+  void open_writers(const std::string& name, std::int64_t now_ms);
   // One tick of one writer; answers whether to keep it.
-  bool tick_writer(const std::string& name, Writing& writing, std::int64_t now_ms, TickReport& report);
-  void let_go(Writing& writing, const std::string& name);
+  bool tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report);
+  void let_go(const WriterKey& key, Writing& writing);
 
   store::Objects& _objects;
   store::Registers& _registers;
@@ -142,7 +152,7 @@ class Indexes {
   IndexesBounds _bounds;
   std::map<std::string, Open, std::less<>> _open;
   std::list<std::string> _recent;  // the open indexes' names, most recently searched first
-  std::map<std::string, Writing, std::less<>> _writing;
+  std::map<WriterKey, Writing> _writing;
   std::vector<std::string> _changed;  // indexes the host has changed that this node is not writing, in order told
 };
 

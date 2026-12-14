@@ -170,6 +170,44 @@ std::optional<std::vector<std::string>> Indexes::committed(std::string_view name
   return cursors;
 }
 
+std::optional<IndexStatus> Indexes::status(std::string_view name) {
+  const auto bytes = record(name);
+  if (!bytes) return std::nullopt;
+  const auto decoded = decode_record(*bytes);
+  IndexStatus out;
+  out.incarnation = decoded.incarnation;
+  out.splits = decoded.splits;
+  for (const auto& range : decoded.shards) {
+    ShardStatus shard;
+    shard.range = range;
+    std::vector<Manifest> manifests;
+    for (const auto& [key, value] : _registers.list(shard_prefix(name, range.shard))) manifests.push_back(decode(value));
+    if (const auto at = standing(manifests)) {
+      const auto& manifest = manifests[*at];
+      shard.cursor = manifest.cursor;
+      shard.generation = manifest.generation;
+      shard.segments = manifest.segments.size();
+      for (const auto& segment : manifest.segments) {
+        shard.documents += segment.documents - segment.deleted;
+        shard.deleted += segment.deleted;
+        shard.bytes += segment.bytes;
+      }
+      shard.merge_owed = !choose_merge(manifest.segments, _bounds.merge).empty();
+    }
+    if (const auto writing = _writing.find(WriterKey{std::string(name), range.shard}); writing != _writing.end()) {
+      shard.written_here = true;
+      shard.pending = writing->second.writer.pending();
+    }
+    out.documents += shard.documents;
+    out.deleted += shard.deleted;
+    out.segments += shard.segments;
+    out.bytes += shard.bytes;
+    out.merges_owed += shard.merge_owed;
+    out.shards.push_back(std::move(shard));
+  }
+  return out;
+}
+
 void Indexes::changed(std::string_view name) {
   check_index_name(name);
   for (auto at = _writing.lower_bound(WriterKey{std::string(name), 0}); at != _writing.end() && at->first.first == name; ++at) at->second.changed = true;

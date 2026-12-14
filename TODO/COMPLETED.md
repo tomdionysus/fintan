@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: step 7, part 7a, status
+
+- `Indexes::status(name)` answers `IndexStatus`: the incarnation, each shard's
+  `ShardStatus` (range, cursor, generation, live and deleted documents, segments, bytes,
+  merge owed, written here, pending), their sums, and the splits being built.
+- Tests: `IndexesStatus.CountsEachShardsDocumentsSegmentsAndBytes`,
+  `IndexesStatus.SaysWhenAMergeIsOwed`, and the split test checks the building splits.
+- Red: 3 failed on a stub. Green on corvus-venus: 198 of 198.
+
 ## 2026-12-14: an unreadable record no longer stops a tick
 
 - A record not of its format threw FormatError out of `Indexes::tick` from

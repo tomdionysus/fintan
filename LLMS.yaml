@@ -62,8 +62,9 @@ project:
       The index service: indexes created, dropped, listed and searched in one register
       space, and written on demand from the host's document source under a lease each,
       let go when idle; an index held in many shards by id hash, each with its own writer,
-      searched as one, and a shard past its bound split in two behind it. Not yet: status,
-      and fintand.
+      searched as one, and a shard past its bound split in two behind it; each index's
+      status (documents, segments, bytes, merges owed, each shard's cursor). Not yet:
+      fintand.
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

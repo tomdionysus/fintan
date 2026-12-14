@@ -707,6 +707,7 @@ TEST(IndexesSplitting, KeepsAnsweringWhileAShardSplits) {
     if (record.splits.empty()) continue;
     ++built;
     EXPECT_EQ(record.shards.size(), 1u);
+    EXPECT_EQ(indexes.status("mail")->splits, record.splits);
     EXPECT_EQ(indexes.committed("mail")->size(), 1u);
     EXPECT_EQ(indexes.writers(), 1u);
   }
@@ -774,4 +775,93 @@ TEST(IndexesWriting, ReportsAnIndexWhoseRecordIsNotOfItsFormat) {
   report = indexes.tick(2000);
   EXPECT_EQ(report.unreadable, (std::vector<std::string>{"mail"}));
   EXPECT_EQ(indexes.writers(), 0u);
+}
+
+// An index's status: each shard's standing manifest and this node's writer, summed; the host's cursor past a shard's is
+// its lag.
+TEST(IndexesStatus, CountsEachShardsDocumentsSegmentsAndBytes) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  Indexes on_b(b, b, b, source);
+  EXPECT_FALSE(on_a.status("mail"));
+  ASSERT_TRUE(on_a.create("mail", schema(), 2));
+  for (int i = 0; i < 30; ++i) source.put("mail", "m" + std::to_string(i));
+  source.remove("mail", "m7", 2);
+  on_a.changed("mail");
+  on_a.tick(0);
+  auto status = on_a.status("mail");
+  ASSERT_TRUE(status);
+  EXPECT_EQ(status->incarnation, 1u);
+  ASSERT_EQ(status->shards.size(), 2u);
+  std::size_t pending = 0;
+  for (const auto& shard : status->shards) {
+    EXPECT_TRUE(shard.written_here);
+    EXPECT_EQ(shard.generation, 0u);
+    EXPECT_EQ(shard.cursor, "");
+    EXPECT_EQ(shard.segments, 0u);
+    pending += shard.pending;
+  }
+  EXPECT_GE(pending, 29u);
+  EXPECT_EQ(status->documents, 0u);
+
+  on_a.tick(1000);
+  status = on_a.status("mail");
+  EXPECT_EQ(status->documents, 29u);
+  EXPECT_EQ(status->deleted, 0u);
+  EXPECT_EQ(status->segments, 2u);
+  EXPECT_GT(status->bytes, 0u);
+  EXPECT_EQ(status->merges_owed, 0u);
+  std::uint64_t bytes = 0;
+  for (const auto& shard : status->shards) {
+    EXPECT_EQ(shard.cursor, "31");
+    EXPECT_EQ(shard.generation, 1u);
+    EXPECT_EQ(shard.pending, 0u);
+    EXPECT_GT(shard.documents, 5u);
+    bytes += shard.bytes;
+  }
+  EXPECT_EQ(bytes, status->bytes);
+
+  source.remove("mail", "m3", 2);
+  on_a.changed("mail");
+  on_a.tick(2000);
+  on_a.tick(3000);
+  status = on_a.status("mail");
+  EXPECT_EQ(status->documents, 28u);
+  EXPECT_EQ(status->deleted, 1u);
+
+  const auto seen = on_b.status("mail");  // another node sees the same manifests, and writes none of them
+  ASSERT_TRUE(seen);
+  EXPECT_EQ(seen->documents, 28u);
+  for (const auto& shard : seen->shards) EXPECT_FALSE(shard.written_here);
+}
+
+TEST(IndexesStatus, SaysWhenAMergeIsOwed) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  auto bounds = within_bounds(256);
+  bounds.merge.segments_per_tier = 2;
+  Indexes indexes(node, node, node, source, bounds);
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  source.put("mail", "a");
+  indexes.changed("mail");
+  indexes.tick(0);
+  indexes.tick(1000);
+  source.put("mail", "b");
+  indexes.changed("mail");
+  indexes.tick(2000);
+  indexes.tick(3000);  // the second flush: a merge is owed, and runs at the next tick
+  auto status = indexes.status("mail");
+  EXPECT_EQ(status->segments, 2u);
+  EXPECT_EQ(status->merges_owed, 1u);
+  ASSERT_EQ(status->shards.size(), 1u);
+  EXPECT_TRUE(status->shards[0].merge_owed);
+  indexes.tick(4000);
+  status = indexes.status("mail");
+  EXPECT_EQ(status->segments, 1u);
+  EXPECT_EQ(status->merges_owed, 0u);
+  EXPECT_EQ(status->documents, 2u);
 }

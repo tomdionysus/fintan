@@ -82,6 +82,32 @@ struct TickReport {
   std::vector<Refused> refused;
 };
 
+// One shard as this node sees it: its standing manifest, and its writer if this node holds it.
+struct ShardStatus {
+  ShardRange range;
+  std::string cursor;            // the standing manifest's; the host's own cursor past it is the shard's lag
+  std::uint64_t generation = 0;  // 0 before its first flush
+  std::uint64_t documents = 0;   // live
+  std::uint64_t deleted = 0;     // held in segments until a merge drops them
+  std::size_t segments = 0;
+  std::uint64_t bytes = 0;
+  bool merge_owed = false;  // the merge policy would merge some of its segments now
+  bool written_here = false;
+  std::size_t pending = 0;  // changes this node's writer holds unflushed
+};
+
+// What the host shows of an index (design 6): every shard's figures, their sums, and the splits being built.
+struct IndexStatus {
+  std::uint64_t incarnation = 0;
+  std::vector<ShardStatus> shards;  // in the record's order
+  std::vector<Split> splits;        // building; their children are not among the shards yet
+  std::uint64_t documents = 0;
+  std::uint64_t deleted = 0;
+  std::size_t segments = 0;
+  std::uint64_t bytes = 0;
+  std::size_t merges_owed = 0;  // shards owing a merge
+};
+
 // One caller at a time: the host serialises its calls. Each call reads this node's view of the space; a store that does
 // not answer throws store::Unavailable, and a record or manifest that is not of its format throws segment::FormatError.
 class Indexes {
@@ -114,6 +140,9 @@ class Indexes {
   // every shard's cursor is past it, in its own order of cursors. A shard's is empty before its first flush; none when
   // this node sees no such index.
   std::optional<std::vector<std::string>> committed(std::string_view name);
+
+  // The index's status as this node sees it; none when this node sees no such index. Throws as search does.
+  std::optional<IndexStatus> status(std::string_view name);
 
   // The host has changes for the index: the next tick writes them, here if this node can take the index's lease.
   // Throws as create does.

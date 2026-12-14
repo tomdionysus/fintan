@@ -50,9 +50,17 @@ Next, in order:
    - 6c, splits: done (COMPLETED). A shard past `IndexesBounds::split_documents` live
      documents splits in two behind its parent and replaces it once both halves are caught
      up. Step 6 is done.
-4. Now, design step 7 (status, measurements: index documents, segments and lag per design
-   6; `docs/`). A record not of its format is now reported in the tick
-   (`TickReport::unreadable`) rather than thrown out of it (COMPLETED).
+4. Now, design step 7 (section 8): status, measurements, `docs/`. In slices:
+   - 7a, status: done (COMPLETED). `Indexes::status(name)`: each shard's cursor,
+     generation, live and deleted documents, segments, bytes, merge owed, and this node's
+     writer and pending changes; their sums; the splits being built. Also done: a record
+     not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
+   - 7b, measurements, next: index and query rates and latency (design 7, "measured, not
+     asserted"), a mail-shaped corpus (many small indexes) and one large one, first on the
+     fake store and then on Dagda's three-node fixture; a tool under `tools/`, its
+     figures recorded, not gated.
+   - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
+     ports, ticking, status), and the formats.
 5. Then the server,
    steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
    `DocumentSource`).
@@ -81,6 +89,11 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Status gives each shard's cursor, not a lag (2026-12-14). Cursors are opaque to Fintan
+  and ordered only by the host, so the host measures lag as its own cursor past each
+  shard's, as it already does to acknowledge. Status reads this node's view of the
+  manifests, as search does, and adds this node's writers' pending changes.
 
 - Splits are built beside their parent, by its writer's node (2026-12-14). The node takes
   both children's leases and, under the index's lease, records the split (the parent and

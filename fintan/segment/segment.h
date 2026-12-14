@@ -123,6 +123,12 @@ class Segment {
   // for another field's number or one out of range.
   const std::vector<double>& values(std::size_t field, std::uint32_t document) const;
 
+  // Exactly as written, for a merge: a text field's values in a document (a value holding no term counted), and a
+  // time field's values ascending as milliseconds (values gives doubles). Each throws std::invalid_argument for
+  // another field's number or one out of range.
+  std::uint32_t value_count(std::size_t field, std::uint32_t document) const;
+  const std::vector<std::int64_t>& times(std::size_t field, std::uint32_t document) const;
+
   // A document's stored values, in the order it gave them.
   std::vector<std::pair<std::string, schema::Value>> stored(std::uint32_t document) const;
 
@@ -152,6 +158,8 @@ class Segment {
   std::vector<std::vector<std::uint32_t>> _lengths;                         // by field number; empty for other types
   std::vector<FieldStatistics> _statistics;                                 // by field number
   std::vector<std::vector<bool>> _held;                                     // by field number, then document
+  std::vector<std::vector<std::uint32_t>> _counts;                          // by field number; empty but for text
+  std::vector<std::vector<std::vector<std::int64_t>>> _times;               // by field number, then document
   std::vector<std::vector<std::vector<double>>> _values;                    // by field number, then document
   std::vector<std::vector<std::pair<std::size_t, schema::Value>>> _stored;  // by document: field number, value
 

@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-14: step 4, part 4a, merging segments
+
+`segment::merge(schema, sources)` in `fintan/segment/writer.h`: segments and their delete
+bitmaps to one segment's bytes, equal byte for byte to the writer's for the live documents
+written whole (the writer now gathers its contents, then encodes them, and a merge gathers
+the same contents from segments). Segments of older schema versions merge under the newest;
+a live id in two sources, a bitmap of another size, a later schema or fields defined
+otherwise are refused. `Segment` gained `value_count` and `times` (exact). Red: 6 of 6 on a
+stub. Green: the segment and fuzz suites 30 of 30, then the full suite 149 of 149 on
+corvus-saturn.
+
 ## 2026-12-14: design step 3 closed, one shard on Dagda
 
 3a to 3d are below: the manifest and delete bitmap, the store's ports and their fake and

@@ -26,8 +26,8 @@ Next, in order:
    naming it in place of its inputs; segments past the store's object bound (Dagda: 16 MiB)
    are chunked here, as the merge is the first to make them. In slices, each red then green
    and committed, differential against the reference index:
-   - 4a, merging segments: a pure function from segments and their delete bitmaps to one
-     segment's bytes, equal in every query to the live documents written whole.
+   - 4a, merging segments: done (COMPLETED). `segment::merge` (`fintan/segment/writer.h`)
+     gives the very bytes the writer gives for the live documents written whole.
    - 4b, the policy and budget in `ShardWriter`, and committing a merge.
    - 4c, chunking past the object bound.
 3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
@@ -57,6 +57,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- A merge copies postings, norms, columns and stored values rather than re-analysing
+  documents (2026-12-14): unstored text is not in a segment, so documents cannot be rebuilt.
+  Its output is byte for byte the writer's for the live documents, under the newest schema,
+  which the tests check directly; `Segment` gives a text field's value count and exact times
+  for it, as its doubles lose times past 2^53.
 
 - Step 3 closed without wiring Dagda's adapter into `tools/fintand.cpp` (2026-12-14): the
   design puts `fintand`'s root at step 8, where it builds its Dannan node and Dagda context

@@ -9,8 +9,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -108,24 +111,66 @@ void write_value(ByteWriter& out, const schema::Value& value) {
   }
 }
 
-}  // namespace
+bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
 
-SegmentWriter::SegmentWriter(schema::Schema schema) : _schema(std::move(schema)) {}
+// Everything a segment's bytes hold, by the schema's field numbers, before encoding: what the writer gathers from
+// documents and a merge from segments.
+struct Contents {
+  std::vector<std::pair<std::string, std::uint64_t>> documents;             // id and version, in id order
+  std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> norms;  // a text or keyword field's: values, length
+  std::vector<std::vector<std::vector<double>>> numbers;                    // a number field's, ascending
+  std::vector<std::vector<std::vector<std::int64_t>>> times;                // a time field's, ascending
+  std::vector<std::vector<std::pair<std::size_t, schema::Value>>> stored;   // per document, in its order
+  Terms terms;
 
-void SegmentWriter::add(const schema::Document& document) {
-  schema::validate(document, _schema);
-  if (_documents.contains(document.id)) throw std::invalid_argument("document " + document.id + " is already in the segment");
-  if (_documents.size() >= kMaxSegmentDocuments) throw std::invalid_argument("a segment holds at most " + std::to_string(kMaxSegmentDocuments) + " documents");
-  _documents.emplace(document.id, document);
+  explicit Contents(const schema::Schema& schema, std::size_t count)
+      : norms(schema.fields().size()), numbers(norms.size()), times(norms.size()), stored(count), terms(norms.size()) {
+    const auto& fields = schema.fields();
+    for (std::size_t f = 0; f < fields.size(); ++f) {
+      if (scored(fields[f])) norms[f].resize(count);
+      if (fields[f].type == FieldType::kNumber) numbers[f].resize(count);
+      if (fields[f].type == FieldType::kTime) times[f].resize(count);
+    }
+  }
+};
+
+Contents gather(const schema::Schema& schema, const std::map<std::string, schema::Document, std::less<>>& documents) {
+  const auto& fields = schema.fields();
+  Contents out(schema, documents.size());
+  out.terms = invert(schema, documents);
+  std::uint32_t d = 0;
+  for (const auto& [id, document] : documents) {
+    out.documents.emplace_back(id, document.version);
+    for (const auto& [name, value] : document.values) {
+      const std::size_t f = field_number(schema, name);
+      const auto& field = fields[f];
+      if (scored(field)) {
+        out.norms[f][d].first += 1;
+        out.norms[f][d].second += value_length(field, value);
+      } else if (field.type == FieldType::kNumber) {
+        out.numbers[f][d].push_back(std::get<double>(value));
+      } else {
+        out.times[f][d].push_back(std::get<schema::Time>(value).milliseconds);
+      }
+      if (field.stored) out.stored[d].emplace_back(f, value);
+    }
+    for (auto& numbers : out.numbers)
+      if (!numbers.empty()) std::sort(numbers[d].begin(), numbers[d].end());
+    for (auto& times : out.times)
+      if (!times.empty()) std::sort(times[d].begin(), times[d].end());
+    d += 1;
+  }
+  return out;
 }
 
-std::string SegmentWriter::finish() const {
-  const auto& fields = _schema.fields();
-  const Terms terms = invert(_schema, _documents);
+std::string encode(const schema::Schema& schema, const Contents& contents) {
+  const auto& fields = schema.fields();
+  const Terms& terms = contents.terms;
+  const std::size_t count = contents.documents.size();
   ByteWriter out;
   out.raw(kMagic);
   out.u16(kFormat);
-  out.u32(_schema.version());
+  out.u32(schema.version());
   std::vector<std::pair<std::size_t, std::size_t>> sections;  // offset, length, in kind order
   const auto section = [&](const ByteWriter& body) {
     sections.emplace_back(out.size(), body.size());
@@ -148,28 +193,22 @@ std::string SegmentWriter::finish() const {
   section(body);
 
   body = ByteWriter();
-  body.varint(_documents.size());
+  body.varint(count);
   std::string_view last;
-  for (const auto& [id, document] : _documents) {
+  for (const auto& [id, version] : contents.documents) {
     const auto shared = static_cast<std::size_t>(std::mismatch(last.begin(), last.end(), id.begin(), id.end()).first - last.begin());
     body.varint(shared);
     body.bytes(std::string_view(id).substr(shared));
-    body.varint(document.version);
+    body.varint(version);
     last = id;
   }
   section(body);
 
   body = ByteWriter();
   for (std::size_t f = 0; f < fields.size(); ++f) {
-    if (fields[f].type != FieldType::kText && fields[f].type != FieldType::kKeyword) continue;
-    for (const auto& [id, document] : _documents) {
-      std::uint32_t count = 0, length = 0;
-      for (const auto& [name, value] : document.values) {
-        if (name != fields[f].name) continue;
-        count += 1;
-        length += value_length(fields[f], value);
-      }
-      if (fields[f].type == FieldType::kText) body.varint(count);
+    if (!scored(fields[f])) continue;
+    for (const auto& [values, length] : contents.norms[f]) {
+      if (fields[f].type == FieldType::kText) body.varint(values);
       body.varint(length);
     }
   }
@@ -181,7 +220,7 @@ std::string SegmentWriter::finish() const {
     if (type == FieldType::kKeyword) {
       std::map<std::string_view, std::uint32_t> ordinal;
       for (const auto& [term, holding] : terms[f]) ordinal.emplace(term, static_cast<std::uint32_t>(ordinal.size()));
-      std::vector<std::set<std::uint32_t>> held(_documents.size());
+      std::vector<std::set<std::uint32_t>> held(count);
       for (const auto& [term, holding] : terms[f])
         for (const auto& [document, occurrence] : holding) held[document].insert(ordinal.at(term));
       for (const auto& ordinals : held) {
@@ -192,44 +231,31 @@ std::string SegmentWriter::finish() const {
           previous = o;
         }
       }
-      continue;
-    }
-    if (type != FieldType::kNumber && type != FieldType::kTime) continue;
-    for (const auto& [id, document] : _documents) {
-      std::vector<double> numbers;
-      std::vector<std::int64_t> times;
-      for (const auto& [name, value] : document.values) {
-        if (name != fields[f].name) continue;
-        if (type == FieldType::kNumber)
-          numbers.push_back(std::get<double>(value));
-        else
-          times.push_back(std::get<schema::Time>(value).milliseconds);
+    } else if (type == FieldType::kNumber) {
+      for (const auto& numbers : contents.numbers[f]) {
+        body.varint(numbers.size());
+        for (const double number : numbers) body.f64(number);
       }
-      std::sort(numbers.begin(), numbers.end());
-      std::sort(times.begin(), times.end());
-      body.varint(numbers.size() + times.size());
-      for (const double number : numbers) body.f64(number);
-      for (std::size_t i = 0; i < times.size(); ++i) {
-        if (i == 0)
-          body.zigzag(times[0]);
-        else
-          body.varint(static_cast<std::uint64_t>(times[i]) - static_cast<std::uint64_t>(times[i - 1]));
+    } else if (type == FieldType::kTime) {
+      for (const auto& times : contents.times[f]) {
+        body.varint(times.size());
+        for (std::size_t i = 0; i < times.size(); ++i) {
+          if (i == 0)
+            body.zigzag(times[0]);
+          else
+            body.varint(static_cast<std::uint64_t>(times[i]) - static_cast<std::uint64_t>(times[i - 1]));
+        }
       }
     }
   }
   section(body);
 
   body = ByteWriter();
-  for (const auto& [id, document] : _documents) {
-    std::vector<std::pair<std::size_t, const schema::Value*>> stored;
-    for (const auto& [name, value] : document.values) {
-      const std::size_t f = field_number(_schema, name);
-      if (fields[f].stored) stored.emplace_back(f, &value);
-    }
+  for (const auto& stored : contents.stored) {
     body.varint(stored.size());
     for (const auto& [f, value] : stored) {
       body.varint(f);
-      write_value(body, *value);
+      write_value(body, value);
     }
   }
   section(body);
@@ -237,7 +263,7 @@ std::string SegmentWriter::finish() const {
   body = ByteWriter();
   ByteWriter postings;
   for (std::size_t f = 0; f < fields.size(); ++f) {
-    if (fields[f].type != FieldType::kText && fields[f].type != FieldType::kKeyword) continue;
+    if (!scored(fields[f])) continue;
     body.varint(terms[f].size());
     ByteWriter block;
     std::string_view last_term;
@@ -275,6 +301,86 @@ std::string SegmentWriter::finish() const {
   out.u32(crc32c(out.out()));
   out.raw(kMagic);
   return out.take();
+}
+
+}  // namespace
+
+SegmentWriter::SegmentWriter(schema::Schema schema) : _schema(std::move(schema)) {}
+
+void SegmentWriter::add(const schema::Document& document) {
+  schema::validate(document, _schema);
+  if (_documents.contains(document.id)) throw std::invalid_argument("document " + document.id + " is already in the segment");
+  if (_documents.size() >= kMaxSegmentDocuments) throw std::invalid_argument("a segment holds at most " + std::to_string(kMaxSegmentDocuments) + " documents");
+  _documents.emplace(document.id, document);
+}
+
+std::string SegmentWriter::finish() const { return encode(_schema, gather(_schema, _documents)); }
+
+std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& sources) {
+  const auto& fields = schema.fields();
+  // Every live document, by id: its source and its number there.
+  std::map<std::string_view, std::pair<std::size_t, std::uint32_t>> live;
+  for (std::size_t s = 0; s < sources.size(); ++s) {
+    const Segment* segment = sources[s].segment;
+    if (segment == nullptr) throw std::invalid_argument("merge: source " + std::to_string(s) + " has no segment");
+    const auto& deleted = sources[s].deleted;
+    if (!deleted.empty() && deleted.size() != segment->size())
+      throw std::invalid_argument("merge: source " + std::to_string(s) + "'s bitmap is not of its documents");
+    if (segment->schema_version() > schema.version()) throw std::invalid_argument("merge: source " + std::to_string(s) + " was written under a later schema");
+    const auto& own = segment->fields();
+    if (own.size() > fields.size() || !std::equal(own.begin(), own.end(), fields.begin()))
+      throw std::invalid_argument("merge: source " + std::to_string(s) + "'s fields are not the schema's");
+    for (std::uint32_t d = 0; d < segment->size(); ++d) {
+      if (!deleted.empty() && deleted[d]) continue;
+      if (!live.emplace(segment->id(d), std::pair{s, d}).second) throw std::invalid_argument("merge: document " + segment->id(d) + " is live twice");
+      if (live.size() > kMaxSegmentDocuments) throw std::invalid_argument("a segment holds at most " + std::to_string(kMaxSegmentDocuments) + " documents");
+    }
+  }
+
+  Contents out(schema, live.size());
+  std::vector<std::vector<std::uint32_t>> renumber(sources.size());  // a source's document's number in the merge
+  constexpr std::uint32_t kGone = std::numeric_limits<std::uint32_t>::max();
+  for (std::size_t s = 0; s < sources.size(); ++s) renumber[s].assign(sources[s].segment->size(), kGone);
+  std::uint32_t number = 0;
+  for (const auto& [id, from] : live) {
+    const auto& [s, d] = from;
+    const Segment& segment = *sources[s].segment;
+    renumber[s][d] = number;
+    out.documents.emplace_back(id, segment.version(d));
+    for (std::size_t f = 0; f < segment.fields().size(); ++f) {
+      const auto type = fields[f].type;
+      if (type == FieldType::kText)
+        out.norms[f][number] = {segment.value_count(f, d), segment.length(f, d)};
+      else if (type == FieldType::kKeyword)
+        out.norms[f][number] = {0, segment.length(f, d)};
+      else if (type == FieldType::kNumber)
+        out.numbers[f][number] = segment.values(f, d);
+      else
+        out.times[f][number] = segment.times(f, d);
+    }
+    for (auto& [name, value] : segment.stored(d)) out.stored[number].emplace_back(field_number(schema, name), std::move(value));
+    number += 1;
+  }
+
+  for (std::size_t s = 0; s < sources.size(); ++s) {
+    const Segment& segment = *sources[s].segment;
+    for (std::size_t f = 0; f < segment.fields().size(); ++f) {
+      if (!scored(fields[f])) continue;
+      std::vector<std::string> held;
+      segment.walk(f, "", [&](std::string_view term, std::uint32_t) {
+        held.emplace_back(term);
+        return true;
+      });
+      for (const auto& term : held) {
+        for (auto& posting : segment.postings(f, term)) {
+          const std::uint32_t to = renumber[s][posting.document];
+          if (to == kGone) continue;
+          out.terms[f][term][to] = Occurrence{posting.frequency, std::move(posting.positions), std::move(posting.offsets)};
+        }
+      }
+    }
+  }
+  return encode(schema, out);
 }
 
 }  // namespace fintan::segment

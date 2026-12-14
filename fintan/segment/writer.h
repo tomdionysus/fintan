@@ -10,12 +10,14 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
+#include "fintan/segment/segment.h"
 
-// A segment is built in memory from documents, then written whole as one immutable byte string (format 1, described
-// in fintan/segment/segment.h).
+// A segment is built in memory from documents, or merged from segments, then written whole as one immutable byte
+// string (format 1, described in fintan/segment/segment.h).
 
 namespace fintan::segment {
 
@@ -39,5 +41,17 @@ class SegmentWriter {
   schema::Schema _schema;
   std::map<std::string, schema::Document, std::less<>> _documents;
 };
+
+// A segment to merge and its deleted documents, one flag per document; empty when none is deleted.
+struct MergeSource {
+  const Segment* segment = nullptr;
+  std::vector<bool> deleted;
+};
+
+// The live documents of the sources as one segment under schema: the very bytes a SegmentWriter gives for those
+// documents written whole, so a merge loses nothing a reader sees, unstored text included. Throws
+// std::invalid_argument for a missing segment, a bitmap of another size, a segment of a later schema version or whose
+// fields are not the schema's first, an id live in two sources, or past kMaxSegmentDocuments.
+std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& sources);
 
 }  // namespace fintan::segment

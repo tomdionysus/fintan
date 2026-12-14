@@ -168,6 +168,7 @@ Segment Segment::open(std::string bytes) {
   out._lengths.resize(field_count);
   out._statistics.resize(field_count);
   out._held.assign(field_count, std::vector<bool>(documents, false));
+  out._counts.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
     if (!scored(out._fields[f])) continue;
     const bool text = out._fields[f].type == FieldType::kText;
@@ -176,6 +177,7 @@ Segment Segment::open(std::string bytes) {
       const auto length = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
       if (text && count == 0 && length > 0) throw FormatError("segment: a length without a value");
       out._held[f][d] = text ? count > 0 : length > 0;
+      if (text) out._counts[f].push_back(static_cast<std::uint32_t>(count));
       out._lengths[f].push_back(length);
       if (length > 0) {
         out._statistics[f].documents += 1;
@@ -188,6 +190,7 @@ Segment Segment::open(std::string bytes) {
   in = ByteReader(sections[3]);
   out._values.resize(field_count);
   out._ordinals.resize(field_count);
+  out._times.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
     if (out._fields[f].type == FieldType::kKeyword) {
       out._ordinals[f].resize(documents);
@@ -206,6 +209,7 @@ Segment Segment::open(std::string bytes) {
     }
     if (!ordered(out._fields[f])) continue;
     out._values[f].resize(documents);
+    if (out._fields[f].type == FieldType::kTime) out._times[f].resize(documents);
     for (std::size_t d = 0; d < documents; ++d) {
       auto& values = out._values[f][d];
       const std::size_t count = in.count(in.remaining());
@@ -217,6 +221,7 @@ Segment Segment::open(std::string bytes) {
         } else {
           time = i == 0 ? in.zigzag() : add_checked(time, in.varint());
           value = static_cast<double>(time);
+          out._times[f][d].push_back(time);
         }
         if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
         values.push_back(value);
@@ -313,6 +318,18 @@ const std::vector<double>& Segment::values(std::size_t field, std::uint32_t docu
   if (field >= _fields.size() || !ordered(_fields[field]) || document >= _ids.size())
     throw std::invalid_argument("segment: no values for field " + std::to_string(field) + " of document " + std::to_string(document));
   return _values[field][document];
+}
+
+std::uint32_t Segment::value_count(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || _fields[field].type != FieldType::kText || document >= _ids.size())
+    throw std::invalid_argument("segment: no value count for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _counts[field][document];
+}
+
+const std::vector<std::int64_t>& Segment::times(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || _fields[field].type != FieldType::kTime || document >= _ids.size())
+    throw std::invalid_argument("segment: no times for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _times[field][document];
 }
 
 std::vector<std::pair<std::string, schema::Value>> Segment::stored(std::uint32_t document) const {

@@ -54,7 +54,7 @@ project:
       tested: the text analysis (Unicode segmentation and normalisation, the
       English stemmer), the schema and the document, an in-memory reference
       index every later format is tested against, the immutable segment format
-      and queries on one segment, the manifest and the writer lease, the
+      and queries on one segment, merging segments, the manifest and the writer lease, the
       store's ports with Dagda's adapter, and one shard's writer and readers.
       Not yet: the index service a host links, the host contract and fintand.
       The design and the plan are in TODO/.

@@ -49,3 +49,32 @@ phrase still reads them.
 | one large index | 40,240 | 1.173 s, 34,313/s | 5 | 16 | 3,127,529 | 2,000 (73 refused) | 4.4 ms | 39 ms | 130 ms |
 
 The generator gives fewer changes than asked (its ids repeat).
+
+## 2026-12-14, over Dagda on three in-process nodes, same machine, seed 1
+
+`MeasureDagda.*` in `fintan/test/measure_dagda_test.cpp`, disabled in the gate (run it
+with `--gtest_also_run_disabled_tests --gtest_filter=MeasureDagda.*`): the index service
+on node a over Dagda's adapter, every store call counted and timed, and the searches on
+node b once it has seen every commit. Smaller shapes than the tool's. The machine was
+shared, and the small indexes' time varied from 31 s to 59 s between runs.
+
+| Shape | Changes | Indexing on a | Ticks | b saw it | Queries on b | p50 | p99 | Max |
+|---|---|---|---|---|---|---|---|---|
+| 200 indexes, 1 shard | 7,951 | 58.8 s, 135/s | 2 | 0.05 s later | 2,000 (69 refused) | 265 us | 653 us | 1.0 ms |
+| one index, 4 shards | 16,077 | 1.45 s, 11,101/s | 3 | 0.03 s later | 1,000 (28 refused) | 2.5 ms | 19 ms | 37 ms |
+
+Where the 200 small indexes' time went (their creation included):
+
+| Call | Calls | Time | Each |
+|---|---|---|---|
+| leases.acquire | 400 | 33.3 s | 83 ms |
+| leases.release | 200 | 15.4 s | 77 ms |
+| objects.put | 200 | 7.7 s | 39 ms |
+| registers.commit | 400 | 40.7 s | 102 ms |
+| registers.read | 1,802 | 0.5 s | 0.3 ms |
+| registers.list | 1,002 | 0.2 s | 0.2 ms |
+
+Searching and reading are cheap. A woken index costs three of Dagda's round trips
+(its writer's lease, its segment, its manifest), each tens of milliseconds and made one
+after another on the host's thread, so a tick wakes about 5 to 10 small indexes a
+second whatever their size. That bounds a mail host with many mailboxes changing.

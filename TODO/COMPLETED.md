@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 7, part 7b, over Dagda
+
+- `fintan/test/measure_dagda_test.cpp`: `MeasureDagda.DISABLED_ManySmallIndexes` and
+  `DISABLED_OneLargeIndex`, the index service over Dagda's adapter on three in-process
+  nodes, written on a and searched on b, each store call timed by a decorator over the
+  three ports. Figures in `docs/measurements.md`: 200 small indexes at 135 to 255 changes
+  per second, bound by three serial Dagda round trips per woken index; one index of 16,077
+  documents in 4 shards at 11,101 per second; b sees every commit within 0.05 s.
+- Full suite on corvus-venus: 199 of 199 (2 disabled).
+
 ## 2026-12-14: step 7, part 7b, the first profile
 
 - The searcher's match sets are vectors in document order, merged linearly, in place of

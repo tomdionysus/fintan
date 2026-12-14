@@ -1,0 +1,251 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "dagda/test/fixtures/cluster.h"
+#include "fintan/index/indexes.h"
+#include "fintan/index/source.h"
+#include "fintan/store/dagda_store.h"
+#include "fintan/test/generator.h"
+
+// Measured, not asserted (design 7): the index service over Dagda on three in-process nodes, written on one and searched
+// on another, the same shapes as tools/fintan_measure's at a smaller size. Disabled, as no gate uses its figures; run it
+// with --gtest_also_run_disabled_tests --gtest_filter=MeasureDagda.*. Figures in docs/measurements.md.
+
+using fintan::index::Change;
+using fintan::index::Changes;
+using fintan::index::Indexes;
+using fintan::index::IndexesBounds;
+using fintan::test::differential::Generator;
+namespace store = fintan::store;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr auto kDeadline = std::chrono::milliseconds(10000);
+constexpr auto kSettle = std::chrono::seconds(300);
+constexpr std::size_t kExtent = 16u << 20;
+constexpr auto kAbsence = std::chrono::milliseconds(500);
+
+dagda::heads::SpaceId open_space(dagda::test::ClusterNode& node) {
+  const auto opened = node.api().registers().open("fintan/registers", dagda::Context::Registers::defaults(), kDeadline);
+  EXPECT_TRUE(opened.opened) << opened.why;
+  return opened.space;
+}
+
+// The ports on one node.
+struct On {
+  explicit On(dagda::test::ClusterNode& node)
+      : objects(node.api(), kDeadline, kExtent),
+        registers(node.api(), open_space(node), kDeadline, node.context().time().executor()),
+        leases(node.api(), "fintan", kDeadline, kAbsence) {}
+  store::DagdaObjects objects;
+  store::DagdaRegisters registers;
+  store::DagdaLeases leases;
+};
+
+// The ports of a node, each call counted and timed, to say where a tick's time goes.
+class Timed final : public store::Objects, public store::Registers, public store::Leases {
+ public:
+  struct Spent {
+    std::size_t calls = 0;
+    double seconds = 0;
+  };
+
+  explicit Timed(On& on) : _on(on) {}
+
+  // Defined ahead of its callers, as its return type is deduced.
+  template <typename Call>
+  auto time(const char* name, Call call) {
+    const auto start = std::chrono::steady_clock::now();
+    auto out = call();
+    auto& spent = _spent[name];
+    spent.calls += 1;
+    spent.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return out;
+  }
+
+  std::string put(std::string_view bytes) override {
+    return time("objects.put", [&] { return _on.objects.put(bytes); });
+  }
+  std::optional<std::string> get(std::string_view id) override {
+    return time("objects.get", [&] { return _on.objects.get(id); });
+  }
+  std::size_t max_bytes() const override { return _on.objects.max_bytes(); }
+  void commit(std::vector<store::RegisterOp> ops) override {
+    time("registers.commit", [&] {
+      _on.registers.commit(std::move(ops));
+      return 0;
+    });
+  }
+  std::optional<std::string> read(std::string_view key) override {
+    return time("registers.read", [&] { return _on.registers.read(key); });
+  }
+  std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) override {
+    return time("registers.list", [&] { return _on.registers.list(prefix); });
+  }
+  std::size_t watch(std::function<void()> notice) override { return _on.registers.watch(std::move(notice)); }
+  void unwatch(std::size_t token) override { _on.registers.unwatch(token); }
+  std::optional<fintan::index::WriterLease> acquire(std::string_view name) override {
+    return time("leases.acquire", [&] { return _on.leases.acquire(name); });
+  }
+  bool stands(std::string_view name, const fintan::index::WriterLease& mine) override {
+    return time("leases.stands", [&] { return _on.leases.stands(name, mine); });
+  }
+  void release(std::string_view name, const fintan::index::WriterLease& mine) override {
+    time("leases.release", [&] {
+      _on.leases.release(name, mine);
+      return 0;
+    });
+  }
+
+  void print() const {
+    for (const auto& [name, spent] : _spent)
+      std::printf("    %-17s %7zu calls, %9.3f s, %8.0f us each\n", name.c_str(), spent.calls, spent.seconds,
+                  spent.seconds * 1e6 / static_cast<double>(spent.calls));
+  }
+
+ private:
+  On& _on;
+  std::map<std::string, Spent> _spent;
+};
+
+// Each index's changes in order; a cursor is the count given before it, in decimal.
+class MemorySource final : public fintan::index::DocumentSource {
+ public:
+  Changes changes_since(std::string_view index, std::string_view cursor, std::size_t limit) override {
+    const auto& all = changes[std::string(index)];
+    const std::size_t from = cursor.empty() ? 0 : std::stoul(std::string(cursor));
+    Changes out;
+    for (std::size_t i = from; i < all.size() && out.changes.size() < limit; ++i) out.changes.push_back(all[i]);
+    out.next = std::to_string(from + out.changes.size());
+    return out;
+  }
+
+  std::map<std::string, std::vector<Change>> changes;
+};
+
+double seconds_since(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
+
+// Whether every shard of every index is at the end of its stream, as this node sees it.
+bool all_committed(Indexes& indexes, const MemorySource& source) {
+  for (const auto& [name, changes] : source.changes) {
+    std::optional<std::vector<std::string>> cursors;
+    try {
+      cursors = indexes.committed(name);
+    } catch (const store::Unavailable&) {
+      return false;
+    }
+    if (!cursors) return false;
+    for (const auto& cursor : *cursors)
+      if (cursor != std::to_string(changes.size())) return false;
+  }
+  return true;
+}
+
+struct Shape {
+  const char* label;
+  std::size_t indexes;
+  std::size_t documents;  // asked of the generator, per index
+  std::size_t shards;     // per index
+  std::size_t queries;
+};
+
+void measure(const Shape& shape, std::uint64_t seed) {
+  dagda::test::Cluster cluster;
+  for (const auto* name : {"a", "b", "c"}) cluster.add(name);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  On a(cluster[0]), b(cluster[1]);
+  MemorySource source, none;
+  IndexesBounds bounds;
+  bounds.readers = std::max<std::size_t>(shape.indexes, 1);
+  Timed timed(a);
+  Indexes writing(timed, timed, timed, source, bounds);
+  Indexes reading(b.objects, b.registers, b.leases, none, bounds);
+
+  std::vector<std::string> names;
+  std::size_t documents = 0;
+  for (std::size_t i = 0; i < shape.indexes; ++i) {
+    names.push_back("idx" + std::to_string(i));
+    ASSERT_TRUE(writing.create(names.back(), fintan::test::differential::schema(), shape.shards));
+    Generator generate(seed + i);
+    auto& changes = source.changes[names.back()];
+    for (auto& document : generate.corpus(shape.documents)) changes.push_back(Change{document.id, document.version, std::move(document)});
+    documents += changes.size();
+    writing.changed(names.back());
+  }
+
+  std::int64_t now_ms = 0;
+  std::size_t ticks = 0;
+  const auto indexing = Clock::now();
+  while (!all_committed(writing, source)) {
+    writing.tick(now_ms);
+    now_ms += 1000;
+    ++ticks;
+    ASSERT_LT(seconds_since(indexing), std::chrono::duration<double>(kSettle).count()) << "not committed in time";
+  }
+  const double index_seconds = seconds_since(indexing);
+  const auto converging = Clock::now();
+  ASSERT_TRUE(dagda::test::wait_until([&] { return all_committed(reading, source); }, kSettle)) << "b never saw every commit";
+  const double converge_seconds = seconds_since(converging);
+
+  std::size_t segments = 0;
+  std::uint64_t bytes = 0;
+  for (const auto& name : names) {
+    const auto status = writing.status(name);
+    ASSERT_TRUE(status);
+    segments += status->segments;
+    bytes += status->bytes;
+  }
+
+  Generator requests(seed ^ 0x9e3779b97f4a7c15u);
+  std::vector<double> latencies;
+  std::size_t refused = 0;
+  for (std::size_t q = 0; q < shape.queries; ++q) {
+    const auto request = requests.request(true);
+    const auto start = Clock::now();
+    try {
+      reading.search(names[q % names.size()], request);
+    } catch (const std::invalid_argument&) {
+      ++refused;  // a generated request the searcher refuses, as the reference does
+    }
+    latencies.push_back(seconds_since(start) * 1e6);
+  }
+  std::sort(latencies.begin(), latencies.end());
+  const auto at = [&](double share) {
+    return latencies[std::min(latencies.size() - 1, static_cast<std::size_t>(share * static_cast<double>(latencies.size())))];
+  };
+
+  std::printf("%s over Dagda: %zu indexes, a corpus of %zu asked for each, %zu shards each\n", shape.label, shape.indexes, shape.documents, shape.shards);
+  std::printf("  indexed on a: %zu changes in %.3f s (%.0f per second), %zu ticks; %zu segments, %llu bytes\n", documents, index_seconds,
+              static_cast<double>(documents) / index_seconds, ticks, segments, static_cast<unsigned long long>(bytes));
+  timed.print();
+  std::printf("  b saw every commit %.3f s later\n", converge_seconds);
+  std::printf("  %zu queries on b (%zu refused): p50 %.0f us, p99 %.0f us, max %.0f us\n", shape.queries, refused, at(0.50), at(0.99), latencies.back());
+}
+
+}  // namespace
+
+TEST(MeasureDagda, DISABLED_ManySmallIndexes) { measure(Shape{"mail-shaped", 200, 50, 1, 2000}, 1); }
+
+TEST(MeasureDagda, DISABLED_OneLargeIndex) { measure(Shape{"one large index", 1, 20000, 4, 1000}, 1); }

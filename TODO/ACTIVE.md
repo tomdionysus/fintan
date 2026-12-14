@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 7b, measurements (item 4 below): its Dagda run. Steps 1 to 6 and 7a are done.
+Now: step 7c, `docs/` (item 4 below), after Tom answers on the small-index wake cost (7b). Steps 1 to 6 and 7a are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -56,18 +56,12 @@ Next, in order:
      generation, live and deleted documents, segments, bytes, merge owed, and this node's
      writer and pending changes; their sums; the splits being built. Also done: a record
      not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
-   - 7b, measurements: the tool, its first figures and two profiled speed-ups are done
-     (COMPLETED), `tools/fintan_measure`, figures in `docs/measurements.md`. Still to do
-     in 7b: the same two shapes on Dagda's three-node fixture
-     (`index_shard_dagda_test.cpp`'s), as a disabled test that prints figures
-     (`fintan/test/measure_dagda_test.cpp`, `TEST(MeasureDagda, DISABLED_...)`, run with
-     `--gtest_also_run_disabled_tests --gtest_filter=MeasureDagda.*`), since Dagda's
-     fixtures link only into `fintan_tests` and tests are outside the IoC check. It
-     indexes through `Indexes` on node a over `DagdaObjects`, `DagdaRegisters` and
-     `DagdaLeases`, with an in-memory `DocumentSource` as `index_indexes_test.cpp:59`'s,
-     ticks until committed, then times searches on node b once it has converged; smaller
-     shapes than the tool's (about 200 indexes of 50, and 20,000 documents in 4 shards).
-     Figures go to `docs/measurements.md`, then 7b is done.
+   - 7b, measurements: done (COMPLETED). `tools/fintan_measure` over the in-memory
+     store, `MeasureDagda.*` (disabled) over Dagda on three nodes, figures and two
+     speed-ups in `docs/measurements.md`. Its finding, for Tom: over Dagda a woken index
+     costs three serial round trips (lease, segment, manifest; tens of ms each), so a tick
+     wakes about 5 to 10 small indexes a second. Open question: batch a tick's writes,
+     make the ports asynchronous, or keep writer leases longer.
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,

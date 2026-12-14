@@ -22,7 +22,19 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   spaces cannot be majority spaces (design 9.1, "Acknowledgement"). Asked of Dagda's session
   (dagda-ee, 2026-12-14): planned for Dagda 0.9.0 as `RegisterOptions::majority`, the
   exact API to be told when on develop; then the documents space opens with it. Meanwhile the server acknowledges locally.
-- Then the store and log (design 9.1), then the root in `tools/fintand.cpp` (read Dannan's
+- In progress, part 8b, the store and log: `server/document_store.h/.cpp` (`DocumentStore`,
+  `NotOwner`, `VersionConflict`, `Expect`, `Written`, `Stored`) and its test
+  `fintan/test/server_document_store_test.cpp`, written, not yet built. Still to do: add
+  `document_store.cpp` to `server/CMakeLists.txt` and the test to `fintan/test/CMakeLists.txt`,
+  see it red (stub the bodies) then green on venus, update COMPLETED, commit.
+  Its design is design 9.1 as now written: a write only adds keys
+  (`{index}/doc/{hex id}/{s}/{e}`, `{index}/log/{s}/{e}`, `{index}/term/{e}`), the term table
+  judges each key, the cursor is a `_seq_no`, and the empty cursor walks then tails.
+  Known gaps, for later parts: compaction (owner-only, caught-up-gated; design 9.1), dropping
+  an index's keys, `changes_since` lists the whole log each call, a delete of a missing
+  document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and
+  the store is single-threaded.
+- Then the root in `tools/fintand.cpp` (read Dannan's
   frames and Anghammarad's root for how a host builds its node and Dagda context), each red
   then green. Forwarding writes to the owner may wait for step 9 or 11; step 8 writes on the
   owner.
@@ -55,6 +67,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- fintand's document store only adds keys (2026-12-14, design 9.1). An owner cut off from its
+  peers believes its lease stands until it hears of the takeover, and its writes, even
+  unacknowledged ones, arrive when the views meet; Dagda folds a register by (stamp, node),
+  not epoch. A write that overwrote or removed a key could so destroy its successor's data,
+  so every key names the `_seq_no` and epoch that wrote it, readers judge it by the term
+  table, and only compaction removes, when the owner is caught up with a majority.
 
 - fintand's writes (Tom, 2026-12-14). One owner per index, under a Dagda lease, orders its
   writes: `_seq_no` is its log position, `_primary_term` the lease's epoch, and

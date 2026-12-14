@@ -25,17 +25,9 @@ Next, in order:
    segments past the store's object bound stored as chunks the manifest names in order.
    Now, design step 5 (section 8): many indexes in one scope, and idle leases (design 4,
    "Many indexes"). In slices, each red then green and committed:
-   - 5a, now: the lease's own absence window. `DagdaLeases` takes it (30 s by default) and
-     passes it to Dagda's `acquire` (contract 6), so a lost writer's shard is taken over
-     after Dannan's dead_after and that window, not Dagda's ten minutes.
-     Found: `dagda::Context::Leases::acquire(scope, name, deadline, rank = 0,
-     optional absence)` (`/Users/tom/devroot/dagda/dagda/context.h:498`); the adapter's
-     call is `fintan/store/dagda_store.cpp:192`. Test plan, in
-     `fintan/test/index_shard_dagda_test.cpp` (its `On` builds `DagdaLeases`): a holds the
-     lease, `three.cluster[0].stop()`, `three.cluster.dead_to(...)` for b, then b's
-     `acquire` succeeds within the short window (say 500 ms) where the node's ten minutes
-     would refuse it; `dagda::test::Cluster(dead_after, ...)` sets the roster's.
-   - 5b: the schema's bytes, a codec and its fuzz target, so any node can open an index.
+   - 5a, the lease's own absence window: done (COMPLETED). `DagdaLeases` takes it, 30 s
+     by default.
+   - 5b, now: the schema's bytes, a codec and its fuzz target, so any node can open an index.
    - 5c: `Indexes`, the index service over one register space: create (a record at
      `/index/{name}`, a key no manifest can take, as names hold no '/'), drop (the record
      and every register under `{name}/`, so the collector frees the objects), list, and

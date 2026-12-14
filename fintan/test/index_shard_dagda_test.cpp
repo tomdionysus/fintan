@@ -42,6 +42,7 @@ using namespace fintan::test::differential;
 constexpr auto kDeadline = std::chrono::milliseconds(10000);
 constexpr auto kSettle = std::chrono::seconds(30);
 constexpr std::size_t kExtent = 16u << 20;
+constexpr auto kAbsence = std::chrono::milliseconds(500);  // the lease's own window, far under the node's ten minutes
 const ShardName kShard{"mail", 0};
 const std::string kLease = "fintan/mail/0";
 
@@ -73,7 +74,7 @@ struct On {
   explicit On(dagda::test::ClusterNode& node)
       : objects(node.api(), kDeadline, kExtent),
         registers(node.api(), open_space(node), kDeadline, node.context().time().executor()),
-        leases(node.api(), "fintan", kDeadline) {}
+        leases(node.api(), "fintan", kDeadline, kAbsence) {}
   store::DagdaObjects objects;
   store::DagdaRegisters registers;
   store::DagdaLeases leases;
@@ -254,4 +255,30 @@ TEST(ShardDagda, ANodeRejoiningWithOldManifestsComesToTheNewest) {
   Tally tally;
   for (int r = 0; r < 40; ++r) differ(tally, reference, reader_of(reader), generate.request(true), true, "request " + std::to_string(r));
   EXPECT_GT(tally.hits, 0);
+}
+
+// a's node stops while it holds the shard's lease: once the others see it gone, b takes the lease after the lease's own
+// short window, not the node's ten minutes, and resumes from a's last manifest.
+TEST(ShardDagda, ALostWritersLeaseIsTakenAfterItsOwnWindow) {
+  Three three;
+  ASSERT_TRUE(three.cluster.converged());
+  Generator generate(704);
+  const auto documents = generate.corpus(10);
+  {
+    On a(three.cluster[0]);
+    const auto lease = a.leases.acquire(kLease);
+    ASSERT_TRUE(lease);
+    auto writer = a.writer(*lease);
+    for (const auto& document : documents) writer.put(document, 0);
+    writer.flush("a");
+  }
+  On b(three.cluster[1]);
+  ShardReader reader(b.objects, b.registers, kShard);
+  ASSERT_TRUE(reaches(reader, "a"));       // b has a's manifest before a goes
+  EXPECT_FALSE(b.leases.acquire(kLease));  // a holds it
+  three.cluster[0].stop();
+  ASSERT_TRUE(three.cluster.dead_to(three.cluster[1], three.cluster[0].id()));
+  std::optional<WriterLease> taken;
+  ASSERT_TRUE(dagda::test::wait_until([&] { return (taken = b.leases.acquire(kLease)).has_value(); }, std::chrono::seconds(20)));
+  EXPECT_EQ(b.writer(*taken).manifest().cursor, "a");
 }

@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: step 5, part 5a, the lease's own absence window
+
+`DagdaLeases` takes an absence window (30 s by default; not positive is refused) and passes
+it to Dagda's `acquire` (contract 6), so a lost writer's shard passes on after Dannan's
+dead_after and that window rather than the node's ten minutes. Tested on three Dagda nodes:
+a's node stops holding the lease, and b takes it and resumes from a's manifest. Red: b
+could not take it in 20 s with the window unused. Green: the Dagda suite 4 of 4 three times
+over, then the full suite 160 of 160 on corvus-saturn.
+
 ## 2026-12-14: design step 4 closed, merging (4c, chunked segments)
 
 A segment past the store's object bound goes to the store as chunks of at most the bound,

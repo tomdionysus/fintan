@@ -183,12 +183,14 @@ void DagdaRegisters::unwatch(std::size_t token) {
 
 // Leases.
 
-DagdaLeases::DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline)
-    : _dagda(dagda), _scope(std::move(scope)), _deadline(deadline) {}
+DagdaLeases::DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline, std::chrono::milliseconds absence)
+    : _dagda(dagda), _scope(std::move(scope)), _deadline(deadline), _absence(absence) {
+  if (absence <= std::chrono::milliseconds::zero()) throw std::invalid_argument("a lease absence window that is not positive");
+}
 
 std::optional<index::WriterLease> DagdaLeases::acquire(std::string_view name) {
   using Outcome = dagda::lease::Acquisition::Outcome;
-  const auto acquired = answered("acquire", [&] { return _dagda.leases().acquire(_scope, std::string(name), _deadline); });
+  const auto acquired = answered("acquire", [&] { return _dagda.leases().acquire(_scope, std::string(name), _deadline, 0, _absence); });
   switch (acquired.outcome) {
     case Outcome::held:
     case Outcome::taken:

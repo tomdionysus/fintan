@@ -80,10 +80,12 @@ class DagdaRegisters final : public Registers {
   std::map<std::size_t, std::shared_ptr<Watch>> _watches DANNAN_GUARDED_BY(_mutex);
 };
 
-// Dagda's leases, every name in one scope (design 4: the scope "fintan", the name `fintan/{index}/{shard}`).
+// Dagda's leases, every name in one scope (design 4: the scope "fintan", the name `fintan/{index}/{shard}`), each taken
+// with its own absence window (Dagda's contract 6): a holder gone that long, once Dannan's roster has dropped it, may be
+// taken from, so a lost writer's shard is not left for the node's window (ten minutes by default).
 class DagdaLeases final : public Leases {
  public:
-  DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline);
+  DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline, std::chrono::milliseconds absence = std::chrono::seconds(30));
 
   std::optional<index::WriterLease> acquire(std::string_view name) override;
   bool stands(std::string_view name, const index::WriterLease& mine) override;
@@ -93,6 +95,7 @@ class DagdaLeases final : public Leases {
   dagda::Context& _dagda;
   std::string _scope;
   std::chrono::milliseconds _deadline;
+  std::chrono::milliseconds _absence;
 };
 
 // The conversions, for the tests: a Dagda lease as a writer's, and back (none for a holder that is no node id).

@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-14: step 7, part 7b, the measurement tool
+
+- `tools/fintan_measure [seed]`, its own root (listed in the IoC check), built with testing
+  and the server: the index service over the in-memory store, a mail-shaped shape (1,000
+  small indexes) and one large index (4 shards); indexing rate, ticks, segments and bytes,
+  and query latency p50, p99 and max. Figures in `docs/measurements.md`.
+- The differential gates' schema and `Generator` moved to `fintan/test/generator.h`, which
+  needs no GoogleTest; `differential.h` includes it.
+- Full suite on corvus-venus: 198 of 198. First figures: 40,356 changes per second and
+  p50 33 us across 1,000 small indexes; 34,632 per second and p50 14.4 ms in the large one.
+
 ## 2026-12-14: step 7, part 7a, status
 
 - `Indexes::status(name)` answers `IndexStatus`: the incarnation, each shard's

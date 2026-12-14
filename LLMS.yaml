@@ -232,6 +232,10 @@ documentation:
     path: docs/principles-and-laws.md
     kind: design
     authority: normative
+  - title: Measurements
+    path: docs/measurements.md
+    kind: reference
+    authority: informative
   - title: Plan
     path: TODO/ACTIVE.md
     kind: design

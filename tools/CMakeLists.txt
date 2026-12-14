@@ -10,3 +10,10 @@ add_executable(fintand fintand.cpp)
 target_link_libraries(fintand PRIVATE fintan fintan_warnings)
 
 install(TARGETS fintand RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# fintan_measure: index and query rates over the in-memory store, measured, not asserted (design 7). Not installed.
+if(FINTAN_BUILD_TESTING)
+  add_executable(fintan_measure fintan_measure.cpp)
+  target_include_directories(fintan_measure PRIVATE ${PROJECT_SOURCE_DIR})
+  target_link_libraries(fintan_measure PRIVATE fintan fintan_warnings)
+endif()

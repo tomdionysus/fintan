@@ -100,6 +100,7 @@ const std::set<std::string> kAdapters = {
     "fintan/store/dagda_store.h",    // the store's ports over Dagda
     "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
     "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
+    "tools/fintan_measure.cpp",      // the measurement tool, its own root over the in-memory store
 };
 
 const Pattern& named(const std::vector<Pattern>& all, const std::string& name) {

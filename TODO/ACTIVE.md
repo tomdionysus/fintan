@@ -16,10 +16,9 @@ it). Next, in order:
    Part 1a, the Unicode layer, is done (COMPLETED). Dev loop: `build/dev.sh`
    (incremental Release build and tests, `-j2`, nice 19) copied to
    `/root/fintan-work/dev.sh` on a claimed machine, the tree rsynced to `src/`.
-   Next, part 1b, in this order, tests first each time:
-   - `fintan/analysis/porter2.{h,cpp}`: `stem_english`, the Snowball English (Porter2)
-     stemmer by hand; tested on Snowball's own `voc.txt`/`output.txt` kept in
-     `fintan/analysis/data/` with their BSD licence.
+   Part 1b, in this order, tests first each time:
+   - Done: `fintan/analysis/porter2.{h,cpp}`, `stem_english`, after Snowball's
+     `english.sbl`; all 42,649 words of Snowball's vocabulary stem as Snowball does.
    - `fintan/analysis/analyser.{h,cpp}`: `AnalyserOptions` {stemming none or English,
      edge n-grams none or {min, max}}; `analyse(utf8, options)` gives tokens {term in
      UTF-8, position, byte begin, byte end}: decode keeping byte offsets, `words`,

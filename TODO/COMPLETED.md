@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1b, the English stemmer
+
+`fintan/analysis/porter2.{h,cpp}`: `stem_english`, Snowball's English ("Porter2") stemmer
+written by hand from Snowball's own `algorithms/english.sbl`, on code points. Tested on
+Snowball's vocabulary (`fintan/analysis/data/`, BSD): red on a stub (both tests); a first
+version from the published description failed 43 of 42,649 words, the current revision's
+changes (the "inter" prefix, "ogist", "[consonant]ying", the "inning" words in step 1b);
+after `english.sbl`, all 42,649 pass. Run: corvus-jupiter, arm64, clang 19, Release,
+warnings as errors, `-j2`, nice 19: 29 of 29 tests.
+
 ## 2026-12-14: step 1, part 1a, the Unicode layer
 
 `fintan/unicode/`: UTF-8 (`decode_utf8` replaces each maximal subpart of an ill-formed

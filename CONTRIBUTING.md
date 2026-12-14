@@ -107,6 +107,8 @@ fintan/CMakeLists.txt          the library target fintan::fintan, installed and 
 fintan/include/fintan/         version.h.in
 fintan/unicode/data/           the UCD files the Unicode tables are generated from, with
                                Unicode's licence; replaced whole on a new Unicode version
+fintan/analysis/data/          Snowball's English vocabulary and stems, with its BSD licence,
+                               the stemmer's test data
 fintan/<subsystem>/            header and source side by side, included as
                                "fintan/<subsystem>/x.h"
 fintan/test/                   <subsystem>_<thing>_test.cpp, flat, one binary fintan_tests;

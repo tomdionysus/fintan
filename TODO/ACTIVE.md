@@ -73,10 +73,11 @@ Next, in order:
    - The wake cost over Dagda (Decisions).
    Step 8 in progress: designing the server's document store and change log (design 9),
    on Tom's answers (Decisions, "fintand's writes"). Read so far: Dagda's guides
-   `registers.md`, `leases.md`, `objects.md` (`~/devroot/dagda/docs/guide/`). Next: write
-   the store's design into design 9 (keys, the log keyed by epoch, sources as `durable`
-   objects, compaction against `committed`, the cursor of walk then tail), then the
-   owner-backed `store::Leases`, then the root, each red then green.
+   `registers.md`, `leases.md`, `objects.md` (`~/devroot/dagda/docs/guide/`). The draft is
+   design 9.1. Next: settle its open fact (does a commit in a `SpaceSpec::majority` space
+   answer only once a majority holds it? Read Dagda's `context.h` and heads headers, or
+   ask Dagda's session), then the owner-backed `store::Leases`, the store and log, then
+   the root, each red then green.
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;

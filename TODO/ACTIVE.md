@@ -30,8 +30,33 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   the store is single-threaded.
 - Done (COMPLETED), part 8c: the root, `tools/fintand.cpp`, and `server/settings.h` (design
   9.1, "The root").
-- Compaction waits for Dagda 0.9.0 (Decisions). Next: step 9, the Elasticsearch API
-  (design 9), whose JSON reader gives the root its decoder. Forwarding writes to the owner may wait for step 9
+- Compaction waits for Dagda 0.9.0 (Decisions).
+
+Step 9, the document and index APIs (design 9), next, in parts, each red then green:
+- 9a, the library: `Indexes` cannot change an index's schema (its public calls: create,
+  drop, list, schema, search, committed, status, changed, tick). Add one, say
+  `Indexes::evolve(name, fields)` over `Schema::evolve`, committing the new record under
+  the index's lease, for `PUT _mapping` and dynamic mapping. A library change: update
+  `docs/host-guide.md` and `LLMS.yaml` if its interfaces list calls.
+- 9b, `server/mapping.h`: Elasticsearch mappings JSON to and from `schema::Field`s
+  (text, keyword, the numbers to kNumber, date to kTime, the analysers `standard`,
+  `simple`, `whitespace`, `keyword` and the language ones to `AnalyserOptions`; object
+  `properties` flattened with dots), and the source decoder: a `_source` to a
+  `schema::Document` (objects flattened, arrays as repeated values, dates as
+  `strict_date_optional_time` or epoch millis), naming the fields dynamic mapping would
+  add (string: text with a `.keyword` keyword, as Elasticsearch; numbers; dates
+  detected). JSON is Dannan's `dannan/json/json.h` (Boost.JSON: `dannan::json::parse`,
+  `value`, `object`). This gives the root its decoder.
+- 9c, `server/api.h`: the handlers on Dannan's `http::Router` (`dannan/http/server.h`:
+  `Router::add(Verb, pattern, Handler)`, `Exchange::read_whole`, `respond_json`), each
+  running its store work on the worker and answering in Elasticsearch's shapes, errors
+  included: `GET /` (with `X-Elastic-Product: Elasticsearch`), `PUT`/`DELETE /{index}`,
+  `GET`/`PUT /{index}/_mapping`, `PUT`/`POST /{index}/_doc/{id}`, `POST /{index}/_doc`
+  (a generated id: randomness is a port), `PUT /{index}/_create/{id}`, `GET`/`DELETE
+  /{index}/_doc/{id}`, `POST /{index}/_update/{id}` (partial document), `_bulk`,
+  `_refresh` (and `refresh=wait_for`, by `Indexes::committed`).
+- 9d, the root: the HTTPS listener (ECDSA or Ed25519 only), settings `https.*` as
+  Anghammarad's; with no authenticator, loopback only (the Lugh plugin is later). Forwarding writes to the owner may wait for step 9
   or 11; until then a write is made on the owner.
 - Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
   settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).

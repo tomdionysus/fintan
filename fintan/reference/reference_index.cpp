@@ -336,6 +336,104 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
       query.node);
 }
 
+AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregation, const Scores& matched) const {
+  constexpr std::size_t kMaxBuckets = query::kMaxBuckets;
+  // The field, checked against the types the aggregation takes; null if the schema lacks it.
+  const auto field_for = [&](const std::string& name, std::initializer_list<schema::FieldType> types) -> const schema::Field* {
+    const auto* field = _schema.find(name);
+    if (field && std::find(types.begin(), types.end(), field->type) == types.end())
+      throw std::invalid_argument("aggregation " + aggregation.name + " cannot take field " + field->name + " of its type");
+    return field;
+  };
+  // A document's numeric values for a number or time field.
+  const auto numbers = [&](const Entry& entry, const schema::Field& field) {
+    std::vector<double> out;
+    for (const auto& [name, held] : entry.document.values) {
+      if (name != field.name) continue;
+      out.push_back(std::holds_alternative<double>(held) ? std::get<double>(held) : static_cast<double>(std::get<schema::Time>(held).milliseconds));
+    }
+    return out;
+  };
+  // Buckets of a fixed interval, keyed by floor(value / interval), from the least key held to the greatest.
+  const auto histogram = [&](const schema::Field* field, double interval) {
+    if (!(interval > 0) || !std::isfinite(interval)) throw std::invalid_argument("aggregation " + aggregation.name + " needs a positive interval");
+    std::map<double, std::size_t> counts;
+    if (field) {
+      for (const auto& [id, score] : matched) {
+        std::set<double> keys;
+        for (const double value : numbers(_entries.find(id)->second, *field)) keys.insert(std::floor(value / interval));
+        for (const double key : keys) counts[key] += 1;
+      }
+    }
+    std::vector<Bucket> buckets;
+    if (counts.empty()) return buckets;
+    const double first = counts.begin()->first, last = counts.rbegin()->first;
+    if (last - first + 1 > static_cast<double>(kMaxBuckets))
+      throw std::invalid_argument("aggregation " + aggregation.name + " gives more than " + std::to_string(kMaxBuckets) + " buckets");
+    for (double key = first; key <= last; key += 1) {
+      const auto found = counts.find(key);
+      buckets.push_back({key * interval, found == counts.end() ? 0 : found->second});
+    }
+    return buckets;
+  };
+
+  AggregationResult result;
+  result.name = aggregation.name;
+  std::visit(
+      [&](const auto& kind) {
+        using Kind = std::decay_t<decltype(kind)>;
+        using schema::FieldType;
+        if constexpr (std::is_same_v<Kind, query::TermsAggregation>) {
+          const auto* field = field_for(kind.field, {FieldType::kKeyword, FieldType::kNumber, FieldType::kTime});
+          if (kind.size > kMaxBuckets)
+            throw std::invalid_argument("aggregation " + aggregation.name + " asks more than " + std::to_string(kMaxBuckets) + " buckets");
+          std::map<query::SortValue, std::size_t> counts;
+          if (field) {
+            for (const auto& [id, score] : matched) {
+              const Entry& entry = _entries.find(id)->second;
+              std::set<query::SortValue> values;
+              if (field->type == FieldType::kKeyword) {
+                if (const auto indexed = entry.fields.find(field->name); indexed != entry.fields.end())
+                  for (const auto& [term, positions] : indexed->second.positions) values.insert(term);
+              } else {
+                for (const double value : numbers(entry, *field)) values.insert(value);
+              }
+              for (const auto& value : values) counts[value] += 1;
+            }
+          }
+          std::vector<Bucket> buckets;
+          for (const auto& [key, count] : counts) buckets.push_back({key, count});
+          std::stable_sort(buckets.begin(), buckets.end(), [](const Bucket& a, const Bucket& b) { return a.count > b.count; });
+          if (buckets.size() > kind.size) buckets.resize(kind.size);
+          result.value = std::move(buckets);
+        } else if constexpr (std::is_same_v<Kind, query::HistogramAggregation>) {
+          result.value = histogram(field_for(kind.field, {FieldType::kNumber, FieldType::kTime}), kind.interval);
+        } else if constexpr (std::is_same_v<Kind, query::DateHistogramAggregation>) {
+          const auto* field = field_for(kind.field, {FieldType::kTime});
+          if (kind.interval_milliseconds <= 0) throw std::invalid_argument("aggregation " + aggregation.name + " needs a positive interval");
+          result.value = histogram(field, static_cast<double>(kind.interval_milliseconds));
+        } else {
+          static_assert(std::is_same_v<Kind, query::StatsAggregation>);
+          const auto* field = field_for(kind.field, {FieldType::kNumber, FieldType::kTime});
+          Stats stats;
+          if (field) {
+            for (const auto& [id, score] : matched) {
+              for (const double value : numbers(_entries.find(id)->second, *field)) {
+                stats.min = stats.count == 0 ? value : std::min(stats.min, value);
+                stats.max = stats.count == 0 ? value : std::max(stats.max, value);
+                stats.sum += value;
+                stats.count += 1;
+              }
+            }
+          }
+          if (stats.count > 0) stats.avg = stats.sum / static_cast<double>(stats.count);
+          result.value = stats;
+        }
+      },
+      aggregation.kind);
+  return result;
+}
+
 Results ReferenceIndex::search(const query::Request& request) const {
   constexpr std::size_t kMax = query::kMaxResultWindow;
   if (request.search_after) {
@@ -390,12 +488,14 @@ Results ReferenceIndex::search(const query::Request& request) const {
     return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
   };
 
+  const Scores matched = evaluate(request.query);
   std::vector<Hit> hits;
-  for (const auto& [id, score] : evaluate(request.query)) hits.push_back({id, score, values_of(id, score)});
+  for (const auto& [id, score] : matched) hits.push_back({id, score, values_of(id, score)});
   std::sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
 
   Results results;
   results.total = hits.size();
+  for (const auto& aggregation : request.aggregations) results.aggregations.push_back(aggregate(aggregation, matched));
   std::size_t first = request.from;
   if (request.search_after) {
     const auto& cursor = *request.search_after;

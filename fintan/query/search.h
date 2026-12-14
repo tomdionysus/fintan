@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -42,6 +43,42 @@ struct Cursor {
   std::string id;
 };
 
+// The most buckets one aggregation may give (Elasticsearch's search.max_buckets).
+inline constexpr std::size_t kMaxBuckets = 65536;
+
+// Aggregations run over every document the query matches, not only the window. A document counts once in a bucket
+// however many of its values fall there; stats take every value.
+
+// The `size` values held by the most documents, most first, then by value; a keyword's value is its indexed term.
+struct TermsAggregation {
+  std::string field;
+  std::size_t size = 10;
+};
+
+// Buckets of `interval` (positive): a value v falls in the one keyed floor(v / interval) * interval. Buckets are
+// given in key order from the least to the greatest held, empty ones between included, as Elasticsearch's
+// min_doc_count 0.
+struct HistogramAggregation {
+  std::string field;
+  double interval = 1;
+};
+
+// A histogram of a time field at a fixed interval in milliseconds.
+struct DateHistogramAggregation {
+  std::string field;
+  std::int64_t interval_milliseconds = 86400000;
+};
+
+// Count, least, greatest, sum and mean of every value the matching documents give.
+struct StatsAggregation {
+  std::string field;
+};
+
+struct Aggregation {
+  std::string name;
+  std::variant<TermsAggregation, HistogramAggregation, DateHistogramAggregation, StatsAggregation> kind;
+};
+
 // With no sort keys, best score first. Every order ends with the id, ascending, so it is total and a cursor is exact.
 // A request with a cursor takes no from.
 struct Request {
@@ -50,6 +87,7 @@ struct Request {
   std::size_t from = 0;
   std::size_t size = 10;
   std::optional<Cursor> search_after;
+  std::vector<Aggregation> aggregations;
 };
 
 }  // namespace fintan::query

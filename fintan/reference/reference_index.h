@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "fintan/analysis/analyser.h"
@@ -33,9 +34,30 @@ struct Hit {
   std::vector<query::SortValue> sort;  // the hit's value for each sort key, for a cursor
 };
 
+// A bucket's key is a number (a histogram's lower bound, a number or time term) or a keyword's term.
+struct Bucket {
+  query::SortValue key;
+  std::size_t count = 0;
+};
+
+// With count 0, the rest are 0.
+struct Stats {
+  std::size_t count = 0;
+  double min = 0;
+  double max = 0;
+  double sum = 0;
+  double avg = 0;
+};
+
+struct AggregationResult {
+  std::string name;
+  std::variant<std::vector<Bucket>, Stats> value;
+};
+
 struct Results {
   std::size_t total = 0;  // every document that matched, not just those in the window
   std::vector<Hit> hits;
+  std::vector<AggregationResult> aggregations;  // in the request's order
 };
 
 // BM25 as Lucene computes it (k1 1.2, b 0.75, the (k1 + 1) factor dropped), over exact statistics: N the documents
@@ -68,8 +90,9 @@ class ReferenceIndex {
   Results search(const query::Query& query, std::size_t from, std::size_t size) const;
 
   // The request's hits in its order, its window or the page after its cursor. Throws std::invalid_argument as the
-  // query does, for a window past query::kMaxResultWindow, a cursor with a from or not one value per sort key, or a
-  // sort on a text field.
+  // query does, for a window past query::kMaxResultWindow, a cursor with a from or not one value per sort key, a
+  // sort on a text field, or an aggregation of the wrong type for its field, with a bad interval, or past
+  // query::kMaxBuckets.
   Results search(const query::Request& request) const;
 
  private:
@@ -92,6 +115,7 @@ class ReferenceIndex {
   Entry index(const schema::Document& document) const;
   Scores evaluate(const query::Query& query) const;
   Scores evaluate_bool(const query::Bool& node) const;
+  AggregationResult aggregate(const query::Aggregation& aggregation, const Scores& matched) const;
 
   // The field a query names, or null if the schema lacks it; throws if its type is not one the query takes.
   const schema::Field* text_or_keyword(std::string_view name, const char* query) const;

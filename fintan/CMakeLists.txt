@@ -7,8 +7,28 @@
 
 # The library: a hosted system on Dannan and Dagda, linked by fintand and by any other host. It links those two
 # only; nothing of the server's, and no authenticator, is ever included from here (fintan/test/dependency_check_test.cpp).
+# The Unicode tables, generated at build time from the UCD files kept in unicode/data/ by tools/ucd_gen.cpp, a build
+# tool run on the build machine and never installed.
+add_executable(fintan_ucd_gen ${PROJECT_SOURCE_DIR}/tools/ucd_gen.cpp)
+target_link_libraries(fintan_ucd_gen PRIVATE fintan_warnings)
+set(FINTAN_UCD_DATA ${CMAKE_CURRENT_SOURCE_DIR}/unicode/data)
+set(FINTAN_UCD_TABLES ${PROJECT_BINARY_DIR}/generated/fintan/unicode/ucd_tables.inc)
+add_custom_command(
+  OUTPUT ${FINTAN_UCD_TABLES}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}/generated/fintan/unicode
+  COMMAND fintan_ucd_gen ${FINTAN_UCD_DATA} ${FINTAN_UCD_TABLES}
+  DEPENDS fintan_ucd_gen ${FINTAN_UCD_DATA}/UnicodeData.txt ${FINTAN_UCD_DATA}/DerivedNormalizationProps.txt
+          ${FINTAN_UCD_DATA}/WordBreakProperty.txt ${FINTAN_UCD_DATA}/emoji-data.txt
+  COMMENT "Generating the Unicode tables from the UCD"
+  VERBATIM)
+
 add_library(fintan SHARED
+  unicode/normalize.cpp
+  unicode/ucd.cpp
+  unicode/utf8.cpp
+  unicode/word_break.cpp
   version.cpp
+  ${FINTAN_UCD_TABLES}
 )
 add_library(fintan::fintan ALIAS fintan)
 target_include_directories(fintan

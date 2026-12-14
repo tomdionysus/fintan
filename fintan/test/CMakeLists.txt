@@ -11,6 +11,10 @@ add_executable(fintan_tests
   dependency_check_test.cpp
   ioc_check_test.cpp
   source_tree.cpp
+  unicode_normalize_test.cpp
+  unicode_ucd_test.cpp
+  unicode_utf8_test.cpp
+  unicode_word_break_test.cpp
   version_test.cpp
 )
 target_include_directories(fintan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

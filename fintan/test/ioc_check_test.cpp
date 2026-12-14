@@ -97,6 +97,7 @@ std::vector<Pattern> patterns() {
 // real thing. Add each adapter here in the commit that writes it.
 const std::set<std::string> kAdapters = {
     "tools/fintand.cpp",  // the server's composition root
+    "tools/ucd_gen.cpp",  // the build tool that writes the Unicode tables, its own root
 };
 
 const Pattern& named(const std::vector<Pattern>& all, const std::string& name) {

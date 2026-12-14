@@ -747,3 +747,31 @@ TEST(IndexesSplitting, ALostChildLeaseAbandonsTheSplit) {
   EXPECT_EQ(*indexes.committed("mail"), (std::vector<std::string>{"60", "60"}));
   EXPECT_EQ(indexes.search("mail", everything())->total, 60u);
 }
+
+// A record not of its format is reported, and the tick goes on with the other indexes.
+TEST(IndexesWriting, ReportsAnIndexWhoseRecordIsNotOfItsFormat) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  node.commit({fintan::store::RegisterOp::put("/index/bad", "not a record", {})});
+  source.put("mail", "a");
+  source.put("bad", "b");
+  indexes.changed("bad");
+  indexes.changed("mail");
+  auto report = indexes.tick(0);
+  EXPECT_EQ(report.unreadable, (std::vector<std::string>{"bad"}));
+  EXPECT_TRUE(report.unavailable.empty());
+  EXPECT_EQ(indexes.writers(), 1u);
+  report = indexes.tick(1000);
+  EXPECT_TRUE(report.unreadable.empty());  // passed until the host says it changed again
+  EXPECT_EQ(sole(indexes.committed("mail")), "1");
+
+  node.commit({fintan::store::RegisterOp::put("/index/mail", "not a record either", {})});
+  source.put("mail", "c");
+  indexes.changed("mail");
+  report = indexes.tick(2000);
+  EXPECT_EQ(report.unreadable, (std::vector<std::string>{"mail"}));
+  EXPECT_EQ(indexes.writers(), 0u);
+}

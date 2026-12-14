@@ -51,9 +51,8 @@ Next, in order:
      documents splits in two behind its parent and replaces it once both halves are caught
      up. Step 6 is done.
 4. Now, design step 7 (status, measurements: index documents, segments and lag per design
-   6; `docs/`). Known gap to close first or within it: a record not of its format makes
-   `open_writers` throw FormatError out of `tick`; it should be reported per index, as
-   Unavailable is, and the tick go on.
+   6; `docs/`). A record not of its format is now reported in the tick
+   (`TickReport::unreadable`) rather than thrown out of it (COMPLETED).
 5. Then the server,
    steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
    `DocumentSource`).

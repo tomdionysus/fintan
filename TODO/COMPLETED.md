@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: an unreadable record no longer stops a tick
+
+- A record not of its format threw FormatError out of `Indexes::tick` from
+  `open_writers`, stopping every other index's work. The tick now reports it in
+  `TickReport::unreadable` and goes on; the index is passed until the host says it
+  changed again, and a writer whose record turns unreadable is let go.
+- Test: `IndexesWriting.ReportsAnIndexWhoseRecordIsNotOfItsFormat`. Red on a stub (1
+  failed); green on corvus-venus, 196 of 196.
+
 ## 2026-12-14: step 6, part 6c, splits; step 6 done
 
 - The record gains building splits (`Split{parent, low, high}`, `split_of`), checked at

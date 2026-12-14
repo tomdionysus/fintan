@@ -432,6 +432,8 @@ TickReport Indexes::tick(std::int64_t now_ms) {
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(name);
       _changed.push_back(std::move(name));  // asked again at the next tick
+    } catch (const segment::FormatError&) {
+      report.unreadable.push_back(std::move(name));
     }
   }
   for (auto at = _writing.begin(); at != _writing.end();) {
@@ -443,6 +445,10 @@ TickReport Indexes::tick(std::int64_t now_ms) {
       keep = false;  // another writer holds the index: its lease is not this node's to release
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(at->first.first);
+    } catch (const segment::FormatError&) {  // its record changed to bytes not of its format
+      report.unreadable.push_back(at->first.first);
+      let_go(at->first, at->second);
+      keep = false;
     }
     at = keep ? std::next(at) : _writing.erase(at);
   }

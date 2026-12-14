@@ -74,9 +74,11 @@ struct Refused {
   std::string why;
 };
 
-// What a tick could not do. An index whose store or source did not answer is tried again at the next tick.
+// What a tick could not do. An index whose store or source did not answer is tried again at the next tick; one whose
+// record is not of its format is passed until the host says it changed again.
 struct TickReport {
   std::vector<std::string> unavailable;
+  std::vector<std::string> unreadable;
   std::vector<Refused> refused;
 };
 

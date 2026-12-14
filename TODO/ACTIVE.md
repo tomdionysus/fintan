@@ -42,12 +42,12 @@ Next, in order:
    - 3d, in progress (nothing written yet). Found so far: Dagda's blocking calls are in
      `/Users/tom/devroot/dagda/dagda/context.h`: Objects (about lines 314 to 337),
      Leases (479 to 526), Registers (775 to 863), and Heads::watch (613) for the
-     notices. Every blocking form must not run on an io context thread. Dagda's
-     repository has no reusable cluster fixture: its in-process clusters are in
-     `tools/harness/harness_macha.cpp` (class Harness, line 133) and test fixtures. First,
-     check what `libdagda-dev` installs (a fixture there or not) before choosing how 3d's
-     three-node tests get a cluster. If none is installed, ask Dagda's session or build the
-     fixture in Fintan's test tree from Dagda's public API. Then:
+     notices. Every blocking form must not run on an io context thread. `libdagda-dev`
+     installs the in-process cluster fixture: `/usr/include/dagda/test/fixtures/cluster.h`,
+     `dagda::test::Cluster` (`add(name, ClusterNodeOptions)`, `start_all()`, `converged()`,
+     `node.api()` the `dagda::Context`, `node.stop()` and `start()`; options `time` for a
+     stepped TimeSource, `heads` on by default). Its use: Dagda's `dagda/test/context_test.cpp`
+     from line 420. Then:
      Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
      the IoC check, run through the store contract), then on Dagda's in-process three-node
      fixture with stepped time: writer loss

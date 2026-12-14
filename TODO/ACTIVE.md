@@ -14,7 +14,7 @@ and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed mac
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
 Next, in order:
 
-1. Design step 2 (section 8): the segment format, its writer and reader, and queries on one
+1. Design step 2 (section 8), done: the segment format, its writer and reader, and queries on one
    segment, tests first and differential against the reference index. Pure domain code in
    `fintan/segment/`, bytes in and bytes out, no port: Dagda (objects, chunking past 16 MiB,
    delete bitmaps as objects) is step 3. In three slices, each red then green and committed:
@@ -24,10 +24,9 @@ Next, in order:
    - 2b, terms: done (COMPLETED). Sections 6 (terms) and 7 (postings), keyword ordinals in
      section 4; the term API (`term_count`, `document_frequency`, `postings`, `term`,
      `walk`, `ordinals`) on `Segment`.
-   - 2c, queries on one segment: the searcher and its differential gate done (COMPLETED);
-     next, the first fuzz target, the segment reader (`fintan/fuzz/`, libFuzzer, built
-     under `FINTAN_BUILD_FUZZ`), which closes step 2.
-2. Before step 3: settle the two design checks below.
+   - 2c, queries on one segment: done (COMPLETED), with the segment reader's fuzz target
+     (`fintan/fuzz/`), which closed step 2.
+2. Next: settle the two design checks below.
 3. Then the rest of section 8: library steps 3 to 7, server steps 8 to 11.
 
 Open design checks (before step 3, manifests and the lease):
@@ -60,6 +59,10 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Fuzz targets use Dannan's harness, as Dagda's do (2026-12-14): one registry runs a target
+  as a libFuzzer binary, as a replay driver and in `fintan_tests`'s smoke test on every gate,
+  with no clang needed there. The segment has a sealed twin, as its CRC would stop the
+  fuzzer at the footer.
 - Stats sum each document's values ascending, in id order (2026-12-14): Lucene's doc values
   order, and the one a segment's sorted columns give, so every index's sum agrees to the bit.
 - The norms give a text field's value count (2026-12-14): `exists` matches a value holding

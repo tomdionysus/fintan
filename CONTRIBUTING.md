@@ -83,8 +83,11 @@ Sanitizers and the full matrix run once per release, not after each fix. Tests r
 that fails at random is a bug to find, never noise. Tests write only inside the build tree
 (Dannan's `TempDir`). Time is stepped, never slept. Write tests from the standards and the
 design, not from the current behaviour: the test first, seen to fail, then the code. Every
-parser of untrusted bytes gets a fuzz target in `fintan/fuzz/`, built with
-`-DFINTAN_BUILD_FUZZING=ON` under clang. The Elasticsearch compatibility suite is C++ in
+parser of untrusted bytes gets a fuzz target in `fintan/fuzz/`, registered with Dannan's
+harness (`dannan/fuzz/fuzz.h`) with seeds that pass its parser: the smoke test runs every
+target on each gate, and `-DFINTAN_BUILD_FUZZING=ON` builds each file as a libFuzzer binary
+under clang (a replay driver elsewhere). A format with a checksum gets a second target that
+seals its input, so the fuzzer's edits reach past the check. The Elasticsearch compatibility suite is C++ in
 `fintan_tests`, through Dannan's HTTP client; there is no Python in the tree.
 
 ## Dependencies

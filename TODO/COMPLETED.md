@@ -2,6 +2,19 @@
 
 The record, newest first.
 
+## 2026-12-14: step 2, the segment reader's fuzz target; step 2 done
+
+`fintan/fuzz/`, on Dannan's harness (`dannan/fuzz/fuzz.h`, `dannan::testing`), as Dagda's:
+two targets in `segment_fuzz.cpp`, `segment` (the bytes as given) and `segment_sealed` (the
+bytes with a footer computed for them, so edits reach past the checksum). Each opens the
+segment, may throw only `FormatError`, then asks every question of every field and document
+and runs every kind of query, sort and aggregation over it, with and without deletes and a
+cursor page, refusals (`std::invalid_argument`) allowed. Seeds from the writer: an empty
+segment, one document, and every field type. `fuzz_smoke_test.cpp` runs both through the
+harness's smoke on every gate; `-DFINTAN_BUILD_FUZZING=ON` builds `fintan_fuzz_segment`, a
+libFuzzer binary under clang (ASan and UBSan), otherwise a replay driver. Green, 111 of 111
+on corvus-venus; libFuzzer from the six seeds for 180 s, 948,520 inputs, no finding.
+
 ## 2026-12-14: step 2, part 2c, queries on one segment
 
 `fintan/segment/searcher.{h,cpp}`: a `query::Request` over one segment and a deleted set,

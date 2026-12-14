@@ -16,16 +16,12 @@ it). Next, in order:
    Part 1a, the Unicode layer, is done (COMPLETED). Dev loop: `build/dev.sh`
    (incremental Release build and tests, `-j2`, nice 19) copied to
    `/root/fintan-work/dev.sh` on a claimed machine, the tree rsynced to `src/`.
-   Part 1b, in this order, tests first each time:
-   - Done: `fintan/analysis/porter2.{h,cpp}`, `stem_english`, after Snowball's
-     `english.sbl`; all 42,649 words of Snowball's vocabulary stem as Snowball does.
-   - In progress: the analyser (`fintan/analysis/analyser`), the schema and the document
-     (`fintan/schema/schema`, `document`), and `decode_utf8` with each code point's byte.
-     Tests and stubs are in the tree, not yet built; the real code waits in
-     `build/real/` (analyser.cpp, utf8.cpp, schema.cpp, document.cpp), to be copied over
-     the stubs after the red run. Blocked: the whole cluster stopped answering at about
-     17:45Z on 2026-12-14 (ssh "Host is down", the claim board unreachable).
-   Then part 1c: the in-memory reference index (queries, BM25, sort, aggregations).
+   Part 1b, the stemmer, the analyser, the schema and the document, is done (COMPLETED).
+   Next, part 1c, tests first: the in-memory reference index every later format is
+   tested against (`fintan/reference/`): put and remove documents (the host's version
+   wins), term, phrase, prefix, wildcard, regexp, fuzzy and range queries with `must`,
+   `should` and `must_not`, BM25 or a field sort, a window and a cursor, and terms,
+   histogram, date histogram and stats aggregations, each bounded.
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 

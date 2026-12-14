@@ -172,6 +172,12 @@ standards:
     publisher: Unicode Consortium
     relationship: implements
     description: NFKC with case folding, for matching text regardless of its encoded form.
+  - name: The English (Porter2) stemming algorithm
+    url: https://snowballstem.org/algorithms/english/stemmer.html
+    identifier: Snowball English
+    publisher: Snowball project
+    relationship: implements
+    description: Optional English stemming for text fields, written by hand from Snowball's own definition and proven on its vocabulary.
 
 dependencies:
   - name: Dannan

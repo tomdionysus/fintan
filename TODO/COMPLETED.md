@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1b, the analyser, the schema and the document
+
+`fintan/analysis/analyser`: UAX #29 words, folded (toNFKC_Casefold) or NFC, stemmed,
+then edge n-grams after the whole term at its position; byte offsets into the UTF-8
+given, by a new `decode_utf8` overload that reports each code point's byte; a word past
+255 bytes is dropped but keeps its position; `analyse_keyword` folds or keeps a value
+whole. `fintan/schema/schema`: text, keyword, number and time fields, names checked,
+at most 1,000, `evolve` adds fields as the next version and refuses a change or a removal.
+`fintan/schema/document`: an id of 1 to 256 bytes, the host's version, values checked
+against their fields (a finite number, a keyword term within 255 bytes after folding).
+Bounds and reasons are under the plan's Decisions. Tests first: on stubs 24 of 56 failed
+(every new test but two that the stubs happen to satisfy); then 56 of 56. Run:
+corvus-jupiter, arm64, clang 19, Release, warnings as errors, `-j2`, nice 19, after the
+cluster's outage of about 17:45Z (jupiter rebooted; the first build after it met a clock
+still being stepped, and passed when run again).
+
 ## 2026-12-14: step 1, part 1b, the English stemmer
 
 `fintan/analysis/porter2.{h,cpp}`: `stem_english`, Snowball's English ("Porter2") stemmer

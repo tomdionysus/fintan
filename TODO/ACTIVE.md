@@ -13,6 +13,24 @@ it). Next, in order:
    case folding, stemming and n-grams as options) with the UCD tables generated at build
    time from data files kept in the tree, and the in-memory reference index every later
    format is tested against. Tests first, from UAX #29's and UAX #15's own test files.
+   In progress (2026-12-14), part 1a, the Unicode layer, in this order:
+   - UCD 17.0.0 files fetched into `fintan/unicode/data/` (UnicodeData,
+     CompositionExclusions, DerivedNormalizationProps, NormalizationTest,
+     WordBreakProperty, WordBreakTest, emoji-data, LICENSE.txt), not yet committed.
+   - `tools/ucd_gen.cpp`, a build tool (its own root, listed in the IoC check), run by
+     `add_custom_command` to write `generated/fintan/unicode/ucd_tables.cpp`: range tables
+     for word break, Extended_Pictographic, letter-or-number (GC L*/N*), combining class,
+     NFKC_CF; decompositions (canonical, compatibility); composition pairs less
+     Full_Composition_Exclusion. Hangul by algorithm in code. Declared in
+     `fintan/unicode/ucd.h`.
+   - `fintan/unicode/`: `utf8`, `normalize` (NFD, NFC, NFKD, NFKC, NFKC_Casefold = NFC of
+     the per-character NFKC_CF mapping), `word_break` (UAX #29 WB1 to WB999, words are
+     segments holding a letter or number).
+   - Tests first, red on stubs, then green: all of WordBreakTest.txt, all of
+     NormalizationTest.txt (parts 0 to 3, and part 1's invariance for unlisted code
+     points), hand cases for casefold and UTF-8.
+   Then part 1b: schema, analysers (Porter2 English stemming, n-grams), documents; part
+   1c: the in-memory reference index (queries, BM25, sort, aggregations).
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 

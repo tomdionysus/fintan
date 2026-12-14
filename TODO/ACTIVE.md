@@ -19,8 +19,19 @@ outside it. Next, in order:
    LLMS.yaml checker (`build/llms-venv`, from `../LLMS.yaml/checker`); run it again
    after changing the manifest. Anghammarad's scaffold (`../anghammarad`, commits 3645efe to 320420b) is the
    same shape on the same pins and may be copied from; that tree is read only here.
+   In progress (2026-12-14): read Anghammarad's CMake, version header, IoC check,
+   version test, tools and `tools/ci.sh`; next read Dagda's install and export
+   (`dagda/CMakeLists.txt`, `dagda/cmake/dagdaConfig.cmake.in`) and its `package` step,
+   since Fintan, unlike Anghammarad, is an installed library; then write the scaffold,
+   gate it on the cluster (`tools/ci.sh release` under a claim), commit and push.
 2. Then the design's order of work (section 8): library steps 1 to 7, server steps 8
    to 11.
+
+Facts that shape the work (from Anghammarad's plan, 2026-12-14):
+- GitHub Actions is refused for billing across the stack; CI of record is
+  `tools/ci.sh <step>` on the build cluster. The workflows are still written.
+- Push names its branch (`git push origin develop`, `git push forge develop`), never a
+  wildcard.
 
 Waits on Tom:
 - Pushing: both remotes exist and are empty; nothing is pushed until Tom says push.

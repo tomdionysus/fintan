@@ -37,7 +37,7 @@ void check(bool ok, const char* what) {
 
 IndexRecord make_record(schema::Schema schema, std::size_t shards) {
   if (shards == 0 || shards > kMaxShards) throw std::invalid_argument("an index holds 1 to " + std::to_string(kMaxShards) + " shards");
-  IndexRecord record{std::move(schema), static_cast<std::uint32_t>(shards), {}};
+  IndexRecord record{std::move(schema), 1, static_cast<std::uint32_t>(shards), {}};
   const std::uint64_t step = kLastHash / shards;
   for (std::size_t i = 0; i < shards; ++i) {
     const std::uint64_t first = step * i;
@@ -72,6 +72,7 @@ std::string encode_record(const IndexRecord& record) {
   out.raw(kMagic);
   out.u16(kFormat);
   out.bytes(schema::encode(record.schema));
+  out.varint(record.incarnation);
   out.varint(record.next_shard);
   out.varint(record.shards.size());
   for (const auto& range : record.shards) {
@@ -92,10 +93,12 @@ IndexRecord decode_record(std::string_view bytes) {
   check(in.raw(kMagic.size()) == kMagic, "bad magic");
   check(in.u16() == kFormat, "unknown format");
   auto schema = schema::decode(in.bytes(kMaxSchemaBytes));
+  const auto incarnation = in.count(std::numeric_limits<std::uint64_t>::max());
+  check(incarnation > 0, "incarnation 0");
   const auto next_shard = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
   const auto count = in.count(kMaxShards);
   check(count > 0, "no shards");
-  IndexRecord record{std::move(schema), next_shard, {}};
+  IndexRecord record{std::move(schema), incarnation, next_shard, {}};
   std::set<std::uint32_t> numbers;
   std::uint64_t expected = 0;
   for (std::uint64_t i = 0; i < count; ++i) {

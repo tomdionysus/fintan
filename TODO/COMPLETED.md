@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 6, part 6b, a record's changes under the index's lease
+
+The index record gained its incarnation (format 1 in place): a drop leaves the tombstone
+`/dropped/{name}` with it, and the next create takes the one after. Create and drop take
+the index's lease `fintan/{name}` for the change and let it go after, and throw
+store::Unavailable while another node holds it. A writer stays while its record has the
+same incarnation and holds its range. This fixed a writer of an index dropped and made
+again alike between two ticks, which carried on and committed its old documents into the
+new index. Red: three tests on a stub. Green: the full suite 190 of 190 on corvus-venus.
+
 ## 2026-12-14: step 6, part 6a, many shards
 
 `fintan/index/record.h`: the index record as its own sealed format, "FNTR" format 1 (the

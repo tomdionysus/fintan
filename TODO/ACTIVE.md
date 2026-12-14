@@ -44,15 +44,23 @@ Next, in order:
      format (`fintan/index/record.h`); `create(name, schema, shards)`; a writer per shard
      under `fintan/{name}/{shard}`; `committed` answers every shard's cursor; one search
      over every shard's parts.
-   - 6b, splits, next: a shard past `IndexesBounds::split_documents` (live documents in its
-     manifest) is split by its writer's node: it takes the two children's leases (new
-     shard numbers, the halves of the range), records them in the record as the parent's
-     children, and in each tick after the parent's own work pulls the children from ""
-     until a short batch, then flushes them and switches the record to the children,
-     removing the parent's registers in the same commit. The children are then at least
-     as far as anything the parent committed, so nothing is lost, and no cursor is
-     compared. A node that loses any of the three leases abandons the split; the next
-     writer of the parent starts it again (the children's registers are removed first).
+   - 6b, a record's changes under the index's lease, and its incarnation: done
+     (COMPLETED). It fixed a writer of an index dropped and made again alike between two
+     ticks, which carried on and committed its old documents into the new index.
+   - 6c, splits, next. A shard past `IndexesBounds::split_documents` (live documents in
+     its manifest) is split by its writer's node. That node takes the two children's
+     leases (shard numbers `next_shard` and the one after it, the halves of the range).
+     Under the index's lease, it records them in the record as the parent's children,
+     building, which readers and `committed` pass over. Each tick, after the parent's own
+     work, the node pulls the children from "" and flushes them when due. When both reach a
+     short batch, it flushes them and, under the index's lease, switches the record to the
+     children, removing the parent's registers in the same commit. The children have then
+     pulled at least as far as anything the parent committed, so nothing is lost and no
+     cursor is compared. Writers keep going across the record's change (`still_writes`:
+     the same incarnation and their own range). A node that loses any of the three leases
+     abandons the split. The next writer of the parent removes the children from the record
+     and their registers, then starts again. The record format 1 gains the building
+     children in place (unreleased).
    Then step 7 (status,
    measurements: index documents, segments and lag per design 6; `docs/`), then the server,
    steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
@@ -82,6 +90,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- A record changes under the index's lease, and counts its incarnations (2026-12-14). The
+  store's registers merge by time, without compare-and-set, so a record two nodes change
+  at once (a create and a drop, or two splits) would keep only one change. Every record
+  change therefore takes the lease `fintan/{name}`, reads, commits and lets it go; create
+  and drop throw store::Unavailable while another node holds it. The record's incarnation
+  counts creations of the name: a drop leaves `/dropped/{name}` holding it, and the next
+  create takes the one after and removes the tombstone. A writer compares incarnation and
+  range rather than the record's bytes, so a split's change does not stop it, and a
+  re-made index does. A tombstone stays for each name dropped and not made again. A
+  host's own `store::Leases` meets `fintan/{name}` as well as the shard names.
 
 - The index record and shards (2026-12-14). The record at `/index/{name}` is its own sealed
   format, "FNTR" format 1: the schema's sealed bytes, the next shard number, and the shards,

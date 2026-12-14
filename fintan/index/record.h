@@ -16,12 +16,13 @@
 
 #include "fintan/schema/schema.h"
 
-// An index's record (design 4, "Shards"): its schema, and its shards, each holding the documents whose id hashes into its
+// An index's record (design 4, "Shards"): its schema, which creation of its name it is, and its shards, each holding the documents whose id hashes into its
 // range. The ranges cover every hash, in order, without a gap or an overlap, so every id has one shard. A shard's number
 // is its manifests' place, `{index}/{shard}/`, and its lease's, `fintan/{index}/{shard}`; numbers are never reused within
 // a record, so a split's children never meet their parent's registers.
 //
-// The bytes: "FNTR", u16 format 1, the schema's own sealed bytes (fintan/schema/codec.h), varint the next shard number,
+// The bytes: "FNTR", u16 format 1, the schema's own sealed bytes (fintan/schema/codec.h), varint the incarnation, varint
+// the next shard number,
 // varint the count of shards, then per shard varint its number and u64 the first and last hashes of its range, little
 // endian; the whole sealed with a CRC-32C.
 
@@ -40,12 +41,15 @@ struct ShardRange {
 
 struct IndexRecord {
   schema::Schema schema;
+  // Which creation of the name this is, from 1: a drop and a create make the next, so a writer of an earlier one, whose
+  // record was dropped and made again alike, knows it is not this one's.
+  std::uint64_t incarnation = 1;
   std::uint32_t next_shard = 1;    // greater than every shard's number
   std::vector<ShardRange> shards;  // by range, ascending
   bool operator==(const IndexRecord&) const = default;
 };
 
-// A record of `shards` shards, numbered from 0, splitting the hashes evenly. Throws std::invalid_argument for 0 shards
+// A first record of `shards` shards, numbered from 0, splitting the hashes evenly. Throws std::invalid_argument for 0 shards
 // or more than kMaxShards.
 IndexRecord make_record(schema::Schema schema, std::size_t shards);
 
@@ -59,7 +63,8 @@ std::size_t shard_holding(const IndexRecord& record, std::uint64_t hash);
 std::string encode_record(const IndexRecord& record);
 
 // Throws segment::FormatError for bytes not a record, the schema's included, or shards that do not cover every hash in
-// order once each, number a shard twice or at next_shard or past it, or count none or past kMaxShards.
+// order once each, number a shard twice or at next_shard or past it, or count none or past kMaxShards, or an
+// incarnation of 0.
 IndexRecord decode_record(std::string_view bytes);
 
 }  // namespace fintan::index

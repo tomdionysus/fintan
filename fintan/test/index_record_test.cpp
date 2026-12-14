@@ -79,8 +79,10 @@ TEST(IndexRecord, RoundTripsItsBytes) {
     const auto record = make_record(schema(), shards);
     EXPECT_EQ(decode_record(encode_record(record)), record);
   }
-  IndexRecord split{schema(), 9, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, kLast}}};
+  IndexRecord split{schema(), 12, 9, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, kLast}}};
   EXPECT_EQ(decode_record(encode_record(split)), split);
+  split.incarnation = 0;  // an incarnation counts from 1
+  EXPECT_THROW(decode_record(encode_record(split)), FormatError);
 
   const auto bytes = encode_record(make_record(schema(), 2));
   for (std::size_t at = 0; at < bytes.size(); at += 7) {
@@ -95,7 +97,7 @@ TEST(IndexRecord, RoundTripsItsBytes) {
 
 TEST(IndexRecord, RefusesShardsThatDoNotCoverEveryHashOnce) {
   const auto refused = [](std::uint32_t next, std::vector<ShardRange> shards) {
-    EXPECT_THROW(decode_record(encode_record(IndexRecord{schema(), next, std::move(shards)})), FormatError);
+    EXPECT_THROW(decode_record(encode_record(IndexRecord{schema(), 1, next, std::move(shards)})), FormatError);
   };
   refused(1, {});                                       // none
   refused(2, {{0, 1, kLast}});                          // short of the first hash

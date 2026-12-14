@@ -8,10 +8,13 @@
 #include "fintan/index/indexes.h"
 
 #include <algorithm>
+#include <charconv>
 #include <iterator>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
+#include "fintan/segment/encoding.h"
 #include "fintan/segment/searcher.h"
 #include "fintan/unicode/utf8.h"
 
@@ -22,6 +25,18 @@ namespace {
 constexpr std::string_view kRefused = "\\/*?\"<>|,#: ";
 
 std::string record_key(std::string_view name) { return std::string(kRecordPrefix) + std::string(name); }
+
+std::string tombstone_key(std::string_view name) { return std::string(kTombstonePrefix) + std::string(name); }
+
+// The highest incarnation of the name dropped, in decimal.
+std::uint64_t decode_tombstone(std::string_view bytes) {
+  std::uint64_t incarnation = 0;
+  const auto [end, error] = std::from_chars(bytes.data(), bytes.data() + bytes.size(), incarnation);
+  if (error != std::errc{} || end != bytes.data() + bytes.size()) throw segment::FormatError("fintan::index tombstone: not an incarnation");
+  return incarnation;
+}
+
+std::string index_lease(std::string_view name) { return "fintan/" + std::string(name); }
 
 // Every register of the index's shards.
 std::string shards_prefix(std::string_view name) { return std::string(name) + "/"; }
@@ -66,25 +81,62 @@ void Indexes::close(std::string_view name) {
   _open.erase(found);
 }
 
+bool Indexes::change_record(std::string_view name, const std::function<std::optional<std::vector<store::RegisterOp>>()>& change) {
+  const auto lease_at = index_lease(name);
+  const auto lease = _leases.acquire(lease_at);
+  if (!lease) throw store::Unavailable("index \"" + std::string(name) + "\": another node is changing its record");
+  try {
+    auto ops = change();
+    if (ops) {
+      if (!_leases.stands(lease_at, *lease)) throw store::Unavailable("index \"" + std::string(name) + "\": its lease was lost");
+      _registers.commit(std::move(*ops));
+    }
+    _leases.release(lease_at, *lease);
+    return ops.has_value();
+  } catch (...) {
+    _leases.release(lease_at, *lease);
+    throw;
+  }
+}
+
 bool Indexes::create(std::string_view name, const schema::Schema& schema, std::size_t shards) {
-  auto bytes = encode_record(make_record(schema, shards));
-  if (record(name)) return false;
-  std::vector<store::RegisterOp> ops;
-  ops.push_back(store::RegisterOp::put(record_key(name), std::move(bytes), {}));
-  for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
-  _registers.commit(std::move(ops));
-  close(name);
-  return true;
+  auto made = make_record(schema, shards);
+  check_index_name(name);
+  const bool created = change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+    if (_registers.read(record_key(name))) return std::nullopt;
+    std::vector<store::RegisterOp> ops;
+    if (const auto dropped = _registers.read(tombstone_key(name))) {
+      made.incarnation = decode_tombstone(*dropped) + 1;
+      ops.push_back(store::RegisterOp::remove(tombstone_key(name)));
+    }
+    ops.push_back(store::RegisterOp::put(record_key(name), encode_record(made), {}));
+    for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
+    return ops;
+  });
+  if (created) close(name);
+  return created;
 }
 
 bool Indexes::drop(std::string_view name) {
-  if (!record(name)) return false;
-  std::vector<store::RegisterOp> ops;
-  ops.push_back(store::RegisterOp::remove(record_key(name)));
-  for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
-  _registers.commit(std::move(ops));
-  close(name);
-  return true;
+  check_index_name(name);
+  const bool dropped = change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+    const auto bytes = _registers.read(record_key(name));
+    if (!bytes) return std::nullopt;
+    std::uint64_t incarnation = 0;
+    if (const auto earlier = _registers.read(tombstone_key(name))) incarnation = decode_tombstone(*earlier);
+    try {
+      incarnation = std::max(incarnation, decode_record(*bytes).incarnation);
+    } catch (const segment::FormatError&) {
+      // a record not of its format is dropped all the same, the tombstone as it was
+    }
+    std::vector<store::RegisterOp> ops;
+    ops.push_back(store::RegisterOp::remove(record_key(name)));
+    ops.push_back(store::RegisterOp::put(tombstone_key(name), std::to_string(incarnation), {}));
+    for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
+    return ops;
+  });
+  if (dropped) close(name);
+  return dropped;
 }
 
 std::vector<std::string> Indexes::list() {
@@ -132,7 +184,7 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     try {
       ShardWriter writer(_objects, _registers, _leases, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush, _bounds.merge);
       auto cursor = writer.manifest().cursor;
-      _writing.emplace(std::move(key), Writing{*bytes, range, *lease, std::move(writer), std::move(cursor), true, now_ms});
+      _writing.emplace(std::move(key), Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms});
     } catch (const LostLease&) {
       continue;
     } catch (...) {
@@ -144,9 +196,21 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
 
 void Indexes::let_go(const WriterKey& key, Writing& writing) { _leases.release(lease_name(key.first, key.second), writing.lease); }
 
+bool Indexes::still_writes(const std::string& name, const Writing& writing) {
+  const auto bytes = record(name);
+  if (!bytes) return false;
+  if (*bytes == writing.record) return true;
+  try {
+    const auto now = decode_record(*bytes);
+    return now.incarnation == writing.incarnation && std::find(now.shards.begin(), now.shards.end(), writing.range) != now.shards.end();
+  } catch (const segment::FormatError&) {
+    return false;
+  }
+}
+
 bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report) {
   const auto& name = key.first;
-  if (record(name) != writing.record) {  // dropped, or created again: nothing of this writer's is committed back
+  if (!still_writes(name, writing)) {  // dropped, or created again: nothing of this writer's is committed back
     let_go(key, writing);
     return false;
   }

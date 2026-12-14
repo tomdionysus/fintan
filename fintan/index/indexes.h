@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <map>
 #include <optional>
@@ -31,6 +32,11 @@
 // through readers held within a bound, the least recently searched index let go first, so a node serving ten thousand
 // small indexes does not hold them all open.
 //
+// A record changes only under the index's own lease, `fintan/{name}`, taken for the change and let go after, so changes
+// from many nodes follow one another. A drop leaves a tombstone at `/dropped/{name}` holding the record's incarnation,
+// and the next create of the name takes the one after it, so a writer of the earlier index lets go even when the new
+// record is otherwise alike.
+//
 // Writers are on demand, one per shard. The host says an index has changed; at its next tick this node takes the lease
 // of each of the index's shards it can (`fintan/{name}/{shard}`, through store::Leases: Dagda's, or the host's own),
 // opens the shard's writer at its standing manifest, and pulls the host's changes from that manifest's cursor
@@ -40,8 +46,9 @@
 
 namespace fintan::index {
 
-// The prefix every index record's key shares.
+// The prefix every index record's key shares, and every dropped index's tombstone's.
 inline constexpr std::string_view kRecordPrefix = "/index/";
+inline constexpr std::string_view kTombstonePrefix = "/dropped/";
 
 // The longest index name, in bytes.
 inline constexpr std::size_t kMaxIndexName = 255;
@@ -81,11 +88,12 @@ class Indexes {
 
   // Creates the index with this schema and this many shards, splitting the ids' hashes evenly, its record committed
   // together with the removal of any register left under its name; false, changing nothing, when this node already sees
-  // one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record refuses.
+  // one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record refuses, and
+  // store::Unavailable while another node holds the index's lease.
   bool create(std::string_view name, const schema::Schema& schema, std::size_t shards = 1);
 
-  // Removes the index's record and every register under its name in one commit, so the collector frees its objects;
-  // false when this node sees no such index. Throws as create does.
+  // Removes the index's record and every register under its name in one commit, so the collector frees its objects,
+  // leaving its tombstone; false when this node sees no such index. Throws as create does.
   bool drop(std::string_view name);
 
   // The indexes this node sees, by name.
@@ -126,6 +134,7 @@ class Indexes {
 
   struct Writing {
     std::string record;  // the record the writer was opened under
+    std::uint64_t incarnation = 0;
     ShardRange range;
     WriterLease lease;
     ShardWriter writer;
@@ -137,6 +146,9 @@ class Indexes {
   // The record's bytes, read under a checked name; none for none.
   std::optional<std::string> record(std::string_view name);
   void close(std::string_view name);
+  // Commits the ops `change` makes from this node's view, under the index's lease, taken for it and let go after; false,
+  // committing nothing, when it makes none. Throws store::Unavailable while another node holds the lease.
+  bool change_record(std::string_view name, const std::function<std::optional<std::vector<store::RegisterOp>>()>& change);
   using WriterKey = std::pair<std::string, std::uint32_t>;  // the index and the shard
 
   // Opens a writer for each of the index's shards this node is not writing and can take the lease of.
@@ -144,6 +156,8 @@ class Indexes {
   // One tick of one writer; answers whether to keep it.
   bool tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report);
   void let_go(const WriterKey& key, Writing& writing);
+  // Whether the index's record is still the writer's: the same incarnation, holding its shard's range.
+  bool still_writes(const std::string& name, const Writing& writing);
 
   store::Objects& _objects;
   store::Registers& _registers;

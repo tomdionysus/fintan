@@ -44,7 +44,7 @@ std::string sealed(std::string bytes) {
 
 std::vector<std::string> sample_records() {
   const Schema mail({Field{"body", FieldType::kText, true, {}, false}, Field{"from", FieldType::kKeyword, true, {}, true}});
-  const IndexRecord split{mail, 9, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, std::numeric_limits<std::uint64_t>::max()}}};
+  const IndexRecord split{mail, 3, 9, {{4, 0, 99}, {7, 100, 5000}, {8, 5001, std::numeric_limits<std::uint64_t>::max()}}};
   return {fintan::index::encode_record(fintan::index::make_record(Schema({}), 1)), fintan::index::encode_record(fintan::index::make_record(mail, 5)),
           fintan::index::encode_record(split)};
 }

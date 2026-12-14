@@ -187,6 +187,52 @@ TEST(Indexes, CreatingAgainStartsEmpty) {
   EXPECT_EQ(ids_of(on_a.search("gone", everything())).size(), 0u);
 }
 
+// Each creation of a name is the next incarnation, counted on through its drops.
+TEST(Indexes, CountsEachCreationOfAName) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  const auto incarnation = [&](const std::string& name) { return fintan::index::decode_record(*node.read("/index/" + name)).incarnation; };
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  EXPECT_EQ(incarnation("mail"), 1u);
+  ASSERT_TRUE(indexes.drop("mail"));
+  EXPECT_EQ(*node.read("/dropped/mail"), "1");
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  EXPECT_EQ(incarnation("mail"), 2u);
+  EXPECT_FALSE(node.read("/dropped/mail"));  // the create takes the tombstone up
+  ASSERT_TRUE(indexes.drop("mail"));
+  EXPECT_FALSE(indexes.drop("mail"));
+  ASSERT_TRUE(indexes.create("mail", schema(), 3));
+  EXPECT_EQ(incarnation("mail"), 3u);
+  ASSERT_TRUE(indexes.create("news", schema()));
+  EXPECT_EQ(incarnation("news"), 1u);
+  EXPECT_EQ(indexes.list(), (std::vector<std::string>{"mail", "news"}));
+}
+
+// A record changes only under the index's own lease, so two nodes' changes follow one another.
+TEST(Indexes, ChangesARecordOnlyUnderTheIndexsLease) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  auto held = b.acquire("fintan/mail");
+  ASSERT_TRUE(held);
+  EXPECT_THROW(on_a.create("mail", schema()), fintan::store::Unavailable);
+  EXPECT_TRUE(on_a.list().empty());
+  b.release("fintan/mail", *held);
+
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  held = b.acquire("fintan/mail");  // a let it go
+  ASSERT_TRUE(held);
+  EXPECT_THROW(on_a.drop("mail"), fintan::store::Unavailable);
+  EXPECT_EQ(on_a.list(), (std::vector<std::string>{"mail"}));
+  b.release("fintan/mail", *held);
+  EXPECT_FALSE(on_a.create("mail", schema()));  // a create that finds one lets the lease go too
+  EXPECT_TRUE(b.acquire("fintan/mail"));
+}
+
 TEST(Indexes, HoldsReadersWithinItsBound) {
   FakeCluster cluster;
   FakeSource source;
@@ -394,6 +440,28 @@ TEST(IndexesWriting, ADroppedIndexsWriterCommitsNothingBack) {
   EXPECT_EQ(registers_under(cluster, "mail/"), 0u);
   const auto lease = b.acquire("fintan/mail/0");  // and a let the lease go
   ASSERT_TRUE(lease);
+}
+
+// Dropped and made again alike between two ticks: the record's bytes differ only by the incarnation, and the earlier
+// index's writer commits nothing into the new one.
+TEST(IndexesWriting, AWriterOfAnIndexMadeAgainCommitsNothingBack) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  Indexes on_b(b, b, b, source);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  source.put("mail", "x");
+  on_a.changed("mail");
+  on_a.tick(0);
+  ASSERT_TRUE(on_b.drop("mail"));
+  ASSERT_TRUE(on_b.create("mail", schema()));
+  on_a.tick(1000);  // due, but its index is another
+  EXPECT_EQ(on_a.writers(), 0u);
+  EXPECT_EQ(registers_under(cluster, "mail/"), 0u);
+  EXPECT_EQ(sole(on_b.committed("mail")), "");
+  EXPECT_TRUE(ids_of(on_b.search("mail", everything())).empty());
 }
 
 TEST(IndexesWriting, ReportsAndPassesARefusedDocument) {

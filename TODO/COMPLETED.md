@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1c-i, the reference index: term, match, bool, BM25
+
+`fintan/query/query.h`: a query as a plain value, term, match and bool (must, should,
+must_not, minimum_should_match). `fintan/reference/reference_index`: documents by the
+host's version (a stale put or remove reported, a removal's version remembered), each
+field analysed to term positions and a length; search scores by Lucene's BM25 over exact
+statistics, keyword fields unnormalised, best first then by id, with from and size and the
+total. Red on stubs, 10 of 10 failing; green, 66 of 66 on corvus-jupiter (incremental
+Release, clang 19, warnings as errors).
+
 ## 2026-12-14: step 1, part 1b, the analyser, the schema and the document
 
 `fintan/analysis/analyser`: UAX #29 words, folded (toNFKC_Casefold) or NFC, stemmed,

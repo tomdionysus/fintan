@@ -17,18 +17,19 @@ it). Next, in order:
    (incremental Release build and tests, `-j2`, nice 19) copied to
    `/root/fintan-work/dev.sh` on a claimed machine, the tree rsynced to `src/`.
    Part 1b, the stemmer, the analyser, the schema and the document, is done (COMPLETED).
-   Next, part 1c, tests first: the in-memory reference index every later format is
+   Part 1c, tests first: the in-memory reference index every later format is
    tested against (`fintan/reference/`): put and remove documents (the host's version
    wins), term, phrase, prefix, wildcard, regexp, fuzzy and range queries with `must`,
    `should` and `must_not`, BM25 or a field sort, a window and a cursor, and terms,
    histogram, date histogram and stats aggregations, each bounded.
-   In three slices, each red then green and committed:
+   In three slices, each red then green and committed; next is 1c-ii:
    - 1c-i: `ReferenceIndex(schema)`: `put(document)` (validated; a version lower than the
      one held is ignored and reported), `remove(id, version)`, `size()`; queries as a
      plain value (`fintan/query/query.h`: term, match (the field's analyser applied to the
      query text, any term), bool with must, should, must_not and minimum_should_match);
      `search(query, from, size)` gives hits {id, score} by BM25 (Lucene's: k1 1.2, b 0.75,
      idf ln(1 + (N - n + 0.5)/(n + 0.5)), field length as term count), ties by id.
+     Done (COMPLETED).
    - 1c-ii: phrase (positions, slop 0), prefix, wildcard, regexp (a bounded subset of
      Lucene's syntax), fuzzy (Damerau-Levenshtein, at most 2), range on number and time,
      exists, ids.
@@ -68,6 +69,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Reference index semantics (2026-12-14), as Elasticsearch: a removal's version is kept, so
+  an older put stays out; an equal version replaces (a replay). BM25 is Lucene's over exact
+  statistics (N counts documents holding the field); a keyword field has no length
+  normalisation. A field's values sit 100 positions apart (`position_increment_gap`). A
+  bool with only should clauses needs one unless minimum_should_match says otherwise; at 0
+  it matches every document. A term or match on a number or time field is refused.
 - Analysis and schema bounds (2026-12-14), matching Elasticsearch where it has one: a term
   is at most 255 bytes (a longer word is dropped but keeps its position, so no phrase
   matches across it; a longer keyword is refused); token offsets are bytes of the UTF-8

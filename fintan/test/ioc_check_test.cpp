@@ -96,8 +96,10 @@ std::vector<Pattern> patterns() {
 // Exempt from every pattern: the composition root, and the adapters, whose job is to be the one place that names the
 // real thing. Add each adapter here in the commit that writes it.
 const std::set<std::string> kAdapters = {
-    "tools/fintand.cpp",  // the server's composition root
-    "tools/ucd_gen.cpp",  // the build tool that writes the Unicode tables, its own root
+    "tools/fintand.cpp",             // the server's composition root
+    "fintan/store/dagda_store.h",    // the store's ports over Dagda
+    "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
+    "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
 };
 
 const Pattern& named(const std::vector<Pattern>& all, const std::string& name) {

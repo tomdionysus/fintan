@@ -1,0 +1,102 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "dagda/context.h"
+#include "dannan/contract/thread_safety.h"
+#include "fintan/store/store.h"
+
+// Dagda's adapter for the store's ports (fintan/store/store.h, design 4): each port over the node's dagda::Context, its
+// blocking forms waited for on the caller's thread, which must not be one of the node's io threads. Each call is bounded
+// by the deadline the adapter is made with; a call Dagda could not finish in it, or refused, throws store::Unavailable.
+// Object ids are an object's SHA-256 as sixty-four lowercase hex digits; a lease's holder is the Dannan node id's bytes.
+
+namespace fintan::store {
+
+// Objects in the node's domain, written at Dagda's default acknowledgement level (replicated).
+class DagdaObjects final : public Objects {
+ public:
+  // `max_bytes`: the node's extent size (dagda::store::DistributedStoreOptions::extent_size), the largest object.
+  DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes);
+
+  std::string put(std::string_view bytes) override;
+  std::optional<std::string> get(std::string_view id) override;
+  std::size_t max_bytes() const override { return _max_bytes; }
+
+ private:
+  dagda::Context& _dagda;
+  std::chrono::milliseconds _deadline;
+  std::size_t _max_bytes;
+};
+
+// One register space, opened on this node by whoever made the adapter (Context::Registers::open). Notices are posted to
+// `executor`, which outlives the adapter; unwatch() is not called from inside a notice.
+class DagdaRegisters final : public Registers {
+ public:
+  DagdaRegisters(dagda::Context& dagda, dagda::heads::SpaceId space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor);
+  ~DagdaRegisters() override;
+  DagdaRegisters(const DagdaRegisters&) = delete;
+  DagdaRegisters& operator=(const DagdaRegisters&) = delete;
+
+  void commit(std::vector<RegisterOp> ops) override;
+  std::optional<std::string> read(std::string_view key) override;
+  std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) override;
+  std::size_t watch(std::function<void()> notice) override;
+  void unwatch(std::size_t token) override;
+
+ private:
+  // Reads the space's converged head, so that a space opened here and not yet read or committed to has one decoded
+  // (Dagda reads registers only at a decoded head); whether it now has.
+  bool decode();
+
+  // A watch's notice, which no posted call reaches once unwatch() has returned.
+  struct Watch {
+    dannan::contract::Mutex mutex;
+    std::function<void()> notice DANNAN_GUARDED_BY(mutex);
+  };
+
+  dagda::Context& _dagda;
+  dagda::heads::SpaceId _space;
+  std::chrono::milliseconds _deadline;
+  boost::asio::any_io_executor _executor;
+  dannan::contract::Mutex _mutex;
+  std::map<std::size_t, std::shared_ptr<Watch>> _watches DANNAN_GUARDED_BY(_mutex);
+};
+
+// Dagda's leases, every name in one scope (design 4: the scope "fintan", the name `fintan/{index}/{shard}`).
+class DagdaLeases final : public Leases {
+ public:
+  DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline);
+
+  std::optional<index::WriterLease> acquire(std::string_view name) override;
+  bool stands(std::string_view name, const index::WriterLease& mine) override;
+  void release(std::string_view name, const index::WriterLease& mine) override;
+
+ private:
+  dagda::Context& _dagda;
+  std::string _scope;
+  std::chrono::milliseconds _deadline;
+};
+
+// The conversions, for the tests: a Dagda lease as a writer's, and back (none for a holder that is no node id).
+index::WriterLease to_writer_lease(const dagda::lease::Lease& lease);
+std::optional<dagda::lease::Lease> to_dagda_lease(const index::WriterLease& lease);
+
+}  // namespace fintan::store

@@ -35,6 +35,7 @@ add_library(fintan SHARED
   segment/segment.cpp
   segment/searcher.cpp
   segment/writer.cpp
+  store/dagda_store.cpp
   unicode/normalize.cpp
   unicode/ucd.cpp
   unicode/utf8.cpp

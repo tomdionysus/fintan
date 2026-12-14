@@ -1,0 +1,224 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include "fintan/store/dagda_store.h"
+
+#include <algorithm>
+#include <span>
+#include <stdexcept>
+
+#include "dannan/encoding/base.h"
+
+namespace fintan::store {
+namespace {
+
+std::span<const uint8_t> as_bytes(std::string_view text) { return {reinterpret_cast<const uint8_t*>(text.data()), text.size()}; }
+
+std::string as_string(const std::vector<uint8_t>& bytes) { return {bytes.begin(), bytes.end()}; }
+
+// An object id from its sixty-four hex digits; none for anything else.
+std::optional<dagda::store::ObjectId> parse_id(std::string_view text) {
+  dagda::store::ObjectId id;
+  if (text.size() != id.bytes.size() * 2) return std::nullopt;
+  const auto decoded = dannan::encoding::unhex(text);
+  if (!decoded || decoded->size() != id.bytes.size()) return std::nullopt;
+  std::copy(decoded->begin(), decoded->end(), id.bytes.begin());
+  return id;
+}
+
+// Runs one of Dagda's blocking calls: past its deadline Dagda throws std::runtime_error, and that is the store not
+// answering. A caller's mistake (std::invalid_argument, a logic_error) passes through.
+template <class Call>
+auto answered(const char* what, Call call) -> decltype(call()) {
+  try {
+    return call();
+  } catch (const Unavailable&) {
+    throw;
+  } catch (const std::runtime_error& e) {
+    throw Unavailable(std::string(what) + ": " + e.what());
+  }
+}
+
+}  // namespace
+
+index::WriterLease to_writer_lease(const dagda::lease::Lease& lease) {
+  return {std::string(lease.holder.bytes.begin(), lease.holder.bytes.end()), lease.epoch, static_cast<std::int64_t>(lease.since_unix_ms)};
+}
+
+std::optional<dagda::lease::Lease> to_dagda_lease(const index::WriterLease& lease) {
+  dagda::lease::Lease out;
+  if (lease.holder.size() != out.holder.bytes.size() || lease.since_unix_ms < 0) return std::nullopt;
+  std::copy(lease.holder.begin(), lease.holder.end(), out.holder.bytes.begin());
+  out.epoch = lease.epoch;
+  out.since_unix_ms = static_cast<uint64_t>(lease.since_unix_ms);
+  return out;
+}
+
+// Objects.
+
+DagdaObjects::DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes)
+    : _dagda(dagda), _deadline(deadline), _max_bytes(max_bytes) {}
+
+std::string DagdaObjects::put(std::string_view bytes) {
+  if (bytes.size() > _max_bytes) throw std::invalid_argument("an object of " + std::to_string(bytes.size()) + " bytes is past the store's bound");
+  const auto evidence = answered("put", [&] { return _dagda.objects().write(as_bytes(bytes), {}, _deadline); });
+  if (!evidence.met) throw Unavailable("put: the write was not acknowledged at its level");
+  return dagda::store::to_string(evidence.id);
+}
+
+std::optional<std::string> DagdaObjects::get(std::string_view id) {
+  const auto parsed = parse_id(id);
+  if (!parsed) return std::nullopt;
+  const auto result = answered("get", [&] { return _dagda.objects().read(*parsed, {}, _deadline); });
+  switch (result.end) {
+    case dagda::store::ReadEnd::served:
+      return as_string(result.object->bytes);
+    case dagda::store::ReadEnd::not_found:
+      return std::nullopt;
+    default:
+      throw Unavailable("get: the object could not be read now");
+  }
+}
+
+// Registers.
+
+DagdaRegisters::DagdaRegisters(dagda::Context& dagda, dagda::heads::SpaceId space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor)
+    : _dagda(dagda), _space(space), _deadline(deadline), _executor(std::move(executor)) {}
+
+DagdaRegisters::~DagdaRegisters() {
+  std::vector<std::size_t> tokens;
+  {
+    dannan::contract::Lock lock(_mutex);
+    for (const auto& entry : _watches) tokens.push_back(entry.first);
+  }
+  for (const auto token : tokens) unwatch(token);
+}
+
+void DagdaRegisters::commit(std::vector<RegisterOp> ops) {
+  std::vector<dagda::heads::RegisterOp> converted;
+  converted.reserve(ops.size());
+  for (auto& op : ops) {
+    if (op.kind == RegisterOp::Kind::remove) {
+      converted.push_back(dagda::heads::RegisterOp::remove(std::move(op.key)));
+      continue;
+    }
+    std::vector<dagda::store::ObjectId> refs;
+    refs.reserve(op.refs.size());
+    for (const auto& ref : op.refs) {
+      const auto id = parse_id(ref);
+      if (!id) throw std::invalid_argument("a register names \"" + ref + "\", which is no object id");
+      refs.push_back(*id);
+    }
+    const auto value = as_bytes(op.value);
+    converted.push_back(dagda::heads::RegisterOp::put(std::move(op.key), dagda::store::Bytes(value.begin(), value.end()), std::move(refs)));
+  }
+  const auto evidence = answered("commit", [&] { return _dagda.registers().commit(_space, std::move(converted), _deadline); });
+  if (!evidence.mutation.finished) throw Unavailable("commit: " + evidence.mutation.why);
+}
+
+std::optional<std::string> DagdaRegisters::read(std::string_view key) {
+  const auto get = [&] { return answered("read", [&] { return _dagda.registers().get(_space, std::string(key), _deadline); }); };
+  auto found = get();
+  if (!found.finished && decode()) found = get();
+  if (!found.finished) throw Unavailable("read: " + found.why);
+  if (!found.value) return std::nullopt;
+  return as_string(found.value->value);
+}
+
+std::vector<std::pair<std::string, std::string>> DagdaRegisters::list(std::string_view prefix) {
+  constexpr std::size_t kPage = 1024;
+  std::vector<std::pair<std::string, std::string>> out;
+  dannan::sched::Cursor<std::string> from;
+  for (;;) {
+    const auto page = [&] { return answered("list", [&] { return _dagda.registers().list(_space, std::string(prefix), from, kPage, _deadline); }); };
+    auto listed = page();
+    if (!listed.finished && decode()) listed = page();
+    if (!listed.finished) throw Unavailable("list: " + listed.why);
+    for (const auto& [key, value] : listed.page.items) out.emplace_back(key, as_string(value.value));
+    if (listed.page.complete()) return out;
+    if (listed.page.stopped != dannan::sched::Stop::budget) throw Unavailable("list: the walk stopped before the prefix ended");
+    from = listed.page.next;
+  }
+}
+
+bool DagdaRegisters::decode() {
+  const auto head = answered("read", [&] { return _dagda.heads().read(_space, dagda::HeadRead::converged, _deadline); });
+  return head.finished && head.view.has_value();
+}
+
+std::size_t DagdaRegisters::watch(std::function<void()> notice) {
+  auto watch = std::make_shared<Watch>();
+  {
+    dannan::contract::Lock lock(watch->mutex);
+    watch->notice = std::move(notice);
+  }
+  const auto placed = _dagda.heads().watch(_space, _executor, [watch](dagda::heads::HeadMoved) {
+    dannan::contract::Lock lock(watch->mutex);
+    if (watch->notice) watch->notice();
+  });
+  if (!placed.watching) throw Unavailable("watch: " + placed.why);
+  dannan::contract::Lock lock(_mutex);
+  _watches[placed.token] = std::move(watch);
+  return placed.token;
+}
+
+void DagdaRegisters::unwatch(std::size_t token) {
+  std::shared_ptr<Watch> watch;
+  {
+    dannan::contract::Lock lock(_mutex);
+    const auto found = _watches.find(token);
+    if (found == _watches.end()) return;
+    watch = std::move(found->second);
+    _watches.erase(found);
+  }
+  _dagda.heads().unwatch(_space, token);
+  // A notice already posted finds nothing to call: none reaches the caller once this returns.
+  dannan::contract::Lock lock(watch->mutex);
+  watch->notice = nullptr;
+}
+
+// Leases.
+
+DagdaLeases::DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline)
+    : _dagda(dagda), _scope(std::move(scope)), _deadline(deadline) {}
+
+std::optional<index::WriterLease> DagdaLeases::acquire(std::string_view name) {
+  using Outcome = dagda::lease::Acquisition::Outcome;
+  const auto acquired = answered("acquire", [&] { return _dagda.leases().acquire(_scope, std::string(name), _deadline); });
+  switch (acquired.outcome) {
+    case Outcome::held:
+    case Outcome::taken:
+      if (!acquired.lease) throw Unavailable("acquire: held, with no record");
+      return to_writer_lease(*acquired.lease);
+    case Outcome::held_elsewhere:
+    case Outcome::waiting:
+    case Outcome::lost:
+      return std::nullopt;
+    case Outcome::failed:
+      break;
+  }
+  throw Unavailable("acquire: " + acquired.why);
+}
+
+bool DagdaLeases::stands(std::string_view name, const index::WriterLease& mine) {
+  const auto lease = to_dagda_lease(mine);
+  if (!lease) return false;
+  // Dagda's keeper lets any lease of this node's stand while the node holds the record; a writer's lease stands only
+  // while no later one, this node's own included, stands over it.
+  const auto standing = _dagda.leases().standing(_scope, std::string(name), *lease);
+  return standing.holds && !(standing.current && index::stands_over(to_writer_lease(*standing.current), mine));
+}
+
+void DagdaLeases::release(std::string_view name, const index::WriterLease& mine) {
+  const auto lease = to_dagda_lease(mine);
+  if (!lease || !stands(name, mine)) return;
+  const auto released = answered("release", [&] { return _dagda.leases().release(_scope, std::string(name), *lease, _deadline); });
+  // Refused because it no longer stands is nothing; still standing, the write did not happen.
+  if (!released.released && stands(name, mine)) throw Unavailable("release: " + released.why);
+}
+
+}  // namespace fintan::store

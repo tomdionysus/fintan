@@ -138,7 +138,7 @@ class ShardReader {
   store::Registers& _registers;
   ShardName _name;
   Manifest _manifest;                                                        // generation 0: none committed yet
-  std::map<std::string, std::shared_ptr<const segment::Segment>> _segments;  // by object id
+  std::map<std::string, std::shared_ptr<const segment::Segment>> _segments;  // by their object ids
   std::vector<std::vector<bool>> _deleted;                                   // per manifest segment
 };
 

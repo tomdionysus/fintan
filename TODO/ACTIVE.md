@@ -92,6 +92,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Tom's answers (2026-12-14): finish step 7 (the Dagda three-node measurements, a profile of
+  the large index's query time, then `docs/`) before the server; a split keeps rebuilding
+  from the host rather than copying segments, as one path serves catch-up, rebuild and
+  split; the split bound stays 1,000,000 live documents; Fintan's Dagda pins move to 0.8.6
+  only when Anghammarad moves, so the mail host and Fintan build on the same Dagda.
+
 - Status gives each shard's cursor, not a lag (2026-12-14). Cursors are opaque to Fintan
   and ordered only by the host, so the host measures lag as its own cursor past each
   shard's, as it already does to acknowledge. Status reads this node's view of the
@@ -302,7 +308,7 @@ Owed to siblings (their trees, not edited from here):
 - Its own repository (Tom, 2026-12-14), not a directory inside Anghammarad. Remotes:
   `origin` github.com/tomdionysus/fintan (private), `forge`
   git.tomcully.com/tomdionysus/fintan (private, made by Ilmarinen); `develop` is pushed to both.
-- Pins: build on what Anghammarad builds on, packaged Dannan 0.14.2 and Dagda 0.8.5, until a
+- Pins (Tom, 2026-12-14: move with Anghammarad, not before): build on what Anghammarad builds on, packaged Dannan 0.14.2 and Dagda 0.8.5, until a
   Dagda on Dannan 0.16 exists (the cut after Dagda 0.9.0, unscheduled; the coordinator,
   2026-12-14). Dagda 0.8.6 fixes `heads().caught_up` staying false after a heal; take it
   when packaged.

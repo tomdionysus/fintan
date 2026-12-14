@@ -15,8 +15,46 @@ tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja s
 Next, in order:
 
 1. Design step 2 (section 8): the segment format, its writer and reader, and queries on one
-   segment, tests first and differential against the reference index. Its detailed plan
-   goes here before code.
+   segment, tests first and differential against the reference index. Pure domain code in
+   `fintan/segment/`, bytes in and bytes out, no port: Dagda (objects, chunking past 16 MiB,
+   delete bitmaps as objects) is step 3. In three slices, each red then green and committed:
+   - 2a, the container and the per-document parts. `segment/encoding.{h,cpp}`: LEB128
+     varints, zigzag, a little-endian fixed reader and writer, CRC-32C (Castagnoli,
+     constexpr table), and a bounded `Reader` over a byte view that throws
+     `segment::FormatError` (a `std::runtime_error`: bad bytes from a store are not a
+     caller's mistake) on any overrun. `segment/writer.{h,cpp}`: `SegmentWriter(schema)`,
+     `add(document)` (validated as the reference index does; a repeated id throws),
+     `finish()` gives the bytes. `segment/segment.{h,cpp}`: `Segment::open(bytes)` checks
+     everything before it answers. Format 1, little-endian: magic "FNTS", format 1, the
+     schema version, then sections (kind, length, body), a directory of sections, the
+     CRC-32C of all before it, and the magic again. Documents are numbered in host-id order,
+     so number order is id order. Sections: the field table (name, type, options, as the
+     segment was written: a segment is self-describing under schema evolution); the
+     document map (prefix-compressed ids, versions); norms (each text field's term count
+     per document, exact, as the reference index scores; with per field the documents
+     holding it and the sum of lengths); columns (number and time: each document's values,
+     ascending; keyword: each document's ordinals in the field's term order); stored
+     fields (each document's stored values in order). Tests: round trip of every part,
+     and every truncation and every single-byte flip of a sample refused.
+   - 2b, terms. Per text and keyword field a term dictionary, terms in byte order in
+     blocks of 32, each prefix-compressed (shared length, suffix, document frequency,
+     postings offset), with a sparse index of each block's first term; postings as
+     delta-varint document numbers and frequencies, positions (text only, delta, with the
+     reference index's gap of 100 between values), and for a stored text field each
+     position's value number and byte offsets (for highlighting, step 10). The reader
+     gives exact lookup, an ordered walk from a prefix, and a full walk a predicate filters
+     (wildcard, regexp and fuzzy through `query/term_match`). Tests against the
+     reference index's terms on sample documents.
+   - 2c, queries on one segment. `segment/searcher.{h,cpp}`: a `query::Request` over one
+     segment and a set of deleted document numbers: every query, BM25, sort, cursor,
+     window and aggregation, with the reference index's semantics and bounds. BM25 takes
+     its statistics from the segment, deleted documents included (as Lucene; step 3 sums
+     them in manifests). The differential gate: generated corpora (a seeded generator in
+     the test, over small vocabularies so terms repeat) and generated requests, the same
+     answer from both: ids, order, sort values and aggregations exactly, scores within
+     1e-9 relative; with deletes, all but scores (the reference index forgets a removed
+     document's statistics). And the first fuzz target, the segment reader
+     (`fintan/fuzz/`, libFuzzer, built under `FINTAN_BUILD_FUZZ`).
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 3 to 7, server steps 8 to 11.
 

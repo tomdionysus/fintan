@@ -50,7 +50,9 @@ Owed to siblings (their trees, not edited from here):
   from them. Segment format 1 therefore carries keyword columns, offsets and an ordered
   term dictionary, and adding a field needs no rebuild. Its HTTP and TLS are Dannan's.
 - `fintand`'s authentication is a plugin, Lugh the important one (Tom, 2026-12-14):
-  one authenticator port, a Lugh adapter built when Lugh is found, no user store of
+  one authenticator port; the Lugh plugin is a shared library loaded at run time behind
+  a C ABI, as Anghammarad's identity plugin is (Tom chose this over a build-time adapter,
+  2026-12-14, so `fintand` never links Lugh); no user store of
   Fintan's own, loopback only with none configured (design 9).
 - Name (Tom, 2026-12-14): Fintan, after Fintan mac Bochra; namespace `fintan::`, target
   `fintan::fintan`, tagline "The Full-Text Index".
@@ -69,5 +71,5 @@ Owed to siblings (their trees, not edited from here):
   library whose SONAME and package version are the whole version, found with
   `find_package(fintan <x.y.z> CONFIG)`, because no release promises an ABI yet and a host
   must not load another. `-DFINTAN_BUILD_SERVER=OFF` builds the library alone, for hosts.
-- The dependency check also confines Lugh's headers to a list of Lugh adapter files, empty
-  until the adapter is written, and keeps `lugh` out of the library's CMake (2026-12-14).
+- The dependency check confines Lugh's headers to `plugins/auth_lugh/`, and keeps `lugh`
+  out of the library's CMake (2026-12-14).

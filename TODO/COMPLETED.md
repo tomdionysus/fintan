@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: the Lugh plugin loaded at run time
+
+Tom chose a runtime plugin over a build-time adapter: `plugins/auth_lugh/`, a shared
+library behind a C ABI, loaded by `fintand`, as Anghammarad's identity plugin is. The
+design (section 9), CONTRIBUTING, `LLMS.yaml` and the plan say so; the dependency check
+confines Lugh's headers to `plugins/auth_lugh/` and scans `plugins/` once it exists (6
+tests). Gate: corvus-jupiter, arm64, clang 19, Release, warnings as errors, `-j2`, nice
+19: 13 of 13 tests, `fintand --version` and the package's host as before.
+
 ## 2026-12-14: step 1, the scaffold
 
 Both targets from the start, in the stack dialect, after Anghammarad's scaffold and

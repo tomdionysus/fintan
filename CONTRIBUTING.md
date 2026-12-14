@@ -23,8 +23,11 @@ retry or recovery cites them.
   code or an authenticator's; the dependency check
   (`fintan/test/dependency_check_test.cpp`) fails on anything else.
 - `fintand`, the server, a host of the library like any other. `-DFINTAN_BUILD_SERVER=OFF`
-  builds the library alone. Lugh's headers are included by its adapter alone, which is built
-  only when Lugh's package is found; the dependency check holds that too.
+  builds the library alone.
+- `plugins/auth_lugh/`, the Lugh authentication plugin: a shared library loaded by `fintand`
+  at run time behind a C ABI, built only when Lugh's package is found and installed on its
+  own. `fintand` never links Lugh; only the loader calls `dlopen`, and the dependency check
+  keeps Lugh's headers inside the plugin.
 
 ## Branches
 
@@ -86,7 +89,7 @@ parser of untrusted bytes gets a fuzz target in `fintan/fuzz/`, built with
 
 ## Dependencies
 
-Dannan and Dagda (Lugh only inside its adapter); Boost and OpenSSL 3 as Dannan links them (one
+Dannan and Dagda (Lugh only inside its plugin, `plugins/auth_lugh/`); Boost and OpenSSL 3 as Dannan links them (one
 process, one OpenSSL); GoogleTest for the tests. The Unicode tables are generated at build time
 from data files kept in the tree. Prefer writing something by hand over adding a library, and
 say so if a dependency really is the right call. No RSA in anything Fintan runs or serves: its
@@ -108,6 +111,7 @@ fintan/test/                   <subsystem>_<thing>_test.cpp, flat, one binary fi
                                fixtures in fintan/test/fixtures/ (header-only)
 fintan/fuzz/                   libFuzzer targets, <format>_fuzz.cpp, one per parser
 tools/                         fintand.cpp, the server's composition root; ci.sh
+plugins/auth_lugh/             the Lugh authentication plugin, loaded at run time
 test/package/                  a host of the installed package, built by tools/ci.sh release
 docs/                          how it works
 TODO/ACTIVE.md, COMPLETED.md   the plan and the record

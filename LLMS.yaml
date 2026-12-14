@@ -191,7 +191,7 @@ dependencies:
     relationship: optional
     needed_for: [build, runtime]
     manifest: https://raw.githubusercontent.com/tomdionysus/lugh/HEAD/LLMS.yaml
-    description: For fintand's Lugh authentication plugin only; the library never uses it.
+    description: For fintand's Lugh authentication plugin only, a shared library loaded at run time; neither the library nor fintand links it.
   - name: Okapi BM25
     kind: concept
     relationship: conceptual

@@ -18,6 +18,7 @@ add_executable(fintan_tests
   reference_reference_index_aggregation_test.cpp
   reference_reference_index_sort_test.cpp
   reference_reference_index_test.cpp
+  schema_codec_test.cpp
   schema_document_test.cpp
   schema_schema_test.cpp
   segment_encoding_test.cpp

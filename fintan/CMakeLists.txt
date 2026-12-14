@@ -29,6 +29,7 @@ add_library(fintan SHARED
   index/shard.cpp
   query/term_match.cpp
   reference/reference_index.cpp
+  schema/codec.cpp
   schema/document.cpp
   schema/schema.cpp
   segment/encoding.cpp

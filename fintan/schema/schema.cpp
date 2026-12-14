@@ -45,7 +45,10 @@ void check_fields(const std::vector<Field>& fields) {
 
 Schema::Schema(std::vector<Field> fields) : Schema(std::move(fields), 1) {}
 
-Schema::Schema(std::vector<Field> fields, std::uint32_t version) : _fields(std::move(fields)), _version(version) { check_fields(_fields); }
+Schema::Schema(std::vector<Field> fields, std::uint32_t version) : _fields(std::move(fields)), _version(version) {
+  if (_version == 0) throw std::invalid_argument("a schema's versions start at 1");
+  check_fields(_fields);
+}
 
 const Field* Schema::find(std::string_view name) const {
   for (const auto& field : _fields)

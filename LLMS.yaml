@@ -52,12 +52,13 @@ project:
     background: >-
       Under construction, in the order of the design's section 8. Built and
       tested: the text analysis (Unicode segmentation and normalisation, the
-      English stemmer), the schema and the document, an in-memory reference
+      English stemmer), the schema with its sealed bytes and the document, an in-memory reference
       index every later format is tested against, the immutable segment format
       and queries on one segment, merging segments, the manifest and the writer lease, the
       store's ports with Dagda's adapter, and one shard's writer and readers, its writer
       merging segments by a tiered policy within a budget, and segments of any size, stored
-      as chunks within the store's object bound.
+      as chunks within the store's object bound; a writer's lease passes on after its own
+      short absence window.
       Not yet: the index service a host links, the host contract and fintand.
       The design and the plan are in TODO/.
     environment:

@@ -27,8 +27,9 @@ Next, in order:
    "Many indexes"). In slices, each red then green and committed:
    - 5a, the lease's own absence window: done (COMPLETED). `DagdaLeases` takes it, 30 s
      by default.
-   - 5b, now: the schema's bytes, a codec and its fuzz target, so any node can open an index.
-   - 5c: `Indexes`, the index service over one register space: create (a record at
+   - 5b, the schema's bytes: done (COMPLETED). `fintan/schema/codec.h`, fuzz target
+     `schema`.
+   - 5c, now: `Indexes`, the index service over one register space: create (a record at
      `/index/{name}`, a key no manifest can take, as names hold no '/'), drop (the record
      and every register under `{name}/`, so the collector frees the objects), list, and
      search through readers held within a bound (ten thousand small indexes are not all

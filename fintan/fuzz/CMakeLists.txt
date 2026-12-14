@@ -8,7 +8,7 @@
 # Fuzz targets, one per parser of untrusted bytes, registered with Dannan's harness (dannan::testing). Every target is
 # compiled into the test binary's smoke test, which runs on each gate; with FINTAN_BUILD_FUZZING, each file also builds
 # as its own binary: a libFuzzer fuzzer where the compiler has libFuzzer, otherwise a replay driver over files.
-set(FINTAN_FUZZ_TARGETS manifest segment)
+set(FINTAN_FUZZ_TARGETS manifest schema segment)
 
 if(FINTAN_BUILD_TESTING)
   add_library(fintan_fuzz_targets OBJECT)

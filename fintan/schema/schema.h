@@ -48,6 +48,10 @@ class Schema {
   // kMaxFields.
   explicit Schema(std::vector<Field> fields);
 
+  // These fields at that version, as a schema's bytes give them back (fintan/schema/codec.h). Throws as the constructor
+  // above does, and for version 0.
+  Schema(std::vector<Field> fields, std::uint32_t version);
+
   std::uint32_t version() const { return _version; }
   const std::vector<Field>& fields() const { return _fields; }
 
@@ -59,9 +63,9 @@ class Schema {
   // Throws std::invalid_argument if a field is changed or missing, or as the constructor does.
   Schema evolve(const std::vector<Field>& fields) const;
 
- private:
-  Schema(std::vector<Field> fields, std::uint32_t version);
+  bool operator==(const Schema&) const = default;
 
+ private:
   std::vector<Field> _fields;
   std::uint32_t _version = 1;
 };

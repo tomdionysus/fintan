@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: step 5, part 5b, the schema's bytes
+
+`fintan/schema/codec.h`: `encode` and `decode` a schema, magic "FNTS", format 1, its version
+and fields (name, type, a flags byte, stemming, edge n-gram bounds), sealed with a CRC-32C.
+Decoding refuses, as a FormatError, bytes that are truncated, corrupt or out of bounds, and
+fields no Schema can hold. `Schema` gained a public versioned constructor (version 0
+refused) and equality. Fuzz targets `schema` and `schema_sealed` are in the smoke test.
+Red: the four codec tests on a stub. Green: the full suite 164 of 164 on corvus-saturn.
+
 ## 2026-12-14: step 5, part 5a, the lease's own absence window
 
 `DagdaLeases` takes an absence window (30 s by default; not positive is refused) and passes

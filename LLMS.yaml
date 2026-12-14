@@ -59,8 +59,9 @@ project:
       merging segments by a tiered policy within a budget, and segments of any size, stored
       as chunks within the store's object bound; a writer's lease passes on after its own
       short absence window.
-      The index service has begun: indexes created, dropped, listed and searched in one
-      register space. Not yet: writers on demand, the host contract and fintand.
+      The index service: indexes created, dropped, listed and searched in one register
+      space, and written on demand from the host's document source under a lease each,
+      let go when idle. Not yet: shards and splits, status, and fintand.
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

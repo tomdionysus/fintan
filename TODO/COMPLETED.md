@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2026-12-14: step 5, part 5d, writers on demand; step 5 done
+
+`fintan/index/source.h`, the host's port: `DocumentSource::changes_since(index, cursor,
+limit)` answers the changes after a cursor (a put, or a remove when no document) and the
+cursor after them. `Indexes` takes the store's leases and the source. The host calls
+`changed(name)`; each `tick(now_ms)` opens a writer under the lease `fintan/{name}/0` (left
+alone while another node holds it), pulls up to `pulls` batches of `batch` from the
+writer's cursor, flushes and merges when due, and lets an idle writer's lease go after
+`idle_ms`. Before each tick's work the record is read again, so a dropped or recreated
+index's writer stops and commits nothing back. A document the schema refuses is passed and
+reported in the `TickReport`; an index the store or source could not answer for is
+reported and tried again; a lost lease lets the writer go without releasing.
+`committed(name)` is the standing manifest's cursor, the host's acknowledgement. Red: eight
+of nine writer tests on a stub. Green: the index tests 15 of 15 three times over, the full
+suite 179 of 179 on corvus-venus.
+
 ## 2026-12-14: step 5, part 5c, the index service
 
 `fintan/index/indexes.h`, `Indexes` over one register space: `create` (the record at

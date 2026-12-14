@@ -32,23 +32,14 @@ Next, in order:
    - 5c, `Indexes`, the index service over one register space: done (COMPLETED).
      `fintan/index/indexes.h`: create, drop, list, schema, and search through readers
      held within a bound; one shard per index so far.
-   - 5d, now (uncommitted, never built): writers on demand in `Indexes`. New port
-     `fintan/index/source.h` (`DocumentSource::changes_since(index, cursor, limit)`,
-     `Change`, `Changes`). `Indexes` now takes `store::Leases&` and `DocumentSource&`;
-     `IndexesBounds` gained flush, merge, idle_ms, batch and pulls; new `changed(name)`,
-     `tick(now_ms)` returning a `TickReport` (unavailable indexes, refused documents),
-     `committed(name)` (the standing cursor, the host's acknowledgement), `writers()`.
-     Header written; `indexes.cpp` and its tests next. Tests planned (fake cluster and a
-     fake source): writes a changed index from its source and flushes when due; releases
-     an idle writer's lease; catches up from the standing cursor on another node; leaves
-     an index to the node holding its lease; a dropped index's writer stops, and the next
-     tick commits nothing back (closes 5c's open item: each tick checks the record before
-     a flush); refused documents reported and passed; Unavailable reported and retried;
-     a lost lease lets the writer go. The 5c tests construct `Indexes` with the new ports.
-     Then red on a stub, green, the full suite (170 before), and the docs.
+   - 5d, writers on demand: done (COMPLETED). Step 5 is done; Anghammarad's wait on
+     steps 1 to 5 is over (told on the board).
 
-3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
-   `fintand`'s root, which wires Dagda's adapter).
+3. Now, design step 6 (section 8): shards, splits and scatter-gather queries (design 4).
+   Plan it in slices in this file before writing code, as step 5 was. Then step 7 (status,
+   measurements: index documents, segments and lag per design 6; `docs/`), then the server,
+   steps 8 to 11 (step 8 builds `fintand`'s root, which wires Dagda's adapter and a real
+   `DocumentSource`).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
@@ -64,7 +55,7 @@ Facts that shape the work:
   wildcard. Tom's standing order (2026-12-14): commit and push as the work needs.
 
 Who waits on Fintan:
-- Anghammarad, on steps 1 to 5, for its mail search (its plan's step 12). Its host
+- Anghammarad waited on steps 1 to 5, now done, for its mail search (its plan's step 12). Its host
   contract is design 6; the mail host's space is `ang.fintan`, and it supplies its own
   fenced writer and its lease value: holder, epoch, claim time (design 4).
 

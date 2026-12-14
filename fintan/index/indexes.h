@@ -121,9 +121,9 @@ class Indexes {
     std::string record;  // the record the writer was opened under
     WriterLease lease;
     ShardWriter writer;
-    std::string cursor;            // the source's cursor past every change pulled
-    bool changed = true;           // changes may wait at the source
-    std::int64_t active_ms = 0;    // when a change was last pulled or flushed
+    std::string cursor;          // the source's cursor past every change pulled
+    bool changed = true;         // changes may wait at the source
+    std::int64_t active_ms = 0;  // when a change was last pulled or flushed
   };
 
   // The record's bytes, read under a checked name; none for none.

@@ -18,6 +18,7 @@
 
 #include "fintan/analysis/analyser.h"
 #include "fintan/query/query.h"
+#include "fintan/query/search.h"
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
 
@@ -29,6 +30,7 @@ enum class RemoveOutcome { kRemoved, kAbsent, kStale };
 struct Hit {
   std::string id;
   double score = 0;
+  std::vector<query::SortValue> sort;  // the hit's value for each sort key, for a cursor
 };
 
 struct Results {
@@ -64,6 +66,11 @@ class ReferenceIndex {
   // std::invalid_argument for a query of the wrong type for its field (a term on a number, a range on text), a
   // malformed regexp, or a fuzzy query past kMaxEdits.
   Results search(const query::Query& query, std::size_t from, std::size_t size) const;
+
+  // The request's hits in its order, its window or the page after its cursor. Throws std::invalid_argument as the
+  // query does, for a window past query::kMaxResultWindow, a cursor with a from or not one value per sort key, or a
+  // sort on a text field.
+  Results search(const query::Request& request) const;
 
  private:
   // A field of one document as analysed: each term's positions, and its length (the positions holding a term).

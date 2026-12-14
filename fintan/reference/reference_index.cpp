@@ -336,16 +336,83 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
       query.node);
 }
 
-Results ReferenceIndex::search(const query::Query& query, std::size_t from, std::size_t size) const {
-  const auto scores = evaluate(query);
+Results ReferenceIndex::search(const query::Request& request) const {
+  constexpr std::size_t kMax = query::kMaxResultWindow;
+  if (request.search_after) {
+    if (request.from != 0) throw std::invalid_argument("a request with a cursor takes no from");
+    if (request.size > kMax) throw std::invalid_argument("size " + std::to_string(request.size) + " is past " + std::to_string(kMax));
+  } else if (request.from > kMax || request.size > kMax - request.from) {
+    throw std::invalid_argument("from + size is past " + std::to_string(kMax));
+  }
+  const std::vector<query::SortKey> keys = request.sort.empty() ? std::vector<query::SortKey>{{"", false, false}} : request.sort;
+  if (request.search_after && request.search_after->values.size() != keys.size()) throw std::invalid_argument("a cursor gives one value per sort key");
+  std::vector<const schema::Field*> fields;
+  for (const auto& key : keys) {
+    const schema::Field* field = key.field.empty() ? nullptr : _schema.find(key.field);
+    if (field && field->type == schema::FieldType::kText) throw std::invalid_argument("text field " + field->name + " cannot be sorted");
+    fields.push_back(field);
+  }
+
+  // Each hit's value for each key: the score, or the least value ascending and the greatest descending.
+  const auto values_of = [&](const std::string& id, double score) {
+    std::vector<query::SortValue> out;
+    const Entry& entry = _entries.find(id)->second;
+    for (std::size_t k = 0; k < keys.size(); ++k) {
+      query::SortValue value;
+      if (keys[k].field.empty()) {
+        value = score;
+      } else if (fields[k] && fields[k]->type == schema::FieldType::kKeyword) {
+        const auto indexed = entry.fields.find(fields[k]->name);
+        if (indexed != entry.fields.end() && !indexed->second.positions.empty())
+          value = keys[k].ascending ? indexed->second.positions.begin()->first : indexed->second.positions.rbegin()->first;
+      } else if (fields[k]) {
+        for (const auto& [name, held] : entry.document.values) {
+          if (name != fields[k]->name) continue;
+          const double number = std::holds_alternative<double>(held) ? std::get<double>(held) : static_cast<double>(std::get<schema::Time>(held).milliseconds);
+          if (std::holds_alternative<std::monostate>(value) || (keys[k].ascending ? number < std::get<double>(value) : number > std::get<double>(value)))
+            value = number;
+        }
+      }
+      out.push_back(std::move(value));
+    }
+    return out;
+  };
+  // The order: each key in turn, missing first or last whichever the direction, then the id.
+  const auto compare = [&](const std::vector<query::SortValue>& a, std::string_view a_id, const std::vector<query::SortValue>& b, std::string_view b_id) {
+    for (std::size_t k = 0; k < keys.size(); ++k) {
+      const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
+      if (a_missing && b_missing) continue;
+      if (a_missing != b_missing) return (a_missing == keys[k].missing_first) ? -1 : 1;
+      if (a[k] == b[k]) continue;
+      const bool less = a[k] < b[k];
+      return (less == keys[k].ascending) ? -1 : 1;
+    }
+    return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
+  };
+
   std::vector<Hit> hits;
-  hits.reserve(scores.size());
-  for (const auto& [id, score] : scores) hits.push_back({id, score});
-  std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+  for (const auto& [id, score] : evaluate(request.query)) hits.push_back({id, score, values_of(id, score)});
+  std::sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
+
   Results results;
   results.total = hits.size();
-  for (std::size_t i = from; i < hits.size() && i - from < size; ++i) results.hits.push_back(std::move(hits[i]));
+  std::size_t first = request.from;
+  if (request.search_after) {
+    const auto& cursor = *request.search_after;
+    first = static_cast<std::size_t>(
+        std::partition_point(hits.begin(), hits.end(), [&](const Hit& hit) { return compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; }) -
+        hits.begin());
+  }
+  for (std::size_t i = first; i < hits.size() && i - first < request.size; ++i) results.hits.push_back(std::move(hits[i]));
   return results;
+}
+
+Results ReferenceIndex::search(const query::Query& query, std::size_t from, std::size_t size) const {
+  query::Request request;
+  request.query = query;
+  request.from = from;
+  request.size = size;
+  return search(request);
 }
 
 }  // namespace fintan::reference

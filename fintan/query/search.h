@@ -1,0 +1,55 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "fintan/query/query.h"
+
+// A search as a plain value: a query, the order of its hits, and the window or cursor taken from them.
+
+namespace fintan::query {
+
+// The furthest a window may reach, from + size (Elasticsearch's index.max_result_window); a cursor has no from, and
+// its size is bounded the same.
+inline constexpr std::size_t kMaxResultWindow = 10000;
+
+// One key of the order. With no field, the score. A number or time field sorts by value (time in milliseconds), a
+// keyword field by its term, as indexed (folded if the field folds); a text field cannot be sorted. A document with
+// several values sorts by its least ascending and its greatest descending, and one with none sorts last, or first if
+// asked, whichever the direction (Elasticsearch's defaults).
+struct SortKey {
+  std::string field;
+  bool ascending = true;
+  bool missing_first = false;
+};
+
+// A hit's value for one key: none (the field missing), a number or a term.
+using SortValue = std::variant<std::monostate, double, std::string>;
+
+// Where the last page ended: the last hit's sort values and id. The next page holds the hits after it in the order.
+struct Cursor {
+  std::vector<SortValue> values;
+  std::string id;
+};
+
+// With no sort keys, best score first. Every order ends with the id, ascending, so it is total and a cursor is exact.
+// A request with a cursor takes no from.
+struct Request {
+  Query query;
+  std::vector<SortKey> sort;
+  std::size_t from = 0;
+  std::size_t size = 10;
+  std::optional<Cursor> search_after;
+};
+
+}  // namespace fintan::query

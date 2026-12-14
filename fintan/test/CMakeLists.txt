@@ -8,7 +8,10 @@
 # One binary, run directly: ./build/fintan_tests. Dannan's and Dagda's fixtures are installed with them,
 # header-only (dagda::test_fixtures); Fintan's own live in fixtures/ here.
 add_executable(fintan_tests
+  analysis_analyser_test.cpp
   analysis_porter2_test.cpp
+  schema_document_test.cpp
+  schema_schema_test.cpp
   dependency_check_test.cpp
   ioc_check_test.cpp
   source_tree.cpp

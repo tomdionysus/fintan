@@ -7,7 +7,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 #include "fintan/unicode/utf8.h"
 
@@ -60,4 +62,14 @@ TEST(Utf8, IllFormedSequencesAreReplacedOneSubpartAtATime) {
 TEST(Utf8, WhatIsNotAScalarValueIsEncodedAsTheReplacement) {
   EXPECT_EQ(encode_utf8(std::u32string(1, char32_t{0xD800})), bytes({0xEF, 0xBF, 0xBD}));
   EXPECT_EQ(encode_utf8(std::u32string(1, char32_t{0x110000})), bytes({0xEF, 0xBF, 0xBD}));
+}
+
+TEST(Utf8, DecodingReportsTheByteEachCodePointStartsAt) {
+  std::vector<std::size_t> starts;
+  // "a", e acute (2 bytes), a lone continuation byte, a truncated 3-byte sequence (2 bytes), a 4-byte code point.
+  const auto text = decode_utf8(bytes({0x61, 0xC3, 0xA9, 0x80, 0xE2, 0x82, 0xF0, 0x9F, 0x98, 0x80}), starts);
+  EXPECT_EQ(text, (std::u32string{U'a', 0xE9, 0xFFFD, 0xFFFD, 0x1F600}));
+  EXPECT_EQ(starts, (std::vector<std::size_t>{0, 1, 3, 4, 6, 10}));
+  decode_utf8("", starts);
+  EXPECT_EQ(starts, std::vector<std::size_t>{0});
 }

@@ -17,14 +17,13 @@ constexpr char32_t kReplacement = 0xFFFD;
 
 bool continuation(std::uint8_t b) { return (b & 0xC0) == 0x80; }
 
-}  // namespace
-
-std::u32string decode_utf8(std::string_view bytes) {
+std::u32string decode(std::string_view bytes, std::vector<std::size_t>* starts) {
   std::u32string out;
   out.reserve(bytes.size());
   const std::size_t n = bytes.size();
   std::size_t i = 0;
   while (i < n) {
+    if (starts) starts->push_back(i);
     const auto b0 = static_cast<std::uint8_t>(bytes[i]);
     if (b0 < 0x80) {
       out.push_back(b0);
@@ -61,7 +60,17 @@ std::u32string decode_utf8(std::string_view bytes) {
     out.push_back(used == length ? c : kReplacement);
     i += used;
   }
+  if (starts) starts->push_back(n);
   return out;
+}
+
+}  // namespace
+
+std::u32string decode_utf8(std::string_view bytes) { return decode(bytes, nullptr); }
+
+std::u32string decode_utf8(std::string_view bytes, std::vector<std::size_t>& starts) {
+  starts.clear();
+  return decode(bytes, &starts);
 }
 
 std::string encode_utf8(std::u32string_view text) {

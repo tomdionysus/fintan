@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-14: one shard over three Dagda nodes (3d, second part)
+
+`fintan/test/index_shard_dagda_test.cpp`, ShardDagda, on Dagda's in-process cluster: a writer
+whose lease is taken over between its checks and its commit commits nothing and its successor
+resumes from the last cursor; a stale writer's register brought back is ignored by readers
+and removed at the successor's next flush; a node stopped while the shard moves on rejoins
+and its reader comes to the newest manifest. Each reader is checked against the reference
+index. The tests showed that the adapter's register reads saw only the last head decoded on
+their node; they now read the converged head first. Red: 3 of 3 at first (take_over before
+the taker saw the lease, the stale read path, a test flushing by a corpus count). Green: 12
+repeats of `ShardDagda*:StoreDagda*`, 72 of 72, then the full suite 143 of 143 on
+corvus-saturn. `LLMS.yaml` now says what is built, and `CONTRIBUTING.md` that it moves with
+the code.
+
 ## 2026-12-14: Dagda's adapter for the store's ports (3d, first part)
 
 `fintan/store/dagda_store.h` and `.cpp`: DagdaObjects, DagdaRegisters (notices posted to an

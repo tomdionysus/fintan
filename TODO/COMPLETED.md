@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-14: step 2, part 2a, the segment container
+
+`fintan/segment/`: `encoding` (LEB128 varints, zigzag, little-endian fixed integers,
+CRC-32C, a bounded reader throwing `FormatError`), `SegmentWriter` (documents in, format 1
+bytes out, the same for any order of adding) and `Segment::open` (checks it all, then gives
+fields, documents in id order, norms and their statistics, number and time columns, and
+stored values). Every truncation and every flipped byte of a sample is refused. Red on
+stubs, 11 of 11 failing; green, 101 of 101 on corvus-jupiter.
+
 ## 2026-12-14: step 1, part 1c-iii (second half), aggregations; step 1 done
 
 Named terms, histogram, date histogram and stats aggregations on a search request

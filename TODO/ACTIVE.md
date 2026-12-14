@@ -18,32 +18,19 @@ Next, in order:
    segment, tests first and differential against the reference index. Pure domain code in
    `fintan/segment/`, bytes in and bytes out, no port: Dagda (objects, chunking past 16 MiB,
    delete bitmaps as objects) is step 3. In three slices, each red then green and committed:
-   - 2a, the container and the per-document parts. `segment/encoding.{h,cpp}`: LEB128
-     varints, zigzag, a little-endian fixed reader and writer, CRC-32C (Castagnoli,
-     constexpr table), and a bounded `Reader` over a byte view that throws
-     `segment::FormatError` (a `std::runtime_error`: bad bytes from a store are not a
-     caller's mistake) on any overrun. `segment/writer.{h,cpp}`: `SegmentWriter(schema)`,
-     `add(document)` (validated as the reference index does; a repeated id throws),
-     `finish()` gives the bytes. `segment/segment.{h,cpp}`: `Segment::open(bytes)` checks
-     everything before it answers. Format 1, little-endian: magic "FNTS", format 1, the
-     schema version, then sections (kind, length, body), a directory of sections, the
-     CRC-32C of all before it, and the magic again. Documents are numbered in host-id order,
-     so number order is id order. Sections: the field table (name, type, options, as the
-     segment was written: a segment is self-describing under schema evolution); the
-     document map (prefix-compressed ids, versions); norms (each text field's term count
-     per document, exact, as the reference index scores; with per field the documents
-     holding it and the sum of lengths); columns (number and time: each document's values,
-     ascending; keyword: each document's ordinals in the field's term order); stored
-     fields (each document's stored values in order). Tests: round trip of every part,
-     and every truncation and every single-byte flip of a sample refused.
-   - 2b, terms. Per text and keyword field a term dictionary, terms in byte order in
+   - 2a, the container and the per-document parts: done (COMPLETED). The format is
+     described in `fintan/segment/segment.h`; the reader decodes the per-document parts
+     into memory at open (the term dictionary, 2b, is read in place).
+   - 2b, terms, next. Per text and keyword field a term dictionary, terms in byte order in
      blocks of 32, each prefix-compressed (shared length, suffix, document frequency,
      postings offset), with a sparse index of each block's first term; postings as
      delta-varint document numbers and frequencies, positions (text only, delta, with the
      reference index's gap of 100 between values), and for a stored text field each
      position's value number and byte offsets (for highlighting, step 10). The reader
      gives exact lookup, an ordered walk from a prefix, and a full walk a predicate filters
-     (wildcard, regexp and fuzzy through `query/term_match`). Tests against the
+     (wildcard, regexp and fuzzy through `query/term_match`). And the keyword columns,
+     moved here from 2a since they index the dictionary: each document's ordinals in the
+     field's term order. Tests against the
      reference index's terms on sample documents.
    - 2c, queries on one segment. `segment/searcher.{h,cpp}`: a `query::Request` over one
      segment and a set of deleted document numbers: every query, BM25, sort, cursor,
@@ -88,6 +75,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- Segment integrity (2026-12-14): one CRC-32C over the whole segment, checked at open
+  before anything is answered, and every section decoded through a bounded reader that
+  throws `segment::FormatError` (a `std::runtime_error`, since bad bytes from a store are
+  not a caller's mistake). Format 1 is strict: every section present, in order, tiling
+  the bytes, with no unknown kinds; a later format is a new number. Norms are exact term
+  counts, not Lucene's one-byte approximation, so a segment scores as the reference index.
 - Aggregations (2026-12-14), as Elasticsearch's terms, histogram (min_doc_count 0),
   date histogram (fixed interval only) and stats: over every document the query matches,
   not the window; a document counts once per bucket, stats take every value; a terms

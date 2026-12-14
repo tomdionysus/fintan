@@ -46,7 +46,9 @@ built from its tags.
 
 Facts that shape the work:
 - GitHub Actions is refused for billing across the stack; CI of record is the cluster.
-  The workflows are still written.
+  The workflows are still written, and disabled on GitHub (Tom asked, 2026-12-14:
+  `gh workflow disable CI` and `CodeQL`; `gh workflow enable` restores them once billing
+  allows). Dependabot still opens its PRs; their checks do not run.
 - Push names its branch (`git push origin develop`, `git push forge develop`), never a
   wildcard. Tom's standing order (2026-12-14): commit and push as the work needs.
 

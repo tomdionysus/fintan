@@ -28,8 +28,41 @@ namespace {
 
 using schema::FieldType;
 
-// Matching documents by number, which is id order, each with its score.
-using Scores = std::map<std::uint32_t, double>;
+// Matching documents ascending by number, which is id order, each with its score. A vector merged in order rather
+// than a map: a large index's queries spent most of their time making tree nodes (docs/measurements.md).
+struct Scored {
+  std::uint32_t document;
+  double score;
+};
+using Scores = std::vector<Scored>;
+
+// Every document of a and of b, in order; one in both scores a's plus b's, the sum the map's += made, in its order.
+Scores unite(const Scores& a, const Scores& b) {
+  Scores out;
+  out.reserve(a.size() + b.size());
+  std::size_t i = 0, j = 0;
+  while (i < a.size() || j < b.size()) {
+    if (j == b.size() || (i < a.size() && a[i].document < b[j].document)) {
+      out.push_back(a[i++]);
+    } else if (i == a.size() || b[j].document < a[i].document) {
+      out.push_back(b[j++]);
+    } else {
+      out.push_back({a[i].document, a[i].score + b[j].score});
+      ++i, ++j;
+    }
+  }
+  return out;
+}
+
+// Documents given in any order, once each, ascending, each scoring 1.
+Scores ones(std::vector<std::uint32_t> documents) {
+  std::sort(documents.begin(), documents.end());
+  documents.erase(std::unique(documents.begin(), documents.end()), documents.end());
+  Scores out;
+  out.reserve(documents.size());
+  for (const std::uint32_t document : documents) out.push_back({document, 1});
+  return out;
+}
 
 // BM25's parts, as the reference index computes them.
 double average_length(const FieldStatistics& statistics) {
@@ -119,7 +152,7 @@ class Run {
 Scores Run::every(const std::function<bool(std::uint32_t)>& matches) const {
   Scores scores;
   for (std::uint32_t d = 0; d < _segment.size(); ++d)
-    if (live(d) && matches(d)) scores[d] = 1;
+    if (live(d) && matches(d)) scores.push_back({d, 1});
   return scores;
 }
 
@@ -136,8 +169,10 @@ Scores Run::score_terms(std::size_t field, const std::vector<std::string>& terms
   Scores scores;
   for (const auto& term : terms) {
     const double term_idf = idf(statistics, _statistics.frequency(at(field), term));
+    Scores held;
     for (const auto& posting : _segment.postings(field, term))
-      if (live(posting.document)) scores[posting.document] += term_idf * saturation(field, posting.frequency, posting.document, average);
+      if (live(posting.document)) held.push_back({posting.document, term_idf * saturation(field, posting.frequency, posting.document, average)});
+    scores = scores.empty() ? std::move(held) : unite(scores, held);
   }
   return scores;
 }
@@ -171,7 +206,7 @@ Scores Run::score_phrase(std::size_t field, const std::vector<analysis::Token>& 
       }
       if (all) frequency += 1;
     }
-    if (frequency > 0) scores[document] = idf_sum * saturation(field, frequency, document, average);
+    if (frequency > 0) scores.push_back({document, idf_sum * saturation(field, frequency, document, average)});
   }
   return scores;
 }
@@ -182,32 +217,53 @@ Scores Run::matching_terms(std::size_t field, std::string_view prefix, const std
     if (matches(term)) terms.emplace_back(term);
     return true;
   });
-  Scores scores;
+  std::vector<std::uint32_t> documents;
   for (const auto& term : terms)
     for (const auto& posting : _segment.postings(field, term))
-      if (live(posting.document)) scores[posting.document] = 1;
-  return scores;
+      if (live(posting.document)) documents.push_back(posting.document);
+  return ones(std::move(documents));
 }
 
 Scores Run::evaluate_bool(const query::Bool& node) const {
   const std::size_t minimum = node.minimum_should_match.value_or(!node.should.empty() && node.must.empty() && node.filter.empty() ? 1 : 0);
-  std::map<std::uint32_t, std::size_t> matched;
-  Scores should_scores;
+  // The should clauses' documents, each with the clauses it matched and their scores summed in clause order.
+  struct Should {
+    std::uint32_t document;
+    double score;
+    std::size_t matched;
+  };
+  std::vector<Should> should;
   for (const auto& clause : node.should) {
-    for (const auto& [document, score] : evaluate(clause)) {
-      matched[document] += 1;
-      should_scores[document] += score;
+    const Scores found = evaluate(clause);
+    std::vector<Should> next;
+    next.reserve(should.size() + found.size());
+    std::size_t i = 0, j = 0;
+    while (i < should.size() || j < found.size()) {
+      if (j == found.size() || (i < should.size() && should[i].document < found[j].document)) {
+        next.push_back(should[i++]);
+      } else if (i == should.size() || found[j].document < should[i].document) {
+        next.push_back({found[j].document, found[j].score, 1});
+        ++j;
+      } else {
+        next.push_back({should[i].document, should[i].score + found[j].score, should[i].matched + 1});
+        ++i, ++j;
+      }
     }
+    should = std::move(next);
   }
   std::optional<Scores> required;
   const auto require = [&](const query::Query& clause, bool scoring) {
     const Scores found = evaluate(clause);
     Scores kept;
     if (!required) {
-      for (const auto& [document, score] : found) kept[document] = scoring ? score : 0.0;
+      kept.reserve(found.size());
+      for (const auto& [document, score] : found) kept.push_back({document, scoring ? score : 0.0});
     } else {
-      for (const auto& [document, score] : *required)
-        if (const auto hit = found.find(document); hit != found.end()) kept[document] = score + (scoring ? hit->second : 0.0);
+      std::size_t j = 0;
+      for (const auto& [document, score] : *required) {
+        while (j < found.size() && found[j].document < document) ++j;
+        if (j < found.size() && found[j].document == document) kept.push_back({document, score + (scoring ? found[j].score : 0.0)});
+      }
     }
     required = std::move(kept);
   };
@@ -220,17 +276,27 @@ Scores Run::evaluate_bool(const query::Bool& node) const {
     result = every([](std::uint32_t) { return true; });
     for (auto& [document, score] : result) score = 0;
   } else {
-    for (const auto& [document, score] : should_scores) result[document] = 0;
+    for (const auto& one : should) result.push_back({one.document, 0});
   }
   Scores kept;
+  std::size_t j = 0;
   for (const auto& [document, score] : result) {
-    const auto count = matched.find(document);
-    const std::size_t n = count == matched.end() ? 0 : count->second;
+    while (j < should.size() && should[j].document < document) ++j;
+    const bool held = j < should.size() && should[j].document == document;
+    const std::size_t n = held ? should[j].matched : 0;
     if (n < minimum) continue;
-    kept[document] = score + (n > 0 ? should_scores[document] : 0.0);
+    kept.push_back({document, score + (n > 0 ? should[j].score : 0.0)});
   }
-  for (const auto& clause : node.must_not)
-    for (const auto& [document, score] : evaluate(clause)) kept.erase(document);
+  for (const auto& clause : node.must_not) {
+    const Scores found = evaluate(clause);
+    Scores left;
+    std::size_t k = 0;
+    for (const auto& one : kept) {
+      while (k < found.size() && found[k].document < one.document) ++k;
+      if (k == found.size() || found[k].document != one.document) left.push_back(one);
+    }
+    kept = std::move(left);
+  }
   return kept;
 }
 
@@ -314,10 +380,10 @@ Scores Run::evaluate(const query::Query& query) const {
           return every([&](std::uint32_t d) { return _segment.holds(*f, d); });
         } else {
           static_assert(std::is_same_v<Node, query::Ids>);
-          Scores scores;
+          std::vector<std::uint32_t> documents;
           for (const auto& id : node.values)
-            if (const auto d = _segment.find(id); d && live(*d)) scores[*d] = 1;
-          return scores;
+            if (const auto d = _segment.find(id); d && live(*d)) documents.push_back(*d);
+          return ones(std::move(documents));
         }
       },
       query.node);
@@ -502,8 +568,6 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
     for (const auto& [document, score] : matched.back())
       hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score)});
   }
-  std::sort(hits.begin(), hits.end(), [&](const query::Hit& a, const query::Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
-
   query::Results results;
   results.total = hits.size();
   for (const auto& aggregation : request.aggregations) {
@@ -511,14 +575,18 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
     for (std::size_t p = 0; p < parts.size(); ++p) runs[p].count(aggregation, matched[p], counts);
     results.aggregations.push_back(finish(aggregation, std::move(counts)));
   }
-  std::size_t first = request.from;
+  // Past the cursor, if any; then only the window is put in order, as the order is total.
   if (request.search_after) {
     const auto& cursor = *request.search_after;
-    first = static_cast<std::size_t>(
-        std::partition_point(hits.begin(), hits.end(), [&](const query::Hit& hit) { return compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; }) -
-        hits.begin());
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const query::Hit& hit) { return compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; }),
+               hits.end());
   }
-  for (std::size_t i = first; i < hits.size() && i - first < request.size; ++i) results.hits.push_back(std::move(hits[i]));
+  const std::size_t first = request.from, end = std::min(hits.size(), request.from + request.size);
+  if (first < end) {
+    std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(end), hits.end(),
+                      [&](const query::Hit& a, const query::Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
+    for (std::size_t i = first; i < end; ++i) results.hits.push_back(std::move(hits[i]));
+  }
   return results;
 }
 

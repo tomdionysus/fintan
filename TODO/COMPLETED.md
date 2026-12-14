@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-14: step 7, part 7b, the first profile
+
+- The searcher's match sets are vectors in document order, merged linearly, in place of
+  `std::map<uint32_t, double>`; only the window asked for is sorted (`partial_sort`, the
+  cursor's hits removed first). Large index p50 14.4 ms to 5.8 ms, p99 122 ms to 57 ms.
+- The library is built with `-ffp-contract=off`: the first green try failed 3 differential
+  gates on cursor pages, as the reference fused `+= idf * saturation` on aarch64 and the
+  new sums did not (Decisions).
+- Full suite on corvus-venus: 198 of 198.
+
 ## 2026-12-14: step 7, part 7b, the measurement tool
 
 - `tools/fintan_measure [seed]`, its own root (listed in the IoC check), built with testing

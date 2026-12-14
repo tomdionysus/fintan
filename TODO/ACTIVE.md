@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 7b, measurements (item 4 below): its Dagda run and a profile. Steps 1 to 6 and 7a are done.
+Now: step 7b, measurements (item 4 below): postings without positions, then its Dagda run. Steps 1 to 6 and 7a are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -56,11 +56,11 @@ Next, in order:
      generation, live and deleted documents, segments, bytes, merge owed, and this node's
      writer and pending changes; their sums; the splits being built. Also done: a record
      not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
-   - 7b, measurements: the tool and its first figures are done (COMPLETED),
-     `tools/fintan_measure`, figures in `docs/measurements.md`. Still to do in 7b: the
-     same two shapes on Dagda's three-node fixture (`index_shard_dagda_test.cpp`'s), and
-     a profile of the large index's query time (p50 14 ms, p99 122 ms over about 40,000
-     documents in 4 shards).
+   - 7b, measurements: the tool, its first figures and a first profile are done
+     (COMPLETED), `tools/fintan_measure`, figures in `docs/measurements.md`. Still to do
+     in 7b: postings decoded without positions and offsets for queries that need neither
+     (the profile's next cost, allocation), then the same two shapes on Dagda's three-node
+     fixture (`index_shard_dagda_test.cpp`'s).
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,
@@ -91,6 +91,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- The library is built with `-ffp-contract=off` (2026-12-14). Scores are compared exactly:
+  a cursor holds the last hit's score, and the differential gates compare segment and
+  reference bit for bit. Clang on aarch64 and GCC everywhere fuse `a += b * c` into one
+  rounding by default, x86-64 without FMA cannot, so scores, and which hits a cursor
+  skips, depended on the machine and on how the source split its arithmetic (found when
+  the searcher's match sets became vectors and its sums left the multiply's statement).
+  Every machine now rounds each operation alone.
 
 - Tom's answers (2026-12-14): finish step 7 (the Dagda three-node measurements, a profile of
   the large index's query time, then `docs/`) before the server; a split keeps rebuilding

@@ -58,6 +58,10 @@ target_link_libraries(fintan
   PUBLIC dagda::dagda dannan::dannan Threads::Threads
   PRIVATE fintan_warnings
 )
+# Scores are compared exactly, by cursors and by the differential gates, so every machine must round alike: no fused
+# multiply-add where one compiler or target contracts and another does not (clang on aarch64 and GCC contract by
+# default; x86-64 without FMA cannot).
+target_compile_options(fintan PRIVATE -ffp-contract=off)
 # The SONAME is the whole version, as Dannan's and Dagda's: no release promises another's ABI yet, so a host built
 # against one refuses to load another.
 set_target_properties(fintan PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION} EXPORT_NAME fintan)

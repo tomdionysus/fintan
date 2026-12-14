@@ -2,6 +2,13 @@
 
 The record, newest first.
 
+## 2026-12-14: the design checks before step 3
+
+From Dagda's guide (Leases): epochs never go back, but two nodes can take a free lease at
+one epoch before their views fold. The manifest register is now keyed by epoch and holder
+and chosen by the lease order; a writer removes every register under its own at every
+commit, since a removed one can come back. Design section 4 and ACTIVE's Decisions say so.
+
 ## 2026-12-14: step 2, the segment reader's fuzz target; step 2 done
 
 `fintan/fuzz/`, on Dannan's harness (`dannan/fuzz/fuzz.h`, `dannan::testing`), as Dagda's:

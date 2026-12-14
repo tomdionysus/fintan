@@ -26,13 +26,12 @@ Next, in order:
      `walk`, `ordinals`) on `Segment`.
    - 2c, queries on one segment: done (COMPLETED), with the segment reader's fuzz target
      (`fintan/fuzz/`), which closed step 2.
-2. Next: settle the two design checks below.
-3. Then the rest of section 8: library steps 3 to 7, server steps 8 to 11.
+2. Next, design step 3 (section 8): manifests, the writer lease, flushes, deletes and the
+   host cursor; one shard on Dagda.
+3. Then the rest of section 8: library steps 4 to 7, server steps 8 to 11.
 
-Open design checks (before step 3, manifests and the lease):
-- A stale writer's register can reappear after removal and pin its segments: the current
-  writer removes lower epochs whenever it sees one, not only at takeover.
-- Confirm with Dagda that a lease's epochs only increase across holders.
+Design checks before step 3: both settled (Decisions, 2026-12-14); the design's section 4
+says what changed.
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
@@ -50,7 +49,7 @@ Facts that shape the work:
 Who waits on Fintan:
 - Anghammarad, on steps 1 to 5, for its mail search (its plan's step 12). Its host
   contract is design 6; the mail host's space is `ang.fintan`, and it supplies its own
-  fenced writer and epoch (design 4).
+  fenced writer and its lease value: holder, epoch, claim time (design 4).
 
 Owed to siblings (their trees, not edited from here):
 - Dannan's `LLMS.yaml` lists the Tir stack's projects; Fintan should join that list
@@ -59,6 +58,16 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- A manifest register is keyed by epoch and holder, `{index}/{shard}/{epoch}/{holder}`, and
+  the one that stands is chosen by Dagda's lease order (2026-12-14): Dagda's guide (Leases)
+  confirms that epochs never go back, but two nodes can take a free lease at one epoch
+  before their views fold, so per-epoch registers alone could be shared by two writers and
+  merged by time. A host's own owner hands Fintan a lease value of the same shape.
+- A writer removes every register under its own at every commit, not only at takeover
+  (2026-12-14): a removed register comes back from a stale writer's late put or a node back
+  past the tombstone window, and readers ignore it until then. Tombstones that win, kept for
+  good, would stop that, but cost one kept tombstone per epoch of every shard, and an idle
+  shard takes a new epoch at each wake.
 - Fuzz targets use Dannan's harness, as Dagda's do (2026-12-14): one registry runs a target
   as a libFuzzer binary, as a replay driver and in `fintan_tests`'s smoke test on every gate,
   with no clang needed there. The segment has a sealed twin, as its CRC would stop the
@@ -140,7 +149,7 @@ Owed to siblings (their trees, not edited from here):
   when packaged.
 - Facts from Dagda's session (2026-12-14) that bear on the design: Dagda's register
   compare-and-set is checked only on the writing node's view, so one winner across the
-  cluster needs Dannan's `Registers::apply` or the epoch-per-register scheme of design 4;
+  cluster needs Dannan's `Registers::apply` or the per-writer register scheme of design 4 (a register per epoch and holder);
   the collector frees objects registers stop naming with no provider of ours.
 - The library is installed and exported as Dannan and Dagda are (2026-12-14): a shared
   library whose SONAME and package version are the whole version, found with

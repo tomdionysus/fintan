@@ -16,8 +16,20 @@ it). Next, in order:
    Part 1a, the Unicode layer, is done (COMPLETED). Dev loop: `build/dev.sh`
    (incremental Release build and tests, `-j2`, nice 19) copied to
    `/root/fintan-work/dev.sh` on a claimed machine, the tree rsynced to `src/`.
-   Next, part 1b: schema, analysers (Porter2 English stemming, n-grams), documents; part
-   1c: the in-memory reference index (queries, BM25, sort, aggregations).
+   Next, part 1b, in this order, tests first each time:
+   - `fintan/analysis/porter2.{h,cpp}`: `stem_english`, the Snowball English (Porter2)
+     stemmer by hand; tested on Snowball's own `voc.txt`/`output.txt` kept in
+     `fintan/analysis/data/` with their BSD licence.
+   - `fintan/analysis/analyser.{h,cpp}`: `AnalyserOptions` {stemming none or English,
+     edge n-grams none or {min, max}}; `analyse(utf8, options)` gives tokens {term in
+     UTF-8, position, byte begin, byte end}: decode keeping byte offsets, `words`,
+     `nfkc_casefold` each word, stem, then n-grams. A keyword field folds or not, whole.
+   - `fintan/schema/schema.{h,cpp}`: field types text, keyword, number, time; stored or
+     not; per text field its analyser; a schema version; validation (unique names, at most
+     255 bytes, adding a field is a new version, changing or removing one refused).
+   - `fintan/schema/document.h`: id (opaque bytes, at most 256), the host's version,
+     field values; validated against a schema.
+   Then part 1c: the in-memory reference index (queries, BM25, sort, aggregations).
 2. Before step 3: settle the two design checks below.
 3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 

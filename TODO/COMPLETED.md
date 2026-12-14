@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, part 1a, the Unicode layer
+
+`fintan/unicode/`: UTF-8 (`decode_utf8` replaces each maximal subpart of an ill-formed
+sequence with one U+FFFD), the four normalization forms of UAX #15 and `nfkc_casefold`
+(UAX #44's toNFKC_Casefold), and UAX #29 word boundaries with `words`, the segments
+holding a letter or a number. The tables come from the UCD 17.0.0 files in
+`fintan/unicode/data/` by `tools/ucd_gen.cpp`, run at build time (1100 word-break
+ranges, 2081 canonical and 5914 compatibility decompositions, 961 compositions, 6183
+case-fold ranges, a pool of 8504 code points); Hangul by algorithm. Tests first: on stubs
+9 failed; then every case of NormalizationTest.txt and of WordBreakTest.txt (1944) passes,
+with every code point outside part 1 invariant in all four forms and the folding
+idempotent on every code point. The generator first missed UnicodeData's First/Last
+ranges (Han, Hangul); `unicode_ucd_test.cpp` now pins them. Run: corvus-jupiter, arm64,
+clang 19, Release, warnings as errors, `-j2`, nice 19: 27 of 27 tests.
+
 ## 2026-12-14: the Lugh plugin loaded at run time
 
 Tom chose a runtime plugin over a build-time adapter: `plugins/auth_lugh/`, a shared

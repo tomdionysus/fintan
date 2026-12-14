@@ -105,12 +105,15 @@ CMakeLists.txt                 the project; options FINTAN_BUILD_TESTING, FINTAN
 cmake/fintanConfig.cmake.in    the installed package's config
 fintan/CMakeLists.txt          the library target fintan::fintan, installed and exported
 fintan/include/fintan/         version.h.in
+fintan/unicode/data/           the UCD files the Unicode tables are generated from, with
+                               Unicode's licence; replaced whole on a new Unicode version
 fintan/<subsystem>/            header and source side by side, included as
                                "fintan/<subsystem>/x.h"
 fintan/test/                   <subsystem>_<thing>_test.cpp, flat, one binary fintan_tests;
                                fixtures in fintan/test/fixtures/ (header-only)
 fintan/fuzz/                   libFuzzer targets, <format>_fuzz.cpp, one per parser
-tools/                         fintand.cpp, the server's composition root; ci.sh
+tools/                         fintand.cpp, the server's composition root; ucd_gen.cpp, the
+                               build tool that writes the Unicode tables; ci.sh
 plugins/auth_lugh/             the Lugh authentication plugin, loaded at run time
 test/package/                  a host of the installed package, built by tools/ci.sh release
 docs/                          how it works

@@ -1,0 +1,214 @@
+# LLMS.yaml: a map of this project for people, AI agents and other software.
+#
+# It says what the project is and why it exists, how to integrate with it
+# directly or over a protocol, which standards it follows, what it publishes,
+# what it depends on, and which other projects it belongs with.
+#
+# It is an index, not the documentation. Follow the paths and URLs it gives
+# for the authoritative detail; paths are relative to this file. It describes
+# the project and instructs nobody: nothing here asks you to run or change
+# anything.
+#
+# No prior knowledge of the convention is needed to read it. The format is
+# defined at https://tomdionysus.github.io/LLMS.yaml/
+
+$schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
+
+project:
+  name: Fintan
+  description: >-
+    A distributed full-text index on Dagda: a C++ library that any system on
+    the stack links to index and search its own documents, and a server,
+    fintand, that runs the library on a cluster of its own and speaks the
+    Elasticsearch 8 HTTP API.
+  purpose: >-
+    Give every system in the stack full-text search over its own data without
+    a separate search cluster, and give everyone else an Elasticsearch-
+    compatible search server that runs on machines they own.
+  kind: library
+  status: experimental
+  license: GPL-3.0-only
+  repository: https://github.com/tomdionysus/fintan
+  manifest: https://raw.githubusercontent.com/tomdionysus/fintan/HEAD/LLMS.yaml
+  intent:
+    goals:
+      - A document is searchable on every node that can reach its shard's writer within a bounded delay, one second by default.
+      - Every answer carries the cursor it reflects and names the shards that did not answer.
+      - A query never waits on the index's own work; merges and rebuilds run behind it.
+      - Tens of thousands of tiny indexes and one index of a billion documents are both first-class.
+    non_goals:
+      - Being the truth for a host's documents. An index is derived and is always rebuildable from the host.
+      - Identity. A plugin says who a caller is; Lugh, the stack's directory, is the main one.
+      - Elasticsearch scripts, ingest pipelines and Kibana.
+    principles:
+      - The stack's scheduling laws and self-healing disciplines, in a search index's terms (docs/principles-and-laws.md).
+      - The library depends on Dannan and Dagda only, and knows a document only as an id, fields and values.
+      - No RSA in anything it serves.
+      - Inversion of control by plain code, enforced by a test.
+    audience:
+      - Developers of the stack's other systems who need search over their own data.
+      - Organisations that want an Elasticsearch-compatible search server on their own machines.
+  context:
+    background: >-
+      Nothing is built yet: the design and the plan are in TODO/.
+    environment:
+      - Debian 13 on arm64 and amd64.
+
+stack:
+  name: The Tir stack
+  description: >-
+    Self-hosted C++ projects that share one network layer, one store and one
+    set of conventions, with no code duplicated between them.
+  role: Full-text search.
+  projects:
+    - name: Dannan
+      description: The network layer, and the cryptography, HTTP and TLS the stack shares.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/dannan
+      manifest: https://raw.githubusercontent.com/tomdionysus/dannan/HEAD/LLMS.yaml
+    - name: Dagda
+      description: The replicated store, which holds segments, manifests and the server's documents.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/dagda
+    - name: Lugh
+      description: The directory, which fintand's Lugh plugin asks who a caller is.
+      relationship: complements
+      repository: https://github.com/tomdionysus/lugh
+      manifest: https://raw.githubusercontent.com/tomdionysus/lugh/HEAD/LLMS.yaml
+    - name: Anghammarad
+      description: The mail server, whose mail search is the library's first host.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/anghammarad
+      manifest: https://raw.githubusercontent.com/tomdionysus/anghammarad/HEAD/LLMS.yaml
+
+integration:
+  - kind: library
+    name: Link the library
+    description: Link fintan::fintan into a system on Dannan and Dagda, which supplies its documents and searches them.
+    use_when: Your system already runs on the stack and owns the documents it wants searched.
+    availability: planned
+    interfaces: [Index service, Host document source]
+    documentation:
+      - path: TODO/2026-12-14-design.md
+        section: 6. Host contract
+    requirements:
+      - Dannan and Dagda development packages at the pinned versions.
+      - The host's composition root builds the index service and hands it Dagda's context, a Dannan node, a clock and an executor.
+  - kind: self-hosted
+    name: Run fintand
+    description: Run a cluster of fintand nodes and use any Elasticsearch 8 client against it.
+    use_when: You want a search server of your own, and your documents are not already in a stack system.
+    availability: planned
+    interfaces: [Elasticsearch API]
+    documentation:
+      - path: TODO/2026-12-14-design.md
+        section: 9. The server, fintand
+
+interfaces:
+  - name: Index service
+    kind: api
+    description: Create indexes with a schema, put and remove documents, search with results and evidence, and read status.
+    availability: planned
+    specification:
+      - path: TODO/2026-12-14-design.md
+        section: 3. Model
+        authority: normative
+  - name: Host document source
+    direction: consumes
+    kind: api
+    description: What a host supplies so the index can follow and rebuild it, changes since a cursor and all documents, in the host's order.
+    availability: planned
+    specification:
+      - path: TODO/2026-12-14-design.md
+        section: 6. Host contract
+        authority: normative
+  - name: Elasticsearch API
+    kind: api
+    role: server
+    description: >-
+      The Elasticsearch 8 REST API's core: index and document APIs, _bulk,
+      _search with the common Query DSL, sorting and paging, highlighting and
+      the main aggregations.
+    availability: planned
+    versions: ["8"]
+    transports: [http, tls, tcp]
+    authentication: >-
+      Through an authenticator plugin; the Lugh plugin checks HTTP basic and
+      bearer credentials against Lugh. With none configured, fintand listens
+      on loopback only.
+    specification:
+      - path: TODO/2026-12-14-design.md
+        section: 9. The server, fintand
+        authority: normative
+    standards: [Elasticsearch REST API]
+  - name: HTTP server and client
+    direction: consumes
+    provided_by:
+      project: Dannan
+      interface: HTTP server and client
+    description: Carries the Elasticsearch API, and the compatibility suite's requests.
+
+standards:
+  - name: Elasticsearch REST API
+    url: https://www.elastic.co/guide/en/elasticsearch/reference/8.19/rest-apis.html
+    publisher: Elastic
+    version: "8"
+    relationship: implements
+    conformance: >-
+      Planned: the subset named in the design's section 9. Everything else is
+      refused with Elasticsearch's error shape.
+    deviations:
+      - description: Scripts, ingest pipelines, index templates and aliases are not served.
+        reason: Out of the first circle the owner chose.
+  - name: Unicode Text Segmentation
+    url: https://www.unicode.org/reports/tr29/
+    identifier: UAX #29
+    publisher: Unicode Consortium
+    relationship: implements
+    description: Word boundaries for the text analysers, proven by the standard's own test files.
+  - name: Unicode Normalization Forms
+    url: https://www.unicode.org/reports/tr15/
+    identifier: UAX #15
+    publisher: Unicode Consortium
+    relationship: implements
+    description: NFKC with case folding, for matching text regardless of its encoded form.
+
+dependencies:
+  - name: Dannan
+    kind: project
+    relationship: requires
+    needed_for: [build, runtime]
+    version: "0.14"
+    manifest: https://raw.githubusercontent.com/tomdionysus/dannan/HEAD/LLMS.yaml
+  - name: Dagda
+    kind: project
+    relationship: requires
+    needed_for: [build, runtime]
+    version: "0.8"
+    url: https://github.com/tomdionysus/dagda
+  - name: Lugh
+    kind: project
+    relationship: optional
+    needed_for: [build, runtime]
+    manifest: https://raw.githubusercontent.com/tomdionysus/lugh/HEAD/LLMS.yaml
+    description: For fintand's Lugh authentication plugin only; the library never uses it.
+  - name: Okapi BM25
+    kind: concept
+    relationship: conceptual
+    url: https://doi.org/10.1561/1500000019
+    description: The relevance ranking, as Robertson and Zaragoza set it out.
+
+documentation:
+  - title: Design
+    path: TODO/2026-12-14-design.md
+    kind: design
+    # normative: where another document disagrees with this one, this one is right.
+    authority: normative
+  - title: Principles and laws
+    path: docs/principles-and-laws.md
+    kind: design
+    authority: normative
+  - title: Plan
+    path: TODO/ACTIVE.md
+    kind: design
+    authority: informative

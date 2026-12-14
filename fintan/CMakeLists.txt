@@ -23,6 +23,7 @@ add_custom_command(
   VERBATIM)
 
 add_library(fintan SHARED
+  analysis/porter2.cpp
   unicode/normalize.cpp
   unicode/ucd.cpp
   unicode/utf8.cpp

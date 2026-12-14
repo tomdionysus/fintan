@@ -53,6 +53,47 @@ schema::Value read_value(ByteReader& in, const schema::Field& field) {
   throw FormatError("segment: a field of no known type");
 }
 
+// Decodes one term's postings: frequency documents ascending, each with its positions and offsets.
+std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, std::size_t frequency, std::size_t documents) {
+  std::vector<Posting> out;
+  const bool text = field.type == FieldType::kText;
+  for (std::size_t i = 0; i < frequency; ++i) {
+    Posting posting;
+    const std::uint64_t step = in.count(documents);
+    if (i > 0 && step == 0) throw FormatError("segment: postings out of order");
+    const std::uint64_t document = i == 0 ? step : std::uint64_t{out.back().document} + step;
+    if (document >= documents) throw FormatError("segment: a posting past its documents");
+    posting.document = static_cast<std::uint32_t>(document);
+    posting.frequency = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+    if (posting.frequency == 0) throw FormatError("segment: a posting of no occurrence");
+    if (text) {
+      if (posting.frequency > in.remaining()) throw FormatError("segment: more positions than bytes");
+      std::uint64_t position = 0;
+      for (std::uint32_t p = 0; p < posting.frequency; ++p) {
+        position += in.count(std::numeric_limits<std::uint32_t>::max());
+        if (position > std::numeric_limits<std::uint32_t>::max()) throw FormatError("segment: a position past 32 bits");
+        posting.positions.push_back(static_cast<std::uint32_t>(position));
+      }
+      if (field.stored) {
+        for (std::uint32_t p = 0; p < posting.frequency; ++p) {
+          Offset offset;
+          offset.value = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+          offset.begin = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+          offset.end = static_cast<std::uint32_t>(offset.begin + in.count(std::numeric_limits<std::uint32_t>::max() - offset.begin));
+          posting.offsets.push_back(offset);
+        }
+      }
+    }
+    out.push_back(std::move(posting));
+  }
+  in.expect_done();
+  return out;
+}
+
+void check_postings(ByteReader in, const schema::Field& field, std::size_t frequency, std::size_t documents) {
+  decode_postings(in, field, frequency, documents);
+}
+
 }  // namespace
 
 Segment Segment::open(std::string bytes) {
@@ -141,7 +182,22 @@ Segment Segment::open(std::string bytes) {
 
   in = ByteReader(sections[3]);
   out._values.resize(field_count);
+  out._ordinals.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
+    if (out._fields[f].type == FieldType::kKeyword) {
+      out._ordinals[f].resize(documents);
+      for (std::size_t d = 0; d < documents; ++d) {
+        const std::size_t count = in.count(in.remaining());
+        for (std::size_t i = 0; i < count; ++i) {
+          auto& ordinals = out._ordinals[f][d];
+          const std::uint64_t step = in.count(std::numeric_limits<std::uint32_t>::max());
+          if (i > 0 && (step == 0 || step > std::numeric_limits<std::uint32_t>::max() - ordinals.back()))
+            throw FormatError("segment: keyword ordinals out of order");
+          ordinals.push_back(static_cast<std::uint32_t>(i == 0 ? step : ordinals.back() + step));
+        }
+      }
+      continue;
+    }
     if (!ordered(out._fields[f])) continue;
     out._values[f].resize(documents);
     for (std::size_t d = 0; d < documents; ++d) {
@@ -174,6 +230,46 @@ Segment Segment::open(std::string bytes) {
     }
   }
   in.expect_done();
+
+  // The dictionary: each block's place and first term, every term in order, and every posting checked.
+  const std::size_t terms_at = static_cast<std::size_t>(sections[5].data() - all.data());
+  const std::size_t postings_at = static_cast<std::size_t>(sections[6].data() - all.data());
+  const std::size_t postings_end = postings_at + sections[6].size();
+  std::size_t postings = postings_at;
+  in = ByteReader(sections[5]);
+  out._blocks.resize(field_count);
+  out._term_counts.resize(field_count);
+  for (std::size_t f = 0; f < field_count; ++f) {
+    const auto& field = out._fields[f];
+    if (!scored(field)) continue;
+    const std::size_t count = in.count(in.remaining());
+    out._term_counts[f] = count;
+    std::string last;
+    for (std::size_t ordinal = 0; ordinal < count; ordinal += kBlockTerms) {
+      const std::string_view block_bytes = in.bytes(in.remaining());
+      Block block{{}, static_cast<std::uint32_t>(ordinal), terms_at + in.position() - block_bytes.size(), block_bytes.size(), postings};
+      ByteReader entries(block_bytes);
+      std::string term;
+      for (std::size_t i = 0; i < std::min(kBlockTerms, count - ordinal); ++i) {
+        const std::size_t shared = entries.count(i == 0 ? 0 : term.size());
+        term = term.substr(0, shared) + std::string(entries.bytes(analysis::kMaxTermBytes));
+        if (term.size() > analysis::kMaxTermBytes || (ordinal + i > 0 && !(last < term))) throw FormatError("segment: terms out of order");
+        if (i == 0) block.first = term;
+        const std::size_t frequency = entries.count(documents);
+        const std::size_t length = entries.count(postings_end - postings);
+        if (frequency == 0) throw FormatError("segment: a term no document holds");
+        check_postings(ByteReader(all.substr(postings, length)), field, frequency, documents);
+        postings += length;
+        last = term;
+      }
+      entries.expect_done();
+      out._blocks[f].push_back(std::move(block));
+    }
+    for (const auto& ordinals : out._ordinals[f])
+      if (!ordinals.empty() && ordinals.back() >= count) throw FormatError("segment: a keyword ordinal past its terms");
+  }
+  in.expect_done();
+  if (postings != postings_end) throw FormatError("segment: postings no term names");
   return out;
 }
 
@@ -210,6 +306,87 @@ std::vector<std::pair<std::string, schema::Value>> Segment::stored(std::uint32_t
   std::vector<std::pair<std::string, schema::Value>> out;
   for (const auto& [field, value] : _stored.at(document)) out.emplace_back(_fields[field].name, value);
   return out;
+}
+
+const std::vector<Segment::Block>& Segment::blocks(std::size_t field) const {
+  if (field >= _fields.size() || !scored(_fields[field])) throw std::invalid_argument("segment: field " + std::to_string(field) + " has no terms");
+  return _blocks[field];
+}
+
+void Segment::read_block(const Block& block, const std::function<bool(const TermEntry&)>& visit) const {
+  ByteReader in(std::string_view(_bytes).substr(block.begin, block.length));
+  TermEntry entry;
+  entry.postings = block.postings;
+  while (!in.done()) {
+    const std::size_t shared = in.varint();
+    entry.term = entry.term.substr(0, shared) + std::string(in.bytes(in.remaining()));
+    entry.document_frequency = static_cast<std::uint32_t>(in.varint());
+    entry.postings += entry.postings_length;
+    entry.postings_length = in.varint();
+    if (!visit(entry)) return;
+  }
+}
+
+std::optional<Segment::TermEntry> Segment::lookup(std::size_t field, std::string_view term) const {
+  const auto& all = blocks(field);
+  auto block = std::upper_bound(all.begin(), all.end(), term, [](std::string_view t, const Block& b) { return t < b.first; });
+  if (block == all.begin()) return std::nullopt;
+  std::optional<TermEntry> found;
+  read_block(*std::prev(block), [&](const TermEntry& entry) {
+    if (entry.term == term) found = entry;
+    return entry.term < term;
+  });
+  return found;
+}
+
+std::size_t Segment::term_count(std::size_t field) const {
+  blocks(field);
+  return _term_counts[field];
+}
+
+std::uint32_t Segment::document_frequency(std::size_t field, std::string_view term) const {
+  const auto entry = lookup(field, term);
+  return entry ? entry->document_frequency : 0;
+}
+
+std::vector<Posting> Segment::postings(std::size_t field, std::string_view term) const {
+  const auto entry = lookup(field, term);
+  if (!entry) return {};
+  return decode_postings(ByteReader(std::string_view(_bytes).substr(entry->postings, entry->postings_length)), _fields[field], entry->document_frequency,
+                         _ids.size());
+}
+
+std::string Segment::term(std::size_t field, std::uint32_t ordinal) const {
+  const auto& all = blocks(field);
+  if (ordinal >= _term_counts[field]) throw std::invalid_argument("segment: field " + std::to_string(field) + " has no term " + std::to_string(ordinal));
+  std::string out;
+  std::size_t at = all[ordinal / kBlockTerms].ordinal;
+  read_block(all[ordinal / kBlockTerms], [&](const TermEntry& entry) {
+    if (at++ < ordinal) return true;
+    out = entry.term;
+    return false;
+  });
+  return out;
+}
+
+void Segment::walk(std::size_t field, std::string_view prefix, const std::function<bool(std::string_view, std::uint32_t)>& visit) const {
+  const auto& all = blocks(field);
+  auto block = std::upper_bound(all.begin(), all.end(), prefix, [](std::string_view t, const Block& b) { return t < b.first; });
+  if (block != all.begin()) --block;
+  bool going = true;
+  for (; going && block != all.end(); ++block) {
+    read_block(*block, [&](const TermEntry& entry) {
+      if (entry.term < prefix) return true;
+      going = entry.term.starts_with(prefix) && visit(entry.term, entry.document_frequency);
+      return going;
+    });
+  }
+}
+
+const std::vector<std::uint32_t>& Segment::ordinals(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || _fields[field].type != FieldType::kKeyword || document >= _ids.size())
+    throw std::invalid_argument("segment: no ordinals for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _ordinals[field][document];
 }
 
 }  // namespace fintan::segment

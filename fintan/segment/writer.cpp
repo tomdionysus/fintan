@@ -38,6 +38,66 @@ std::uint32_t value_length(const schema::Field& field, const schema::Value& valu
   return static_cast<std::uint32_t>(positions.size());
 }
 
+// A term in one document: how often, at which positions, and where (each as an offset).
+struct Occurrence {
+  std::uint32_t frequency = 0;
+  std::vector<std::uint32_t> positions;
+  std::vector<Offset> offsets;
+};
+
+// By field number, each text and keyword field's terms, then the documents (by number) holding each.
+using Terms = std::vector<std::map<std::string, std::map<std::uint32_t, Occurrence>>>;
+
+Terms invert(const schema::Schema& schema, const std::map<std::string, schema::Document, std::less<>>& documents) {
+  const auto& fields = schema.fields();
+  Terms terms(fields.size());
+  std::uint32_t number = 0;
+  for (const auto& [id, document] : documents) {
+    std::map<std::size_t, std::uint32_t> base, value_number;
+    for (const auto& [name, value] : document.values) {
+      const std::size_t f = field_number(schema, name);
+      const auto& field = fields[f];
+      if (field.type == FieldType::kKeyword) {
+        terms[f][analysis::analyse_keyword(std::get<std::string>(value), field.fold_keyword)][number].frequency += 1;
+      } else if (field.type == FieldType::kText) {
+        auto& next = base[f];
+        const std::uint32_t this_value = value_number[f]++;
+        std::uint32_t last = next;
+        for (const auto& token : analysis::analyse(std::get<std::string>(value), field.analyser)) {
+          last = next + token.position;
+          auto& occurrence = terms[f][token.term][number];
+          occurrence.frequency += 1;
+          occurrence.positions.push_back(last);
+          if (field.stored) occurrence.offsets.push_back({this_value, static_cast<std::uint32_t>(token.begin), static_cast<std::uint32_t>(token.end)});
+        }
+        next = last + kValueGap;
+      }
+    }
+    number += 1;
+  }
+  return terms;
+}
+
+void write_postings(ByteWriter& out, const schema::Field& field, const std::map<std::uint32_t, Occurrence>& holding) {
+  std::uint32_t last = 0;
+  bool first = true;
+  for (const auto& [document, occurrence] : holding) {
+    out.varint(first ? document : document - last);
+    out.varint(occurrence.frequency);
+    if (field.type == FieldType::kText) {
+      for (std::size_t i = 0; i < occurrence.positions.size(); ++i)
+        out.varint(i == 0 ? occurrence.positions[0] : occurrence.positions[i] - occurrence.positions[i - 1]);
+      for (const auto& offset : occurrence.offsets) {
+        out.varint(offset.value);
+        out.varint(offset.begin);
+        out.varint(offset.end - offset.begin);
+      }
+    }
+    last = document;
+    first = false;
+  }
+}
+
 void write_value(ByteWriter& out, const schema::Value& value) {
   if (const auto* text = std::get_if<std::string>(&value)) {
     out.bytes(*text);
@@ -61,6 +121,7 @@ void SegmentWriter::add(const schema::Document& document) {
 
 std::string SegmentWriter::finish() const {
   const auto& fields = _schema.fields();
+  const Terms terms = invert(_schema, _documents);
   ByteWriter out;
   out.raw(kMagic);
   out.u16(kFormat);
@@ -113,6 +174,22 @@ std::string SegmentWriter::finish() const {
   body = ByteWriter();
   for (std::size_t f = 0; f < fields.size(); ++f) {
     const auto type = fields[f].type;
+    if (type == FieldType::kKeyword) {
+      std::map<std::string_view, std::uint32_t> ordinal;
+      for (const auto& [term, holding] : terms[f]) ordinal.emplace(term, static_cast<std::uint32_t>(ordinal.size()));
+      std::vector<std::set<std::uint32_t>> held(_documents.size());
+      for (const auto& [term, holding] : terms[f])
+        for (const auto& [document, occurrence] : holding) held[document].insert(ordinal.at(term));
+      for (const auto& ordinals : held) {
+        body.varint(ordinals.size());
+        std::uint32_t previous = 0;
+        for (const std::uint32_t o : ordinals) {
+          body.varint(o == *ordinals.begin() ? o : o - previous);
+          previous = o;
+        }
+      }
+      continue;
+    }
     if (type != FieldType::kNumber && type != FieldType::kTime) continue;
     for (const auto& [id, document] : _documents) {
       std::vector<double> numbers;
@@ -152,6 +229,36 @@ std::string SegmentWriter::finish() const {
     }
   }
   section(body);
+
+  body = ByteWriter();
+  ByteWriter postings;
+  for (std::size_t f = 0; f < fields.size(); ++f) {
+    if (fields[f].type != FieldType::kText && fields[f].type != FieldType::kKeyword) continue;
+    body.varint(terms[f].size());
+    ByteWriter block;
+    std::string_view last_term;
+    std::size_t in_block = 0;
+    for (const auto& [term, holding] : terms[f]) {
+      const std::string_view previous = in_block == 0 ? std::string_view() : last_term;
+      const auto shared = static_cast<std::size_t>(std::mismatch(previous.begin(), previous.end(), term.begin(), term.end()).first - previous.begin());
+      block.varint(shared);
+      block.bytes(std::string_view(term).substr(shared));
+      block.varint(holding.size());
+      ByteWriter these;
+      write_postings(these, fields[f], holding);
+      block.varint(these.size());
+      postings.raw(these.out());
+      last_term = term;
+      if (++in_block == kBlockTerms) {
+        body.bytes(block.out());
+        block = ByteWriter();
+        in_block = 0;
+      }
+    }
+    if (in_block > 0) body.bytes(block.out());
+  }
+  section(body);
+  section(postings);
 
   const std::size_t directory = out.size();
   out.varint(sections.size());

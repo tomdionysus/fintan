@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -32,12 +33,23 @@
 //                rest, varint version
 //   3 norms      per text and keyword field, in field order: per document a varint length (the number of positions
 //                holding a term; a keyword's, its values)
-//   4 columns    per number and time field, in field order: per document a varint count, then the values
-//                ascending (number: f64 each; time: zigzag the first, varint each difference)
+//   4 columns    per number, time and keyword field, in field order: per document a varint count, then the values
+//                ascending (number: f64 each; time: zigzag the first, varint each difference; keyword: its distinct
+//                ordinals in the field's term order, varint the first, varint each difference, at least 1)
 //   5 stored     per document: varint count, then per value: varint field number, then the value (text and keyword:
 //                bytes; number: f64; time: zigzag)
+//   6 terms      per text and keyword field, in field order: varint term count, then its terms in byte order in
+//                blocks of kBlockTerms (the last may hold fewer), each block: varint its byte length, then per term:
+//                varint bytes shared with the block's last term (0 for its first), bytes the rest, varint document
+//                frequency, varint its postings' byte length
+//   7 postings   per term, in the order of section 6: per document holding it, ascending: varint the document number
+//                (the first) or the difference from the last (at least 1), varint frequency (at least 1); a text
+//                field's then gives that many positions, ascending, varint the first and each difference, and a
+//                stored text field's then per position varint value number, varint begin, varint end - begin
 //
-// Documents are numbered from 0 in id order, so number order is id order.
+// Documents are numbered from 0 in id order, so number order is id order. Positions are the reference index's: each
+// value of a field starts 100 past the last position of the one before. The sparse index of each block's first term
+// is built at open, which walks every byte once to check it; terms and postings are then read in place.
 
 namespace fintan::segment {
 
@@ -45,8 +57,34 @@ inline constexpr std::uint16_t kFormat = 1;
 inline constexpr std::string_view kMagic = "FNTS";
 
 // The sections' kinds, as the directory names them; every one is present, in this order.
-enum class Section : std::uint8_t { kFields = 1, kDocuments = 2, kNorms = 3, kColumns = 4, kStored = 5 };
-inline constexpr std::uint8_t kSections = 5;
+enum class Section : std::uint8_t { kFields = 1, kDocuments = 2, kNorms = 3, kColumns = 4, kStored = 5, kTerms = 6, kPostings = 7 };
+inline constexpr std::uint8_t kSections = 7;
+
+// The terms in a dictionary block.
+inline constexpr std::size_t kBlockTerms = 32;
+
+// The gap between the positions of one field's values, so no phrase spans two (Elasticsearch's
+// position_increment_gap).
+inline constexpr std::uint32_t kValueGap = 100;
+
+// Where a term was found: in which of the document's values of the field (from 0), at which bytes of it.
+struct Offset {
+  std::uint32_t value = 0;
+  std::uint32_t begin = 0;
+  std::uint32_t end = 0;
+
+  bool operator==(const Offset&) const = default;
+};
+
+// A document holding a term: how often, at which positions (a text field's), and where (a stored text field's).
+struct Posting {
+  std::uint32_t document = 0;
+  std::uint32_t frequency = 0;
+  std::vector<std::uint32_t> positions;
+  std::vector<Offset> offsets;
+
+  bool operator==(const Posting&) const = default;
+};
 
 // A text or keyword field's statistics: the documents holding a term in it, and their lengths summed.
 struct FieldStatistics {
@@ -83,6 +121,21 @@ class Segment {
   // A document's stored values, in the order it gave them.
   std::vector<std::pair<std::string, schema::Value>> stored(std::uint32_t document) const;
 
+  // A text or keyword field's terms. Each throws std::invalid_argument for another field's number or one out of
+  // range. A term's ordinal is its place in the field's byte order, from 0.
+  std::size_t term_count(std::size_t field) const;
+  std::uint32_t document_frequency(std::size_t field, std::string_view term) const;  // 0 for a term not held
+  std::vector<Posting> postings(std::size_t field, std::string_view term) const;     // ascending; none if not held
+  std::string term(std::size_t field, std::uint32_t ordinal) const;                  // throws std::invalid_argument past term_count
+
+  // The field's terms starting with prefix (every term, for an empty one), in byte order, each with its document
+  // frequency, until visit answers false.
+  void walk(std::size_t field, std::string_view prefix, const std::function<bool(std::string_view term, std::uint32_t document_frequency)>& visit) const;
+
+  // A keyword field's distinct ordinals in a document, ascending. Throws std::invalid_argument for another field's
+  // number or one out of range.
+  const std::vector<std::uint32_t>& ordinals(std::size_t field, std::uint32_t document) const;
+
  private:
   Segment() = default;
 
@@ -95,6 +148,31 @@ class Segment {
   std::vector<FieldStatistics> _statistics;                                 // by field number
   std::vector<std::vector<std::vector<double>>> _values;                    // by field number, then document
   std::vector<std::vector<std::pair<std::size_t, schema::Value>>> _stored;  // by document: field number, value
+
+  // A dictionary block: its first term, the ordinal of that term, where its bytes are in _bytes, and where its first
+  // term's postings start.
+  struct Block {
+    std::string first;
+    std::uint32_t ordinal = 0;
+    std::size_t begin = 0;
+    std::size_t length = 0;
+    std::size_t postings = 0;
+  };
+  // A term read from a block: itself, its document frequency, and its postings' place in _bytes.
+  struct TermEntry {
+    std::string term;
+    std::uint32_t document_frequency = 0;
+    std::size_t postings = 0;
+    std::size_t postings_length = 0;
+  };
+  std::vector<std::vector<Block>> _blocks;                         // by field number; empty for other types
+  std::vector<std::size_t> _term_counts;                           // by field number
+  std::vector<std::vector<std::vector<std::uint32_t>>> _ordinals;  // by field number, then document
+
+  const std::vector<Block>& blocks(std::size_t field) const;
+  // Calls visit with each term of a block in order, until it answers false.
+  void read_block(const Block& block, const std::function<bool(const TermEntry&)>& visit) const;
+  std::optional<TermEntry> lookup(std::size_t field, std::string_view term) const;
 };
 
 }  // namespace fintan::segment

@@ -18,6 +18,7 @@ add_executable(fintan_tests
   schema_schema_test.cpp
   segment_encoding_test.cpp
   segment_segment_test.cpp
+  segment_terms_test.cpp
   dependency_check_test.cpp
   ioc_check_test.cpp
   source_tree.cpp

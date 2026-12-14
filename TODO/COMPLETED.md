@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-14: step 3, part 3c, the shard searcher
+
+`segment::search(std::vector<Part>, request)` (`fintan/segment/searcher.h`): a request over
+a shard's segments, each a `Part` (the segment and its deleted flags). BM25 takes its
+statistics summed over every part, deleted documents included; hits from every part are
+merged under one order and window; each aggregation is counted over every part, then
+finished (truncated, bucket-checked, averaged), so its errors come in the same order as
+the reference index's. The one-segment search is now this over one part. Tests first,
+seen red (3 of 6): `AcrossSegmentsAnswersAsTheReferenceIndex` (scores included) and
+`AcrossSegmentsLeavesDeletedDocumentsOut`, each 16 seeds over one to four segments, and
+`NoSegmentsAnswerNothing`. Green, 130 of 130 on corvus-venus.
+
 ## 2026-12-14: step 3, part 3b, the store's ports
 
 `fintan/store/store.h`: `Objects` (put by content, get, the object bound), `Registers`

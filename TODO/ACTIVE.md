@@ -34,14 +34,9 @@ Next, in order:
      `Registers` and `Leases`, synchronous, `Unavailable` for no answer; the fake in memory
      with faults (`fintan/test/fake_store.h`) and the contract every implementation meets
      (`fintan/test/store_contract.h`). Dagda's adapter moved to 3d, where its fixture is.
-   - 3c, in progress. First part, uncommitted: `segment::search(std::vector<Part>, request)`
-     in `fintan/segment/searcher.h` (BM25 statistics summed over every part, hits merged,
-     aggregations counted per part and merged before truncation), its tests written in
-     `segment_searcher_test.cpp` (`AcrossSegments*`, `NoSegmentsAnswerNothing`; `differ`
-     now takes a `Searcher`), not yet built. Next: run them red, refactor `searcher.cpp`
-     (Run takes shard statistics; `idf` over uint64; aggregate into partial counts, merge,
-     finish), green, commit; then the writer and reader below.
-     One shard: a writer (documents in, a flush at its bounds as a segment object and a
+   - 3c, in progress. The shard searcher is done (COMPLETED): `segment::search` over a
+     `std::vector<Part>`. Next, the writer and the reader:
+     one shard: a writer (documents in, a flush at its bounds as a segment object and a
      manifest commit with the cursor, a put superseding an older version by marking it in
      that segment's bitmap, standing checked before each commit, registers under its own
      removed at each commit) and a reader (the standing manifest, search across its

@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -21,7 +22,7 @@
 #include "fintan/segment/segment.h"
 #include "fintan/segment/writer.h"
 
-// Queries on one segment, differential against the reference index: seeded corpora over small vocabularies, so terms
+// Queries on one segment and across a shard's segments, differential against the reference index: seeded corpora over small vocabularies, so terms
 // repeat, and generated requests; the same answer from both.
 
 using fintan::reference::ReferenceIndex;
@@ -241,10 +242,24 @@ struct Tally {
 };
 
 // Each request, then the page after the middle hit of its answer, from both.
-void differ(Tally& tally, const ReferenceIndex& reference, const Segment& segment, const std::vector<bool>& deleted, query::Request request, bool scores,
-            const std::string& context) {
+// The segments searched, as the request takes them.
+using Searcher = std::function<query::Results(const query::Request&)>;
+
+Searcher one(const Segment& segment, const std::vector<bool>& deleted) {
+  return [&segment, deleted](const query::Request& request) { return fintan::segment::search(segment, deleted, request); };
+}
+
+Searcher many(const std::vector<Segment>& segments, const std::vector<std::vector<bool>>& deleted) {
+  return [&segments, &deleted](const query::Request& request) {
+    std::vector<fintan::segment::Part> parts;
+    for (std::size_t i = 0; i < segments.size(); ++i) parts.push_back({segments[i], deleted[i]});
+    return fintan::segment::search(parts, request);
+  };
+}
+
+void differ(Tally& tally, const ReferenceIndex& reference, const Searcher& search, query::Request request, bool scores, const std::string& context) {
   const Answer want = answer([&] { return reference.search(request); });
-  const Answer got = answer([&] { return fintan::segment::search(segment, deleted, request); });
+  const Answer got = answer([&] { return search(request); });
   expect_same(want, got, scores, context);
   tally.refused += want.results ? 0 : 1;
   tally.hits += want.results && !want.results->hits.empty() ? 1 : 0;
@@ -252,8 +267,7 @@ void differ(Tally& tally, const ReferenceIndex& reference, const Segment& segmen
   const auto& middle = want.results->hits[want.results->hits.size() / 2];
   request.from = 0;
   request.search_after = query::Cursor{middle.sort, middle.id};
-  expect_same(answer([&] { return reference.search(request); }), answer([&] { return fintan::segment::search(segment, deleted, request); }), scores,
-              context + " after " + middle.id);
+  expect_same(answer([&] { return reference.search(request); }), answer([&] { return search(request); }), scores, context + " after " + middle.id);
 }
 
 }  // namespace
@@ -271,7 +285,7 @@ TEST(SegmentSearcher, AnswersAsTheReferenceIndex) {
     }
     const Segment segment = Segment::open(writer.finish());
     for (int r = 0; r < 60; ++r)
-      differ(tally, reference, segment, {}, generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
+      differ(tally, reference, one(segment, {}), generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
   }
   EXPECT_GT(tally.hits, 24 * 60 / 5) << tally.refused << " refused";
   EXPECT_GT(tally.refused, 0);
@@ -293,10 +307,66 @@ TEST(SegmentSearcher, LeavesDeletedDocumentsOut) {
     }
     // The reference index forgets a removed document's statistics, the segment does not: all but scores agree.
     for (int r = 0; r < 60; ++r)
-      differ(tally, reference, segment, deleted, generate.request(false), false, "seed " + std::to_string(seed) + " request " + std::to_string(r));
+      differ(tally, reference, one(segment, deleted), generate.request(false), false, "seed " + std::to_string(seed) + " request " + std::to_string(r));
   }
   EXPECT_GT(tally.hits, 16 * 60 / 5) << tally.refused << " refused";
   EXPECT_GT(tally.refused, 0);
+}
+
+// A corpus split across one to four segments, some with deletes: the shard's answer is the reference index's.
+void across_segments(std::uint64_t first_seed, bool with_deletes) {
+  Tally tally;
+  for (std::uint64_t seed = first_seed; seed < first_seed + 16; ++seed) {
+    Generator generate(seed);
+    const auto documents = generate.corpus(40);
+    const std::size_t count = 1 + seed % 4;
+    ReferenceIndex reference(schema());
+    std::vector<SegmentWriter> writers(count, SegmentWriter(schema()));
+    std::vector<std::vector<const Document*>> held(count);
+    for (std::size_t d = 0; d < documents.size(); ++d) {
+      writers[d % count].add(documents[d]);
+      held[d % count].push_back(&documents[d]);
+    }
+    std::vector<Segment> segments;
+    std::vector<std::vector<bool>> deleted;
+    for (std::size_t i = 0; i < count; ++i) {
+      segments.push_back(Segment::open(writers[i].finish()));
+      deleted.emplace_back(with_deletes ? segments.back().size() : 0);
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      for (std::uint32_t n = 0; n < segments[i].size(); ++n) {
+        if (with_deletes && generate.chance(30)) {
+          deleted[i][n] = true;
+          continue;
+        }
+        for (const auto* document : held[i])
+          if (document->id == segments[i].id(n)) reference.put(*document);
+      }
+    }
+    for (int r = 0; r < 60; ++r)
+      differ(tally, reference, many(segments, deleted), generate.request(!with_deletes), !with_deletes,
+             "seed " + std::to_string(seed) + " request " + std::to_string(r));
+  }
+  EXPECT_GT(tally.hits, 16 * 60 / 5) << tally.refused << " refused";
+  EXPECT_GT(tally.refused, 0);
+}
+
+TEST(SegmentSearcher, AcrossSegmentsAnswersAsTheReferenceIndex) { across_segments(201, false); }
+
+// The reference index forgets a removed document's statistics, the shard does not: all but scores agree.
+TEST(SegmentSearcher, AcrossSegmentsLeavesDeletedDocumentsOut) { across_segments(301, true); }
+
+TEST(SegmentSearcher, NoSegmentsAnswerNothing) {
+  query::Request request;
+  request.query = {query::Exists{"tag"}};
+  request.aggregations.push_back({"tags", query::TermsAggregation{"tag", 10}});
+  const auto results = fintan::segment::search(std::vector<fintan::segment::Part>{}, request);
+  EXPECT_EQ(results.total, 0u);
+  EXPECT_TRUE(results.hits.empty());
+  ASSERT_EQ(results.aggregations.size(), 1u);
+  request.from = query::kMaxResultWindow;
+  request.size = 1;
+  EXPECT_THROW(fintan::segment::search(std::vector<fintan::segment::Part>{}, request), std::invalid_argument);
 }
 
 TEST(SegmentSearcher, RefusesADeletedSetOfAnotherSize) {

@@ -20,4 +20,15 @@ namespace fintan::segment {
 // any other size throws std::invalid_argument.
 query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request);
 
+// One segment of a shard as a search over many takes it, with its deleted flags as above.
+struct Part {
+  const Segment& segment;
+  const std::vector<bool>& deleted;
+};
+
+// The request over a shard's segments: the reference index's answer for their live documents together, as above.
+// BM25 takes its statistics from every part, summed, deleted documents included. A live document is in at most one part
+// (the caller's to keep: a document put again is deleted from the segment that held it).
+query::Results search(const std::vector<Part>& parts, const query::Request& request);
+
 }  // namespace fintan::segment

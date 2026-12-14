@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 7b, measurements (item 4 below): postings without positions, then its Dagda run. Steps 1 to 6 and 7a are done.
+Now: step 7b, measurements (item 4 below): its Dagda run. Steps 1 to 6 and 7a are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -56,11 +56,10 @@ Next, in order:
      generation, live and deleted documents, segments, bytes, merge owed, and this node's
      writer and pending changes; their sums; the splits being built. Also done: a record
      not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
-   - 7b, measurements: the tool, its first figures and a first profile are done
+   - 7b, measurements: the tool, its first figures and two profiled speed-ups are done
      (COMPLETED), `tools/fintan_measure`, figures in `docs/measurements.md`. Still to do
-     in 7b: postings decoded without positions and offsets for queries that need neither
-     (the profile's next cost, allocation), then the same two shapes on Dagda's three-node
-     fixture (`index_shard_dagda_test.cpp`'s).
+     in 7b: the same two shapes on Dagda's three-node fixture
+     (`index_shard_dagda_test.cpp`'s).
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,

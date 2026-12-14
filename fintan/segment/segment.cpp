@@ -53,9 +53,11 @@ schema::Value read_value(ByteReader& in, const schema::Field& field) {
   throw FormatError("segment: a field of no known type");
 }
 
-// Decodes one term's postings: frequency documents ascending, each with its positions and offsets.
-std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, std::size_t frequency, std::size_t documents) {
+// Decodes one term's postings: frequency documents ascending, each with its positions and offsets unless positions is
+// false, when they are read and checked but not kept.
+std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, std::size_t frequency, std::size_t documents, bool positions) {
   std::vector<Posting> out;
+  out.reserve(std::min(frequency, documents));  // a well-formed list holds each document at most once
   const bool text = field.type == FieldType::kText;
   for (std::size_t i = 0; i < frequency; ++i) {
     Posting posting;
@@ -72,7 +74,7 @@ std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, 
       for (std::uint32_t p = 0; p < posting.frequency; ++p) {
         position += in.count(std::numeric_limits<std::uint32_t>::max());
         if (position > std::numeric_limits<std::uint32_t>::max()) throw FormatError("segment: a position past 32 bits");
-        posting.positions.push_back(static_cast<std::uint32_t>(position));
+        if (positions) posting.positions.push_back(static_cast<std::uint32_t>(position));
       }
       if (field.stored) {
         for (std::uint32_t p = 0; p < posting.frequency; ++p) {
@@ -80,7 +82,7 @@ std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, 
           offset.value = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
           offset.begin = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
           offset.end = static_cast<std::uint32_t>(offset.begin + in.count(std::numeric_limits<std::uint32_t>::max() - offset.begin));
-          posting.offsets.push_back(offset);
+          if (positions) posting.offsets.push_back(offset);
         }
       }
     }
@@ -91,7 +93,7 @@ std::vector<Posting> decode_postings(ByteReader in, const schema::Field& field, 
 }
 
 void check_postings(ByteReader in, const schema::Field& field, std::size_t frequency, std::size_t documents) {
-  decode_postings(in, field, frequency, documents);
+  decode_postings(in, field, frequency, documents, true);
 }
 
 }  // namespace
@@ -383,7 +385,14 @@ std::vector<Posting> Segment::postings(std::size_t field, std::string_view term)
   const auto entry = lookup(field, term);
   if (!entry) return {};
   return decode_postings(ByteReader(std::string_view(_bytes).substr(entry->postings, entry->postings_length)), _fields[field], entry->document_frequency,
-                         _ids.size());
+                         _ids.size(), true);
+}
+
+std::vector<Posting> Segment::documents(std::size_t field, std::string_view term) const {
+  const auto entry = lookup(field, term);
+  if (!entry) return {};
+  return decode_postings(ByteReader(std::string_view(_bytes).substr(entry->postings, entry->postings_length)), _fields[field], entry->document_frequency,
+                         _ids.size(), false);
 }
 
 std::string Segment::term(std::size_t field, std::uint32_t ordinal) const {

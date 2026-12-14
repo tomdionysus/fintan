@@ -34,7 +34,18 @@ linearly, and only the window asked for is sorted.
 | one large index | 40,240 | 1.276 s, 31,528/s | 5 | 16 | 3,127,529 | 2,000 (73 refused) | 5.8 ms | 57 ms | 121 ms |
 
 Indexing moves by a few per cent between runs; the query figures are the change. What
-remains in the profile is allocation: decoding a posting builds its positions and offsets
+remained in the profile was allocation: decoding a posting built its positions and offsets
 even for a query that needs only the document and its frequency.
+
+## 2026-12-14, postings without positions, same machine and seed
+
+Term, match, prefix, wildcard, regexp and fuzzy queries read postings through
+`Segment::documents`, which steps over positions and offsets without keeping them; a
+phrase still reads them.
+
+| Shape | Changes | Indexing | Ticks | Segments | Bytes | Queries | p50 | p99 | Max |
+|---|---|---|---|---|---|---|---|---|---|
+| mail-shaped | 39,858 | 0.926 s, 43,032/s | 2 | 1,000 | 3,441,022 | 5,000 (182 refused) | 25 us | 160 us | 244 us |
+| one large index | 40,240 | 1.173 s, 34,313/s | 5 | 16 | 3,127,529 | 2,000 (73 refused) | 4.4 ms | 39 ms | 130 ms |
 
 The generator gives fewer changes than asked (its ids repeat).

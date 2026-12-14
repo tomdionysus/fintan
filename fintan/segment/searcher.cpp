@@ -170,7 +170,7 @@ Scores Run::score_terms(std::size_t field, const std::vector<std::string>& terms
   for (const auto& term : terms) {
     const double term_idf = idf(statistics, _statistics.frequency(at(field), term));
     Scores held;
-    for (const auto& posting : _segment.postings(field, term))
+    for (const auto& posting : _segment.documents(field, term))
       if (live(posting.document)) held.push_back({posting.document, term_idf * saturation(field, posting.frequency, posting.document, average)});
     scores = scores.empty() ? std::move(held) : unite(scores, held);
   }
@@ -219,7 +219,7 @@ Scores Run::matching_terms(std::size_t field, std::string_view prefix, const std
   });
   std::vector<std::uint32_t> documents;
   for (const auto& term : terms)
-    for (const auto& posting : _segment.postings(field, term))
+    for (const auto& posting : _segment.documents(field, term))
       if (live(posting.document)) documents.push_back(posting.document);
   return ones(std::move(documents));
 }

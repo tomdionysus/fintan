@@ -84,6 +84,15 @@ TEST(SegmentTerms, PostingsHoldDocumentsPositionsAndOffsets) {
   EXPECT_EQ(segment.document_frequency(2, "Y"), 0u);  // folded when written
 }
 
+TEST(SegmentTerms, DocumentsAreThePostingsWithoutPositions) {
+  const Segment segment = sample();
+  EXPECT_EQ(segment.documents(0, "fox"), (std::vector<Posting>{{0, 1, {}, {}}, {1, 2, {}, {}}}));  // stored text
+  EXPECT_EQ(segment.documents(1, "fox"), (std::vector<Posting>{{2, 1, {}, {}}}));                  // text
+  EXPECT_EQ(segment.documents(2, "y"), (std::vector<Posting>{{0, 1, {}, {}}, {2, 1, {}, {}}}));    // a keyword
+  EXPECT_EQ(segment.documents(3, word(7)), (std::vector<Posting>{{3, 1, {}, {}}}));
+  EXPECT_TRUE(segment.documents(0, "cat").empty());
+}
+
 TEST(SegmentTerms, TermsAreInByteOrderByOrdinal) {
   const Segment segment = sample();
   EXPECT_EQ(segment.term_count(0), 4u);

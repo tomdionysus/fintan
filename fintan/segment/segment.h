@@ -137,7 +137,10 @@ class Segment {
   std::size_t term_count(std::size_t field) const;
   std::uint32_t document_frequency(std::size_t field, std::string_view term) const;  // 0 for a term not held
   std::vector<Posting> postings(std::size_t field, std::string_view term) const;     // ascending; none if not held
-  std::string term(std::size_t field, std::uint32_t ordinal) const;                  // throws std::invalid_argument past term_count
+  // The same postings without positions or offsets, for a query that needs only the documents and frequencies: no
+  // allocation per document.
+  std::vector<Posting> documents(std::size_t field, std::string_view term) const;
+  std::string term(std::size_t field, std::uint32_t ordinal) const;  // throws std::invalid_argument past term_count
 
   // The field's terms starting with prefix (every term, for an empty one), in byte order, each with its document
   // frequency, until visit answers false.

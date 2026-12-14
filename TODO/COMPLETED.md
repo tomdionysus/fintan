@@ -12,6 +12,12 @@ The record, newest first.
   new sums did not (Decisions).
 - Full suite on corvus-venus: 198 of 198.
 
+- `Segment::documents(field, term)`: a term's postings without positions or offsets, for
+  every query but a phrase, so decoding allocates nothing per document. Large index p50
+  5.8 ms to 4.4 ms, p99 57 ms to 39 ms. Red: 17 failed on a stub answering nothing (the
+  new `SegmentTerms.DocumentsAreThePostingsWithoutPositions` and every search through it);
+  green: 199 of 199. Fuzz, segment: 765,073 runs in 91 s, no finding.
+
 ## 2026-12-14: step 7, part 7b, the measurement tool
 
 - `tools/fintan_measure [seed]`, its own root (listed in the IoC check), built with testing

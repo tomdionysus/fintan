@@ -39,7 +39,16 @@ Next, in order:
      committing one manifest under its lease and removing every other register of the
      shard) and `ShardReader` (`refresh`, `search`). The differential gates' parts are
      shared in `fintan/test/differential.h`.
-   - 3d, next: Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
+   - 3d, in progress (nothing written yet). Found so far: Dagda's blocking calls are in
+     `/Users/tom/devroot/dagda/dagda/context.h`: Objects (about lines 314 to 337),
+     Leases (479 to 526), Registers (775 to 863), and Heads::watch (613) for the
+     notices. Every blocking form must not run on an io context thread. Dagda's
+     repository has no reusable cluster fixture: its in-process clusters are in
+     `tools/harness/harness_macha.cpp` (class Harness, line 133) and test fixtures. First,
+     check what `libdagda-dev` installs (a fixture there or not) before choosing how 3d's
+     three-node tests get a cluster. If none is installed, ask Dagda's session or build the
+     fixture in Fintan's test tree from Dagda's public API. Then:
+     Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
      the IoC check, run through the store contract), then on Dagda's in-process three-node
      fixture with stepped time: writer loss
      mid-flush, a stale writer's commit ignored, a node rejoining with old manifests.
@@ -72,6 +81,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- The shard writer (2026-12-14) keeps removed documents' versions only while it runs, so
+  after a restart an older put of a removed id is taken. Elasticsearch also forgets delete
+  tombstones (`index.gc_deletes`, 60 s), and the host replays only from the cursor. A
+  segment none of whose documents is live leaves the manifest at the next flush, without
+  waiting for a merge. A flush changes nothing of the writer's own until its commit lands,
+  so a fault leaves it ready to flush again. A lost reply is retried as the same manifest,
+  since segments are content-addressed and the generation was not raised.
 
 - The store's ports are synchronous (2026-12-14): the writer and readers run on the host's
   thread and Dagda has blocking forms of every call used, so an asynchronous port would buy

@@ -1,0 +1,61 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+// fintand's own settings, read by Dannan's node-program helper beside its cluster.*, log.* and node.*, each a flag
+// (--storage-data-path), a variable (FINTAND_STORAGE_DATA_PATH) or a key in the file (FINTAND_CONFIG, else
+// /etc/fintand/config.yaml):
+//   storage.data.path, storage.data.limit, storage.data.reserve_free: the store's DATA directory, where segments and
+//     documents' sources live, the most bytes it holds, and the free bytes its filesystem keeps. Path and limit are
+//     required.
+//   index.tick_ms: how often the indexes are ticked (pulled, flushed, merged, split), 10 to 10000, default 200.
+//   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
+//
+// The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.
+// Every refusal is a dannan::config::ConfigError naming the key, so a setting that cannot be used stops the start
+// (exit 2).
+
+#include <chrono>
+#include <string_view>
+
+#include "dagda/node.h"
+#include "dannan/config/config.h"
+#include "dannan/node.h"
+
+namespace fintan::server {
+
+// The prefix of every variable: FINTAND_CLUSTER_KEY, FINTAND_CONFIG.
+inline constexpr std::string_view settings_prefix = "FINTAND";
+// The file read when none is named, if it exists.
+inline constexpr const char* default_config = "/etc/fintand/config.yaml";
+
+// fintand's own settings, read.
+struct ServerSettings {
+  std::chrono::milliseconds tick{200};
+  std::chrono::milliseconds deadline{10000};
+};
+
+// Adds fintand's own settings to `reader`, beside the helper's.
+void add_settings(dannan::config::Reader& reader);
+
+// The reader the helper builds for fintand, every setting declared, variables read from `environment`: for tests,
+// which read exactly what the node reads.
+dannan::config::Reader program_reader(const dannan::config::Environment& environment);
+
+// A node needs its state directory and the cluster key, from which the store's key is derived. Throws
+// dannan::config::ConfigError naming what is missing.
+void require_node(const dannan::config::Settings& settings, const dannan::NodeConfig& node);
+
+// fintand's settings, checked. Throws dannan::config::ConfigError for a value that cannot be used.
+ServerSettings server_settings(const dannan::config::Settings& settings);
+
+// The Dagda node's options: its state, its key and its DATA backend. Throws dannan::config::ConfigError as
+// require_node does, and without storage.data.path and storage.data.limit.
+dagda::NodeOptions store_options(const dannan::config::Settings& settings, const dannan::NodeConfig& node);
+
+}  // namespace fintan::server

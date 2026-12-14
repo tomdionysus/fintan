@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: design step 8 (section 9), `fintand`'s document store, change log and root. Steps 1
+Now: design step 8 (section 9), `fintand`'s document store, change log and root; compaction is left. Steps 1
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
@@ -28,22 +28,11 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   an index's keys, `changes_since` lists the whole log each call, a delete of a missing
   document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and
   the store is single-threaded.
-- Next, part 8c, the root in `tools/fintand.cpp`, modelled on Anghammarad's
-  `~/devroot/anghammarad/tools/anghammarad_node.cpp` (read whole): Dannan's
-  `supervise::ProgramSpec` (`dannan/supervise/node_program.h` 37 to 60: name, prefix, version,
-  default_config, settings, configure, prepare), `spec.prepare` making
-  `dagda::Node(built.context(), options, dagda::Node::OpenLater{})`, `serve` making components,
-  `program.on_stop` stopping them in reverse, `program.on_drain`, and at its end
-  `store->open_store(); store->context().require_version(dagda::context_version);`; `main`
-  returns `run_node_program(argc, argv, spec, serve)`. Still to read:
-  `anghammarad/node/settings.cpp` (`store_options`, `require_node`) and docs/host-guide.md
-  "Linking" (opening register spaces, `DagdaRegisters`, `DagdaLeases`, the thread rule).
-  fintand's root then wires Fintan's Dagda adapters (`fintan/store/dagda_store.h`) over the
-  spaces `fintand.indexes` and `fintand.documents` and a lease scope for owners,
-  `OwnerLeases`, `Indexes`, `DocumentStore` (Changed to `Indexes::changed`, Decode from the
-  schema; the JSON decode may be step 9's) and a tick timer every 100 to 250 ms. No HTTP yet
-  (step 9). Test: the IoC check, and a start-and-stop smoke run on the cluster. Forwarding writes to the owner may wait for step 9 or 11; step 8 writes on the
-  owner.
+- Done (COMPLETED), part 8c: the root, `tools/fintand.cpp`, and `server/settings.h` (design
+  9.1, "The root").
+- Next, step 8's end: compaction (design 9.1), then step 9, the Elasticsearch API, whose
+  JSON reader gives the root its decoder. Forwarding writes to the owner may wait for step 9
+  or 11; until then a write is made on the owner.
 - Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
   settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).
 

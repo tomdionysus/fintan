@@ -31,6 +31,7 @@ add_executable(fintan_tests
   segment_terms_test.cpp
   server_document_store_test.cpp
   server_owner_leases_test.cpp
+  server_settings_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp
   dependency_check_test.cpp

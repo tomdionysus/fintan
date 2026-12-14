@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-14: step 8, part 8c, fintand's root
+
+- `tools/fintand.cpp` is the composition root: Dannan's node-program helper, the Dagda node
+  prepared before the Dannan node starts and opened after it, the spaces `fintand.indexes`
+  and `fintand.documents`, the owners' leases in the scope `fintand`, `OwnerLeases`,
+  `DocumentStore` and `Indexes`, all called on one worker thread that ticks every
+  `index.tick_ms`, and stopped in reverse. No API yet (step 9); the decoder answers
+  `store::Unavailable` until then.
+- `server/settings.h`: `storage.data.*`, `index.tick_ms` and `store.deadline_ms`, and the
+  store's options. Three tests, seen red against stubs, then green.
+- Full suite on corvus-venus: 216 of 216 (2 disabled). Smoke run there: one node with
+  `--node-seconds 6` opened the store and both spaces, ticked with no error, and stopped,
+  exit 0.
+
 ## 2026-12-14: step 8, part 8b, the document store and change log
 
 - `server/document_store.h`: `DocumentStore`, fintand's documents and the library's

@@ -2,6 +2,13 @@
 
 The record, newest first.
 
+## 2026-12-14: design step 3 closed, one shard on Dagda
+
+3a to 3d are below: the manifest and delete bitmap, the store's ports and their fake and
+contract, the shard's writer and reader, and Dagda's adapter tested on three nodes. The root
+wiring the adapter moved to step 8, where `fintand`'s root is built (Decisions). Gate at the
+close: the full suite 143 of 143 on corvus-saturn.
+
 ## 2026-12-14: one shard over three Dagda nodes (3d, second part)
 
 `fintan/test/index_shard_dagda_test.cpp`, ShardDagda, on Dagda's in-process cluster: a writer

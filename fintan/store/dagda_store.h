@@ -62,8 +62,8 @@ class DagdaRegisters final : public Registers {
   void unwatch(std::size_t token) override;
 
  private:
-  // Reads the space's converged head, so that a space opened here and not yet read or committed to has one decoded
-  // (Dagda reads registers only at a decoded head); whether it now has.
+  // Reads the space's converged head: Dagda reads registers at the head this node last decoded, which a peer's commit
+  // arriving does not move, and which a space opened here and not yet read has none of. Whether it now has one.
   bool decode();
 
   // A watch's notice, which no posted call reaches once unwatch() has returned.

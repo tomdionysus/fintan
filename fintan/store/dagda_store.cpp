@@ -122,8 +122,8 @@ void DagdaRegisters::commit(std::vector<RegisterOp> ops) {
 
 std::optional<std::string> DagdaRegisters::read(std::string_view key) {
   const auto get = [&] { return answered("read", [&] { return _dagda.registers().get(_space, std::string(key), _deadline); }); };
-  auto found = get();
-  if (!found.finished && decode()) found = get();
+  decode();
+  const auto found = get();
   if (!found.finished) throw Unavailable("read: " + found.why);
   if (!found.value) return std::nullopt;
   return as_string(found.value->value);
@@ -135,8 +135,8 @@ std::vector<std::pair<std::string, std::string>> DagdaRegisters::list(std::strin
   dannan::sched::Cursor<std::string> from;
   for (;;) {
     const auto page = [&] { return answered("list", [&] { return _dagda.registers().list(_space, std::string(prefix), from, kPage, _deadline); }); };
-    auto listed = page();
-    if (!listed.finished && decode()) listed = page();
+    if (!from.after) decode();
+    const auto listed = page();
     if (!listed.finished) throw Unavailable("list: " + listed.why);
     for (const auto& [key, value] : listed.page.items) out.emplace_back(key, as_string(value.value));
     if (listed.page.complete()) return out;

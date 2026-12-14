@@ -25,6 +25,7 @@ add_custom_command(
 add_library(fintan SHARED
   analysis/analyser.cpp
   analysis/porter2.cpp
+  reference/reference_index.cpp
   schema/document.cpp
   schema/schema.cpp
   unicode/normalize.cpp

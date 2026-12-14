@@ -1,0 +1,71 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Matching one term against a pattern, on code points: what prefix, wildcard, regexp and fuzzy queries ask of each term
+// in a dictionary. Every matcher runs in time bounded by the pattern's and the term's lengths, whatever the pattern.
+
+namespace fintan::query {
+
+// The longest wildcard or regexp pattern, in bytes (Elasticsearch's index.max_regex_length).
+inline constexpr std::size_t kMaxPatternBytes = 1000;
+
+// The most states a regexp may compile to (Lucene's default for determinized states), and the largest count a
+// repetition may give.
+inline constexpr std::size_t kMaxRegexpStates = 10000;
+inline constexpr std::size_t kMaxRepetition = 1000;
+
+// The most edits a fuzzy query may allow (Lucene's bound).
+inline constexpr unsigned kMaxEdits = 2;
+
+// Lucene's wildcard: `*` any run of code points, the empty one included, `?` exactly one, and `\` takes the next code
+// point literally. The whole term must match. Throws std::invalid_argument past kMaxPatternBytes.
+bool wildcard_matches(std::string_view pattern, std::string_view term);
+
+// A regular expression in a subset of Lucene's syntax, matched against the whole term: literals; `.`; classes `[...]`
+// with ranges and a leading `^` to negate; groups; `|`; `*`, `+`, `?`, `{n}`, `{n,}` and `{n,m}`; `\` takes the next
+// code point literally. Lucene's optional operators (`~ & @ < > #`) and quoted strings are refused rather than read as
+// literals, so no pattern means something else here than there.
+class CompiledRegexp {
+ public:
+  // Throws std::invalid_argument for a malformed or unsupported pattern, one past kMaxPatternBytes, a repetition past
+  // kMaxRepetition, or one compiling past kMaxRegexpStates.
+  explicit CompiledRegexp(std::string_view pattern);
+
+  bool matches(std::string_view term) const;
+
+ private:
+  // A state consumes one code point in its ranges (or outside them, negated) and goes to `next`, or, with no ranges and
+  // not negated, moves without consuming to each of `targets`.
+  struct State {
+    std::vector<std::pair<char32_t, char32_t>> ranges;
+    bool negated = false;
+    bool consumes = false;
+    int next = -1;
+    std::vector<int> targets;
+  };
+
+  std::vector<State> _states;
+  int _start = -1;
+  int _accept = -1;
+
+  friend class RegexpCompiler;
+};
+
+// Whether a and b are within max_edits of each other: insertions, deletions and substitutions of code points, and, with
+// transpositions, a swap of two adjacent code points as one edit (the optimal string alignment distance, as Lucene's
+// automata count). Throws std::invalid_argument past kMaxEdits.
+bool within_edits(std::string_view a, std::string_view b, unsigned max_edits, bool transpositions = true);
+
+}  // namespace fintan::query

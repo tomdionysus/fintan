@@ -10,6 +10,7 @@
 add_executable(fintan_tests
   analysis_analyser_test.cpp
   analysis_porter2_test.cpp
+  query_term_match_test.cpp
   reference_reference_index_test.cpp
   schema_document_test.cpp
   schema_schema_test.cpp

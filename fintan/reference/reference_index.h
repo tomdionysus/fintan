@@ -9,12 +9,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "fintan/analysis/analyser.h"
 #include "fintan/query/query.h"
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
@@ -59,7 +61,8 @@ class ReferenceIndex {
   std::optional<schema::Document> get(std::string_view id) const;
 
   // The documents matching, best first (score down, then id up), [from, from + size) of them. Throws
-  // std::invalid_argument for a term or match on a number or time field.
+  // std::invalid_argument for a query of the wrong type for its field (a term on a number, a range on text), a
+  // malformed regexp, or a fuzzy query past kMaxEdits.
   Results search(const query::Query& query, std::size_t from, std::size_t size) const;
 
  private:
@@ -73,10 +76,26 @@ class ReferenceIndex {
     std::map<std::string, IndexedField, std::less<>> fields;
   };
   using Scores = std::map<std::string, double, std::less<>>;
+  // A field's statistics over the documents holding it.
+  struct Statistics {
+    double documents = 0;
+    double average_length = 0;
+  };
 
   Entry index(const schema::Document& document) const;
   Scores evaluate(const query::Query& query) const;
+  Scores evaluate_bool(const query::Bool& node) const;
+
+  // The field a query names, or null if the schema lacks it; throws if its type is not one the query takes.
+  const schema::Field* text_or_keyword(std::string_view name, const char* query) const;
+  const schema::Field* number_or_time(std::string_view name, const char* query) const;
+
+  Statistics statistics(const schema::Field& field) const;
+  double idf(const schema::Field& field, std::string_view term, const Statistics& statistics) const;
+  double saturation(const schema::Field& field, double frequency, std::size_t length, const Statistics& statistics) const;
   Scores score_terms(const schema::Field& field, const std::vector<std::string>& terms) const;
+  Scores score_phrase(const schema::Field& field, const std::vector<analysis::Token>& words) const;
+  Scores matching_terms(const schema::Field& field, const std::function<bool(std::string_view)>& matches) const;
 
   schema::Schema _schema;
   std::map<std::string, Entry, std::less<>> _entries;

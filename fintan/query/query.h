@@ -13,10 +13,14 @@
 #include <variant>
 #include <vector>
 
+// A query as a plain value, the nodes of Elasticsearch's query DSL that Fintan answers. A query naming a field the
+// schema lacks matches nothing; one asking a field of the wrong type (a term on a number, a range on text) is refused
+// with std::invalid_argument when searched.
+
 namespace fintan::query {
 
-// One term of a text or keyword field, not analysed; a keyword field that folds folds it, as the value was. A field
-// the schema lacks matches nothing.
+// One term of a text or keyword field, not analysed; a keyword field that folds folds it, as the value was. Scored by
+// BM25.
 struct Term {
   std::string field;
   std::string value;
@@ -29,20 +33,79 @@ struct Match {
   std::string text;
 };
 
+// Text analysed as a match is, whose words must stand in the field in the same order with no gap (slop 0); a word's
+// edge n-grams play no part. Scored by BM25 with the phrase's frequency and the sum of its terms' idf, as Lucene.
+struct Phrase {
+  std::string field;
+  std::string text;
+};
+
+// The multi-term queries match the terms of a text or keyword field, not analysed but folded for a keyword field that
+// folds (a regexp is never folded, since folding would change its escapes). Each scores 1, as Elasticsearch's
+// constant_score rewrite.
+struct Prefix {
+  std::string field;
+  std::string value;
+};
+
+struct Wildcard {
+  std::string field;
+  std::string pattern;  // as fintan::query::wildcard_matches reads it
+};
+
+struct Regexp {
+  std::string field;
+  std::string pattern;  // as fintan::query::CompiledRegexp reads it
+};
+
+// Terms within `edits` (0 to 2) of the value, their first prefix_length code points equal.
+struct Fuzzy {
+  std::string field;
+  std::string value;
+  unsigned edits = 2;
+  std::size_t prefix_length = 0;
+  bool transpositions = true;
+};
+
+struct Bound {
+  double value = 0;
+  bool inclusive = true;
+};
+
+// A number or time field (time in milliseconds since the Unix epoch) with any value between the bounds; a bound left
+// out is open. Scores 1.
+struct Range {
+  std::string field;
+  std::optional<Bound> lower;
+  std::optional<Bound> upper;
+};
+
+// Documents giving the field any value. Scores 1.
+struct Exists {
+  std::string field;
+};
+
+// Documents with any of these ids. Scores 1.
+struct Ids {
+  std::vector<std::string> values;
+};
+
 struct Query;
 
-// Every must clause matches, at least minimum_should_match of the should clauses (by default 1 if there is no must
-// clause and some should clause, else 0), and no must_not clause. The score is the sum of the matching must and should
-// clauses' scores; a bool with neither matches every document it does not exclude, scoring 0.
+// Every must and filter clause matches, at least minimum_should_match of the should clauses, and no must_not clause.
+// minimum_should_match is by default 1 when there are should clauses and no must or filter clause, else 0; at 0 the
+// should clauses only add to the score. The score is the sum of the matching must and should clauses' scores; filter
+// clauses do not score. A bool requiring nothing matches every document it does not exclude, scoring 0.
 struct Bool {
   std::vector<Query> must;
+  std::vector<Query> filter;
   std::vector<Query> should;
   std::vector<Query> must_not;
   std::optional<std::size_t> minimum_should_match;
 };
 
 struct Query {
-  std::variant<Term, Match, Bool> node;
+  std::variant<Term, Match, Phrase, Prefix, Wildcard, Regexp, Fuzzy, Range, Exists, Ids, Bool> node;
 };
 
 }  // namespace fintan::query

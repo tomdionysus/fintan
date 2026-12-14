@@ -12,6 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
+Now: step 7b, measurements (item 4 below). Steps 1 to 6 and 7a are done.
 Next, in order:
 
 1. Design steps 1 to 3 (section 8) are done (COMPLETED): the schema and reference index; the
@@ -55,10 +56,17 @@ Next, in order:
      generation, live and deleted documents, segments, bytes, merge owed, and this node's
      writer and pending changes; their sums; the splits being built. Also done: a record
      not of its format is reported in the tick (`TickReport::unreadable`), not thrown.
-   - 7b, measurements, next: index and query rates and latency (design 7, "measured, not
-     asserted"), a mail-shaped corpus (many small indexes) and one large one, first on the
-     fake store and then on Dagda's three-node fixture; a tool under `tools/`, its
-     figures recorded, not gated.
+   - 7b, measurements, next (nothing written yet): index and query rates and latency
+     (design 7, "measured, not asserted"), a mail-shaped corpus (many small indexes) and
+     one large one. Worked out so far: a tool `tools/fintan_measure.cpp`, its own root
+     (listed in the IoC check's `kAdapters` beside `tools/ucd_gen.cpp`, in the same
+     commit), built only with `FINTAN_BUILD_TESTING` (it wires the in-memory store
+     `fintan/test/fake_store.h`, which needs no GoogleTest, and the corpus and request
+     `Generator` of `fintan/test/differential.h`; check that header needs no GoogleTest,
+     else move the generator out). It names the steady clock itself, as a root may, and
+     prints plain text: documents per second through `Indexes::tick`, flushes and merges,
+     and query latency p50/p99 per request kind. Its figures go into `docs/` (7c), not a
+     gate. The Dagda three-node run follows, from `index_shard_dagda_test.cpp`'s fixture.
    - 7c, `docs/`: the library's guide for a host (the contract of design 6, wiring the
      ports, ticking, status), and the formats.
 5. Then the server,

@@ -27,7 +27,25 @@ Next, in order:
    - 2c, queries on one segment: done (COMPLETED), with the segment reader's fuzz target
      (`fintan/fuzz/`), which closed step 2.
 2. Next, design step 3 (section 8): manifests, the writer lease, flushes, deletes and the
-   host cursor; one shard on Dagda.
+   host cursor; one shard on Dagda. In four slices, each red then green and committed:
+   - 3a, the manifest and the delete bitmap, pure domain in `fintan/index/`: the writer's
+     lease value (holder, epoch, claim time) and the lease order; a manifest (its lease,
+     live segments by object id with their delete bitmap ids, document counts and field
+     statistics, the host cursor as opaque bytes) and its codec; choosing the standing
+     manifest of a shard's registers; the manifest decoder's fuzz target (design 7).
+   - 3b, the store port, `fintan/store/`: objects (put, get), a register space (commit
+     with refs, get, list by prefix, watch) and the lease (acquire, standing, release), as
+     one interface or a few by what the writer and reader each take; a fake in memory with
+     faults to step, and the Dagda adapter over `dagda::Context` (listed in the IoC check).
+     Dagda's `Context` is concrete, so the port is ours.
+   - 3c, one shard: a writer (documents in, a flush at its bounds as a segment object and a
+     manifest commit with the cursor, a put superseding an older version by marking it in
+     that segment's bitmap, standing checked before each commit, registers under its own
+     removed at each commit) and a reader (the standing manifest, search across its
+     segments with shard-wide statistics). The searcher takes the statistics from its
+     caller for that. Differential against the reference index over the fake store.
+   - 3d, on Dagda's in-process three-node fixture with stepped time: writer loss
+     mid-flush, a stale writer's commit ignored, a node rejoining with old manifests.
 3. Then the rest of section 8: library steps 4 to 7, server steps 8 to 11.
 
 Design checks before step 3: both settled (Decisions, 2026-12-14); the design's section 4

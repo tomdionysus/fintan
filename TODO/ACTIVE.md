@@ -32,15 +32,20 @@ Next, in order:
    - 5c, `Indexes`, the index service over one register space: done (COMPLETED).
      `fintan/index/indexes.h`: create, drop, list, schema, and search through readers
      held within a bound; one shard per index so far.
-   - 5d, now: writers on demand, through the service: the lease taken when the host hands
-     an index changes and released after an idle period with nothing pending, or a lease
-     the host supplies (the mail host's); flushes and merges run by a `tick(now)` the
-     host's root calls from its own timer (the library names no thread and no clock);
-     catch-up from the host's document source (design 6, `changes_since`) when a writer
-     opens. Also: a writer whose index was dropped must not commit it back. A drop
-     removes the registers, but a writer still running elsewhere commits a manifest
-     after it. Its commit should check the record, or `drop` should take the lease first.
-     Until then, the next `create` clears what such a writer left.
+   - 5d, now (uncommitted, never built): writers on demand in `Indexes`. New port
+     `fintan/index/source.h` (`DocumentSource::changes_since(index, cursor, limit)`,
+     `Change`, `Changes`). `Indexes` now takes `store::Leases&` and `DocumentSource&`;
+     `IndexesBounds` gained flush, merge, idle_ms, batch and pulls; new `changed(name)`,
+     `tick(now_ms)` returning a `TickReport` (unavailable indexes, refused documents),
+     `committed(name)` (the standing cursor, the host's acknowledgement), `writers()`.
+     Header written; `indexes.cpp` and its tests next. Tests planned (fake cluster and a
+     fake source): writes a changed index from its source and flushes when due; releases
+     an idle writer's lease; catches up from the standing cursor on another node; leaves
+     an index to the node holding its lease; a dropped index's writer stops, and the next
+     tick commits nothing back (closes 5c's open item: each tick checks the record before
+     a flush); refused documents reported and passed; Unavailable reported and retried;
+     a lost lease lets the writer go. The 5c tests construct `Indexes` with the new ports.
+     Then red on a stub, green, the full suite (170 before), and the docs.
 
 3. Then the rest of section 8: library steps 5 to 7, server steps 8 to 11 (step 8 builds
    `fintand`'s root, which wires Dagda's adapter).
@@ -69,6 +74,15 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Writers pull (2026-12-14). The host says an index changed (`Indexes::changed`), and a
+  tick pulls `changes_since` from the writer's cursor, rather than the host pushing
+  documents: a writer opening on any node must catch up from the standing manifest's
+  cursor in any case, so one path serves both, and the cursor a flush commits always
+  matches the changes it carries. The host's acknowledgement is that cursor
+  (`Indexes::committed`). A document the schema refuses is passed and reported in the
+  tick's report, so one bad document cannot stall an index. A host with its own lease
+  gives it through `store::Leases`.
 
 - The index service (2026-12-14). An index's record at `/index/{name}` holds the schema's
   own sealed bytes (`fintan/schema/codec.h`) and nothing more: the codec's magic and

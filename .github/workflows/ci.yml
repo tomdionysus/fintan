@@ -1,0 +1,125 @@
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# tools/ci.sh's steps on Debian 13, as the nodes have it: the header and format check; the release build, the whole
+# suite and the installed package's consumer on x86-64 and on arm64; coverage; and, for a release only, ASan with UBSan
+# and TSan. Dannan and Dagda come from their public repositories at the pinned tags. The gates of record run on the
+# build cluster.
+name: CI
+
+# Push to develop and main only (a feature branch's gate runs on the cluster), and never for notes alone. A newer
+# push to the same ref cancels the run before it. Sanitizers run once per release, on the push to main that cuts it.
+on:
+  push:
+    branches: [develop, main]
+    paths-ignore: ["TODO/**", "**/*.md"]
+  pull_request:
+    paths-ignore: ["TODO/**", "**/*.md"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Nothing by default; each job names the least it needs.
+permissions: {}
+
+jobs:
+  linux:
+    name: ${{ matrix.step }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { step: check, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: x86-64, runner: ubuntu-24.04 }
+          - { step: release, arch: arm64, runner: ubuntu-24.04-arm }
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ clang clang-format cmake ninja-build git ca-certificates openssl \
+            curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: ${{ matrix.step }}
+        run: tools/ci.sh ${{ matrix.step }}
+
+  # ASan with UBSan, and TSan: a release's, once, on the push to main that cuts it.
+  sanitizers:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: ${{ matrix.step }} (x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [asan, tsan]
+    container:
+      image: debian:trixie
+      # LeakSanitizer needs ptrace to stop the process's threads.
+      options: --cap-add SYS_PTRACE --security-opt seccomp=unconfined
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ clang cmake ninja-build git ca-certificates openssl \
+            curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
+            libclang-rt-19-dev llvm  # clang's sanitizer runtimes, for TSan; llvm-symbolizer, so a report names its frames
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: ${{ matrix.step }}
+        run: tools/ci.sh ${{ matrix.step }}
+
+  # Measured over the library's code; informational (codecov.yml).
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build git ca-certificates openssl \
+            curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
+            gnupg  # Codecov's uploader verifies its own signature
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build and test
+        run: tools/ci.sh coverage
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          files: build-ci/coverage.info
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: true

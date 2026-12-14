@@ -2,39 +2,35 @@
 
 ## Resume here
 
-Fintan, "The Full-Text Index", is a library and a server with no code yet. The design is
-`TODO/2026-12-14-design.md`; the record is `TODO/COMPLETED.md`; the session's directives
-are `CLAUDE.md` (local) and `CLAUDE.local.md`; `LLMS.yaml` maps the project for readers
-outside it. Next, in order:
+Fintan, "The Full-Text Index", is a library and a server. Step 1, the scaffold, is done
+(record: `TODO/COMPLETED.md`): both targets build, `fintan_tests` holds the version test,
+the IoC check and the dependency check, and the installed package is proven by a host in
+`test/package/`. The design is `TODO/2026-12-14-design.md`; `CONTRIBUTING.md` holds the
+rules; `LLMS.yaml` maps the project (re-run the checker, `build/llms-venv`, after changing
+it). Next, in order:
 
-1. Step 1, the scaffold, in the stack dialect (`/Users/tom/devroot/CLAUDE-STYLE-2026.md`,
-   its checklist): LICENSE, `.clang-format`; CMake with install and export
-   (`fintan::fintan`), the version header; two targets from the start, the library and
-   the server `fintand` (`tools/fintand.cpp`, `--version` only); `fintan_tests` with the
-   version test, the IoC check (`tools/fintand.cpp` the root) and the dependency check of
-   design 1 (the library includes only `fintan/`, `dannan/`, `dagda/` and the standard
-   library, never the server); `tools/ci.sh` and the hosted CI set from Dannan; README
-   (linking `LLMS.yaml`, and `LLMS.yaml` then naming README and CONTRIBUTING),
-   CONTRIBUTING. `docs/principles-and-laws.md` is written. `LLMS.yaml` passes the
-   LLMS.yaml checker (`build/llms-venv`, from `../LLMS.yaml/checker`); run it again
-   after changing the manifest. Anghammarad's scaffold (`../anghammarad`, commits 3645efe to 320420b) is the
-   same shape on the same pins and may be copied from; that tree is read only here.
-   In progress (2026-12-14): read Anghammarad's CMake, version header, IoC check,
-   version test, tools and `tools/ci.sh`; next read Dagda's install and export
-   (`dagda/CMakeLists.txt`, `dagda/cmake/dagdaConfig.cmake.in`) and its `package` step,
-   since Fintan, unlike Anghammarad, is an installed library; then write the scaffold,
-   gate it on the cluster (`tools/ci.sh release` under a claim), commit and push.
-2. Then the design's order of work (section 8): library steps 1 to 7, server steps 8
-   to 11.
+1. Design step 1 (section 8): the schema, the analysers (UAX #29 word segmentation, NFKC
+   case folding, stemming and n-grams as options) with the UCD tables generated at build
+   time from data files kept in the tree, and the in-memory reference index every later
+   format is tested against. Tests first, from UAX #29's and UAX #15's own test files.
+2. Before step 3: settle the two design checks below.
+3. Then the rest of section 8: library steps 2 to 7, server steps 8 to 11.
 
-Facts that shape the work (from Anghammarad's plan, 2026-12-14):
-- GitHub Actions is refused for billing across the stack; CI of record is
-  `tools/ci.sh <step>` on the build cluster. The workflows are still written.
+Open design checks (before step 3, manifests and the lease):
+- A stale writer's register can reappear after removal and pin its segments: the current
+  writer removes lower epochs whenever it sees one, not only at takeover.
+- Confirm with Dagda that a lease's epochs only increase across holders.
+
+The gate, as run for step 1: rsync the tree to a cluster machine under a claim, then
+Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
+install; build and run `test/package/`. `tools/ci.sh release` does the same with the stack
+built from its tags.
+
+Facts that shape the work:
+- GitHub Actions is refused for billing across the stack; CI of record is the cluster.
+  The workflows are still written.
 - Push names its branch (`git push origin develop`, `git push forge develop`), never a
-  wildcard.
-
-Waits on Tom:
-- Pushing: both remotes exist and are empty; nothing is pushed until Tom says push.
+  wildcard. Tom's standing order (2026-12-14): commit and push as the work needs.
 
 Who waits on Fintan:
 - Anghammarad, on steps 1 to 5, for its mail search (its plan's step 12). Its host
@@ -60,7 +56,7 @@ Owed to siblings (their trees, not edited from here):
   `fintan::fintan`, tagline "The Full-Text Index".
 - Its own repository (Tom, 2026-12-14), not a directory inside Anghammarad. Remotes:
   `origin` github.com/tomdionysus/fintan (private), `forge`
-  git.tomcully.com/tomdionysus/fintan (private, made by Ilmarinen), both empty.
+  git.tomcully.com/tomdionysus/fintan (private, made by Ilmarinen); `develop` is pushed to both.
 - Pins: build on what Anghammarad builds on, packaged Dannan 0.14.2 and Dagda 0.8.5, until a
   Dagda on Dannan 0.16 exists (the cut after Dagda 0.9.0, unscheduled; the coordinator,
   2026-12-14). Dagda 0.8.6 fixes `heads().caught_up` staying false after a heal; take it
@@ -69,3 +65,9 @@ Owed to siblings (their trees, not edited from here):
   compare-and-set is checked only on the writing node's view, so one winner across the
   cluster needs Dannan's `Registers::apply` or the epoch-per-register scheme of design 4;
   the collector frees objects registers stop naming with no provider of ours.
+- The library is installed and exported as Dannan and Dagda are (2026-12-14): a shared
+  library whose SONAME and package version are the whole version, found with
+  `find_package(fintan <x.y.z> CONFIG)`, because no release promises an ABI yet and a host
+  must not load another. `-DFINTAN_BUILD_SERVER=OFF` builds the library alone, for hosts.
+- The dependency check also confines Lugh's headers to a list of Lugh adapter files, empty
+  until the adapter is written, and keeps `lugh` out of the library's CMake (2026-12-14).

@@ -2,6 +2,31 @@
 
 The record, newest first.
 
+## 2026-12-14: step 1, the scaffold
+
+Both targets from the start, in the stack dialect, after Anghammarad's scaffold and
+Dagda's install and export:
+- CMake 3.24, C++20; options `FINTAN_BUILD_TESTING`, `FINTAN_BUILD_SERVER`,
+  `FINTAN_BUILD_FUZZING`, `FINTAN_WARNINGS_AS_ERRORS`; Dannan's `DANNAN_SANITIZE`.
+- The library `fintan::fintan`, shared, installed and exported (`fintanConfig.cmake`,
+  exact-version), with `fintan/version.h` generated and `fintan::library_version()`.
+- `fintand` (`tools/fintand.cpp`, the composition root), `--version` only.
+- `fintan_tests`: the version test (3), the IoC check (4, the root `tools/fintand.cpp`),
+  the dependency check (5: the library includes only `fintan/`, `dannan/`, `dagda/` and
+  the standard library; Lugh's headers only in its adapter; no `lugh` in the library's
+  CMake). The two checks share `fintan/test/source_tree.{h,cpp}`.
+- `test/package/`, a host of the installed package, run by `tools/ci.sh release`.
+- `tools/ci.sh` (`check`, `stack`, `release`, `asan`, `tsan`, `coverage`), the CI and
+  CodeQL workflows, Dependabot and Codecov settings; README (linking `LLMS.yaml`),
+  CONTRIBUTING and the Code of Conduct, and `LLMS.yaml` naming the two (checker passes).
+
+Gate: corvus-venus, arm64, clang 19, Release, warnings as errors, `-j2`, nice 19, packaged
+Dannan 0.14.2 and Dagda 0.8.5: 12 of 12 tests; `fintand 0.1.0 (Dannan 0.14.2, Dagda
+0.8.5)`; installed, and the package's host printed `consumer linked fintan 0.1.0`. A
+planted `fintan/planted.h` with `#include "lugh/client.h"` and `std::getenv` failed 3
+tests (both dependency checks and the IoC check), and 12 of 12 passed once it was gone.
+`tools/ci.sh check` passes.
+
 ## 2026-12-14: the repository
 
 Designed in Anghammarad's planning session and moved here at Tom's word, before any
@@ -14,5 +39,4 @@ terms, for the library and the server) and this record written; the design's sec
 brought into line with the stack (Dannan's HTTP and TLS, no Python in the tree, server
 steps 8 to 11 numbered); `fintand`'s authentication made a plugin, Lugh the main one, at
 Tom's word; `LLMS.yaml` passes the LLMS.yaml checker. Committed and pushed to both
-remotes at Tom's word. Nothing
-pushed.
+remotes at Tom's word.

@@ -55,6 +55,7 @@ Segment sample() {
   std::string words;
   for (int i = 99; i >= 0; --i) words += word(i) + " ";
   writer.add(Document{"d", 1, {{"words", words}}});
+  writer.add(Document{"e", 1, {{"title", std::string("...")}}});  // a value holding no term
   return Segment::open(writer.finish());
 }
 
@@ -125,11 +126,25 @@ TEST(SegmentTerms, KeywordColumnsHoldDistinctOrdinals) {
   EXPECT_EQ(segment.term(2, 1), "y");
 }
 
+TEST(SegmentTerms, HoldsSaysWhichFieldsADocumentGives) {
+  const Segment segment = sample();
+  EXPECT_TRUE(segment.holds(0, 0));
+  EXPECT_FALSE(segment.holds(1, 0));
+  EXPECT_TRUE(segment.holds(2, 0));
+  EXPECT_FALSE(segment.holds(4, 0));
+  EXPECT_TRUE(segment.holds(4, 1));
+  EXPECT_TRUE(segment.holds(1, 4));  // a value, though no term
+  EXPECT_EQ(segment.length(1, 4), 0u);
+  EXPECT_EQ(segment.statistics(1), (fintan::segment::FieldStatistics{1, 1}));
+  EXPECT_THROW(segment.holds(5, 0), std::invalid_argument);
+  EXPECT_THROW(segment.holds(0, 5), std::invalid_argument);
+}
+
 TEST(SegmentTerms, OtherFieldsHaveNoTerms) {
   const Segment segment = sample();
   EXPECT_THROW(segment.term_count(4), std::invalid_argument);
   EXPECT_THROW(segment.postings(4, "2"), std::invalid_argument);
   EXPECT_THROW(segment.walk(9, "", [](std::string_view, std::uint32_t) { return true; }), std::invalid_argument);
   EXPECT_THROW(segment.ordinals(0, 0), std::invalid_argument);
-  EXPECT_THROW(segment.ordinals(2, 4), std::invalid_argument);
+  EXPECT_THROW(segment.ordinals(2, 5), std::invalid_argument);
 }

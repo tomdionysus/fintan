@@ -28,43 +28,14 @@ namespace fintan::reference {
 enum class PutOutcome { kAdded, kReplaced, kStale };
 enum class RemoveOutcome { kRemoved, kAbsent, kStale };
 
-struct Hit {
-  std::string id;
-  double score = 0;
-  std::vector<query::SortValue> sort;  // the hit's value for each sort key, for a cursor
-};
-
-// A bucket's key is a number (a histogram's lower bound, a number or time term) or a keyword's term.
-struct Bucket {
-  query::SortValue key;
-  std::size_t count = 0;
-};
-
-// With count 0, the rest are 0.
-struct Stats {
-  std::size_t count = 0;
-  double min = 0;
-  double max = 0;
-  double sum = 0;
-  double avg = 0;
-};
-
-struct AggregationResult {
-  std::string name;
-  std::variant<std::vector<Bucket>, Stats> value;
-};
-
-struct Results {
-  std::size_t total = 0;  // every document that matched, not just those in the window
-  std::vector<Hit> hits;
-  std::vector<AggregationResult> aggregations;  // in the request's order
-};
-
-// BM25 as Lucene computes it (k1 1.2, b 0.75, the (k1 + 1) factor dropped), over exact statistics: N the documents
-// holding the field, n those holding the term, a field's length its count of positions. A keyword field has no length
-// normalisation.
-inline constexpr double kBm25K1 = 1.2;
-inline constexpr double kBm25B = 0.75;
+// The results, as every index gives them (fintan/query/search.h).
+using query::AggregationResult;
+using query::Bucket;
+using query::Hit;
+using query::kBm25B;
+using query::kBm25K1;
+using query::Results;
+using query::Stats;
 
 // The index every later format is tested against: everything in memory, plain and exact, no bound on size. Not for
 // production; the segments, merges and shards of later steps must answer as it does.

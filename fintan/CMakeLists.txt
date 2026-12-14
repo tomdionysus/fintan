@@ -31,6 +31,7 @@ add_library(fintan SHARED
   schema/schema.cpp
   segment/encoding.cpp
   segment/segment.cpp
+  segment/searcher.cpp
   segment/writer.cpp
   unicode/normalize.cpp
   unicode/ucd.cpp

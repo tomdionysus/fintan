@@ -31,8 +31,9 @@
 //                u8 stemming, u8 edge n-grams (0 none, 1 some), then for some varint min, varint max
 //   2 documents  varint count; per document in id order (bytewise): varint bytes shared with the last id, bytes the
 //                rest, varint version
-//   3 norms      per text and keyword field, in field order: per document a varint length (the number of positions
-//                holding a term; a keyword's, its values)
+//   3 norms      per text and keyword field, in field order: per document, for a text field varint its values (a
+//                value can hold no term), then varint its length (the number of positions holding a term; a
+//                keyword's, its values)
 //   4 columns    per number, time and keyword field, in field order: per document a varint count, then the values
 //                ascending (number: f64 each; time: zigzag the first, varint each difference; keyword: its distinct
 //                ordinals in the field's term order, varint the first, varint each difference, at least 1)
@@ -114,6 +115,10 @@ class Segment {
   std::uint32_t length(std::size_t field, std::uint32_t document) const;
   FieldStatistics statistics(std::size_t field) const;
 
+  // Whether a document gives the field any value (Elasticsearch's exists). Throws std::invalid_argument for a field
+  // or document out of range.
+  bool holds(std::size_t field, std::uint32_t document) const;
+
   // A number or time field's values in a document, ascending (time in milliseconds). Throws std::invalid_argument
   // for another field's number or one out of range.
   const std::vector<double>& values(std::size_t field, std::uint32_t document) const;
@@ -146,6 +151,7 @@ class Segment {
   std::vector<std::uint64_t> _versions;
   std::vector<std::vector<std::uint32_t>> _lengths;                         // by field number; empty for other types
   std::vector<FieldStatistics> _statistics;                                 // by field number
+  std::vector<std::vector<bool>> _held;                                     // by field number, then document
   std::vector<std::vector<std::vector<double>>> _values;                    // by field number, then document
   std::vector<std::vector<std::pair<std::size_t, schema::Value>>> _stored;  // by document: field number, value
 

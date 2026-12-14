@@ -69,7 +69,8 @@ struct DateHistogramAggregation {
   std::int64_t interval_milliseconds = 86400000;
 };
 
-// Count, least, greatest, sum and mean of every value the matching documents give.
+// Count, least, greatest, sum and mean of every value the matching documents give, summed in id order and each
+// document's values ascending (Lucene's doc values order), so every index gives the same sum to the bit.
 struct StatsAggregation {
   std::string field;
 };
@@ -89,5 +90,43 @@ struct Request {
   std::optional<Cursor> search_after;
   std::vector<Aggregation> aggregations;
 };
+
+struct Hit {
+  std::string id;
+  double score = 0;
+  std::vector<SortValue> sort;  // the hit's value for each sort key, for a cursor
+};
+
+// A bucket's key is a number (a histogram's lower bound, a number or time term) or a keyword's term.
+struct Bucket {
+  SortValue key;
+  std::size_t count = 0;
+};
+
+// With count 0, the rest are 0.
+struct Stats {
+  std::size_t count = 0;
+  double min = 0;
+  double max = 0;
+  double sum = 0;
+  double avg = 0;
+};
+
+struct AggregationResult {
+  std::string name;
+  std::variant<std::vector<Bucket>, Stats> value;
+};
+
+struct Results {
+  std::size_t total = 0;  // every document that matched, not just those in the window
+  std::vector<Hit> hits;
+  std::vector<AggregationResult> aggregations;  // in the request's order
+};
+
+// BM25 as Lucene computes it (k1 1.2, b 0.75, the (k1 + 1) factor dropped), over exact statistics: N the documents
+// holding the field, n those holding the term, a field's length its count of positions. A keyword field has no length
+// normalisation.
+inline constexpr double kBm25K1 = 1.2;
+inline constexpr double kBm25B = 0.75;
 
 }  // namespace fintan::query

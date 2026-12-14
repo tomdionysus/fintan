@@ -163,9 +163,13 @@ std::string SegmentWriter::finish() const {
   for (std::size_t f = 0; f < fields.size(); ++f) {
     if (fields[f].type != FieldType::kText && fields[f].type != FieldType::kKeyword) continue;
     for (const auto& [id, document] : _documents) {
-      std::uint32_t length = 0;
-      for (const auto& [name, value] : document.values)
-        if (name == fields[f].name) length += value_length(fields[f], value);
+      std::uint32_t count = 0, length = 0;
+      for (const auto& [name, value] : document.values) {
+        if (name != fields[f].name) continue;
+        count += 1;
+        length += value_length(fields[f], value);
+      }
+      if (fields[f].type == FieldType::kText) body.varint(count);
       body.varint(length);
     }
   }

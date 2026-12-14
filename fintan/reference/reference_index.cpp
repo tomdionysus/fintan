@@ -345,13 +345,14 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
       throw std::invalid_argument("aggregation " + aggregation.name + " cannot take field " + field->name + " of its type");
     return field;
   };
-  // A document's numeric values for a number or time field.
+  // A document's numeric values for a number or time field, ascending (so stats sum them in Lucene's order).
   const auto numbers = [&](const Entry& entry, const schema::Field& field) {
     std::vector<double> out;
     for (const auto& [name, held] : entry.document.values) {
       if (name != field.name) continue;
       out.push_back(std::holds_alternative<double>(held) ? std::get<double>(held) : static_cast<double>(std::get<schema::Time>(held).milliseconds));
     }
+    std::sort(out.begin(), out.end());
     return out;
   };
   // Buckets of a fixed interval, keyed by floor(value / interval), from the least key held to the greatest.

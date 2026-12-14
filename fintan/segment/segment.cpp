@@ -167,10 +167,15 @@ Segment Segment::open(std::string bytes) {
   in = ByteReader(sections[2]);
   out._lengths.resize(field_count);
   out._statistics.resize(field_count);
+  out._held.assign(field_count, std::vector<bool>(documents, false));
   for (std::size_t f = 0; f < field_count; ++f) {
     if (!scored(out._fields[f])) continue;
+    const bool text = out._fields[f].type == FieldType::kText;
     for (std::size_t d = 0; d < documents; ++d) {
+      const std::size_t count = text ? in.count(std::numeric_limits<std::uint32_t>::max()) : 0;
       const auto length = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
+      if (text && count == 0 && length > 0) throw FormatError("segment: a length without a value");
+      out._held[f][d] = text ? count > 0 : length > 0;
       out._lengths[f].push_back(length);
       if (length > 0) {
         out._statistics[f].documents += 1;
@@ -188,6 +193,7 @@ Segment Segment::open(std::string bytes) {
       out._ordinals[f].resize(documents);
       for (std::size_t d = 0; d < documents; ++d) {
         const std::size_t count = in.count(in.remaining());
+        if ((count > 0) != out._held[f][d]) throw FormatError("segment: keyword ordinals disagree with the norms");
         for (std::size_t i = 0; i < count; ++i) {
           auto& ordinals = out._ordinals[f][d];
           const std::uint64_t step = in.count(std::numeric_limits<std::uint32_t>::max());
@@ -215,6 +221,7 @@ Segment Segment::open(std::string bytes) {
         if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
         values.push_back(value);
       }
+      out._held[f][d] = !values.empty();
     }
   }
   in.expect_done();
@@ -283,6 +290,12 @@ std::optional<std::uint32_t> Segment::find(std::string_view id) const {
   const auto found = std::lower_bound(_ids.begin(), _ids.end(), id);
   if (found == _ids.end() || *found != id) return std::nullopt;
   return static_cast<std::uint32_t>(found - _ids.begin());
+}
+
+bool Segment::holds(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || document >= _ids.size())
+    throw std::invalid_argument("segment: no field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _held[field][document];
 }
 
 std::uint32_t Segment::length(std::size_t field, std::uint32_t document) const {

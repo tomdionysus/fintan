@@ -28,9 +28,17 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
   an index's keys, `changes_since` lists the whole log each call, a delete of a missing
   document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and
   the store is single-threaded.
-- Then the root in `tools/fintand.cpp` (read Dannan's
-  frames and Anghammarad's root for how a host builds its node and Dagda context), each red
-  then green. Forwarding writes to the owner may wait for step 9 or 11; step 8 writes on the
+- Next, part 8c, the root in `tools/fintand.cpp`, modelled on Anghammarad's
+  `~/devroot/anghammarad/tools/anghammarad_node.cpp` (read lines 1 to 140 so far): Dannan's
+  `supervise::ProgramSpec` (name, prefix, version, default_config, settings, configure),
+  `spec.prepare` making `dagda::Node(built.context(), options, dagda::Node::OpenLater{})`,
+  `serve` making components and `program.on_stop` stopping them in reverse; read the rest of
+  that file (how it opens the store and runs) and `anghammarad/node/settings.cpp` (`store_options`).
+  fintand's root then wires Fintan's Dagda adapters (`fintan/store/dagda_store.h`) over the
+  spaces `fintand.indexes` and `fintand.documents` and a lease scope for owners,
+  `OwnerLeases`, `Indexes`, `DocumentStore` (Changed to `Indexes::changed`, Decode from the
+  schema; the JSON decode may be step 9's) and a tick timer every 100 to 250 ms. No HTTP yet
+  (step 9). Test: the IoC check, and a start-and-stop smoke run on the cluster. Forwarding writes to the owner may wait for step 9 or 11; step 8 writes on the
   owner.
 - Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
   settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).

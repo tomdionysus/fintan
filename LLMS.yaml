@@ -50,7 +50,14 @@ project:
       - Organisations that want an Elasticsearch-compatible search server on their own machines.
   context:
     background: >-
-      Nothing is built yet: the design and the plan are in TODO/.
+      Under construction, in the order of the design's section 8. Built and
+      tested: the text analysis (Unicode segmentation and normalisation, the
+      English stemmer), the schema and the document, an in-memory reference
+      index every later format is tested against, the immutable segment format
+      and queries on one segment, the manifest and the writer lease, the
+      store's ports with Dagda's adapter, and one shard's writer and readers.
+      Not yet: the index service a host links, the host contract and fintand.
+      The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.
 

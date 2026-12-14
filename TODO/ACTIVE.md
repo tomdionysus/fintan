@@ -71,18 +71,12 @@ Next, in order:
      it to the writer's node, or the library must keep a notice until the index's writer
      has pulled; decide at step 8.
    - The wake cost over Dagda (Decisions).
-   Step 8 in progress: designing the server's document store and change log (design 9).
-   Read so far: Dagda's guides `registers.md`, `leases.md`, `objects.md` (in
-   `~/devroot/dagda/docs/guide/`). What they settle: registers merge by (stamp, node),
-   never by epoch, and a conditional write is checked on one node's view only, so an
-   index's log needs one sequencer under a lease, with its entries keyed by epoch as the
-   manifests are; sources as objects at `durable`, with a small register per document
-   naming them. The proposal to put to Tom: one owner per index under a Dagda lease,
-   which orders its writes (`_seq_no`, `_primary_term` its epoch); other nodes forward
-   writes to it over Dannan's frames (Dannan's `LLMS.yaml`, "Sessions, frames, lanes,
-   routes"); and `fintand` gives the library its own `store::Leases`, every shard's
-   lease name answered by the index owner's lease, so the writer is always on the node
-   its changes arrive at (which settles `changed` and the wake cost).
+   Step 8 in progress: designing the server's document store and change log (design 9),
+   on Tom's answers (Decisions, "fintand's writes"). Read so far: Dagda's guides
+   `registers.md`, `leases.md`, `objects.md` (`~/devroot/dagda/docs/guide/`). Next: write
+   the store's design into design 9 (keys, the log keyed by epoch, sources as `durable`
+   objects, compaction against `committed`, the cursor of walk then tail), then the
+   owner-backed `store::Leases`, then the root, each red then green.
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
@@ -108,6 +102,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- fintand's writes (Tom, 2026-12-14). One owner per index, under a Dagda lease, orders its
+  writes: `_seq_no` is its log position, `_primary_term` the lease's epoch, and
+  `if_seq_no` is checked by the owner. Other nodes forward writes to it over Dannan's
+  frames, as Elasticsearch routes to a primary. Dagda's registers merge by (stamp, node)
+  and check conditions on one node's view, so nothing else gives one order; the log's
+  entries are keyed by epoch, as the manifests are, so a stale owner's late write is
+  ignored. `fintand` gives the library its own `store::Leases`, every shard lease of an
+  index answered by the index owner's lease, as the mail host does: the Fintan writer runs
+  where the index's writes arrive, so `changed` is always local and a wake takes no lease
+  of its own. An index's writes are bounded by one node; per-shard owners wait for a need.
 
 - The wake cost over Dagda waits for the server (Tom, 2026-12-14). Waking an idle index to
   write costs about 225 ms of serial Dagda calls (lease 83 ms, segment 39 ms, manifest

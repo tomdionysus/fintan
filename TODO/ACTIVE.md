@@ -39,19 +39,17 @@ Next, in order:
      committing one manifest under its lease and removing every other register of the
      shard) and `ShardReader` (`refresh`, `search`). The differential gates' parts are
      shared in `fintan/test/differential.h`.
-   - 3d, in progress (nothing written yet). Found so far: Dagda's blocking calls are in
-     `/Users/tom/devroot/dagda/dagda/context.h`: Objects (about lines 314 to 337),
-     Leases (479 to 526), Registers (775 to 863), and Heads::watch (613) for the
-     notices. Every blocking form must not run on an io context thread. `libdagda-dev`
-     installs the in-process cluster fixture: `/usr/include/dagda/test/fixtures/cluster.h`,
-     `dagda::test::Cluster` (`add(name, ClusterNodeOptions)`, `start_all()`, `converged()`,
-     `node.api()` the `dagda::Context`, `node.stop()` and `start()`; options `time` for a
-     stepped TimeSource, `heads` on by default). Its use: Dagda's `dagda/test/context_test.cpp`
-     from line 420. Then:
-     Dagda's adapter (`fintan/store/dagda_store.h`, over `dagda::Context`, listed in
-     the IoC check, run through the store contract), then on Dagda's in-process three-node
-     fixture with stepped time: writer loss
-     mid-flush, a stale writer's commit ignored, a node rejoining with old manifests.
+   - 3d, in progress. Done: Dagda's adapter (`fintan/store/dagda_store.h`: DagdaObjects,
+     DagdaRegisters, DagdaLeases over `dagda::Context`, in the IoC check, through the store
+     contract on Dagda's installed fixture `dagda/test/fixtures/cluster.h`,
+     `dagda::test::Cluster`; test `fintan/test/store_dagda_test.cpp`). Next, in a new test
+     file over the same fixture, three nodes, a ShardWriter and ShardReaders on the adapter:
+     (1) writer loss mid-flush, a successor taking over and the reader agreeing with the
+     reference; (2) a stale writer's commit ignored (lease taken over with
+     `api().leases().take_over`); (3) a node stopped, the shard moving on, the node started
+     again with old manifests and refreshing to the new one. Dagda's use of the fixture:
+     `dagda/test/context_test.cpp` from line 420. Then the root wires the adapter
+     (`tools/fintand.cpp`).
 3. Then the rest of section 8: library steps 4 to 7, server steps 8 to 11.
 
 Design checks before step 3: both settled (Decisions, 2026-12-14); the design's section 4
@@ -81,6 +79,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Dagda's adapter (2026-12-14). A writer's lease stands only while no later lease stands
+  over it, this node's own included: Dagda's keeper lets any lease of the node's stand while
+  the node holds the record, and a writer restarted on the same node must fence its old self.
+  Object ids are the SHA-256 in hex, so they read in manifests and logs. A register read on a
+  space nothing has decoded yet reads its converged head first, rather than answering
+  Unavailable for an empty shard. The adapter takes its extent size from the root rather than
+  asking Dagda, which does not offer it through the Context.
 
 - The shard writer (2026-12-14) keeps removed documents' versions only while it runs, so
   after a restart an older put of a removed id is taken. Elasticsearch also forgets delete

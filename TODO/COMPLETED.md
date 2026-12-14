@@ -2,6 +2,14 @@
 
 The record, newest first.
 
+## 2026-12-14: Dagda's adapter for the store's ports (3d, first part)
+
+`fintan/store/dagda_store.h` and `.cpp`: DagdaObjects, DagdaRegisters (notices posted to an
+injected executor, none after unwatch returns) and DagdaLeases (scope `fintan`), and the
+lease conversions. Run through the store contract on a three-node in-process Dagda cluster.
+The contract now counts its notices atomically. Seen red 3 of 3 on stubs; green 7 of 7 for
+`StoreDagda*:StoreFake*`, then the full suite 140 of 140 on corvus-saturn.
+
 ## 2026-12-14: step 3, part 3c, one shard: its writer and reader
 
 `fintan/index/shard.h`. `ShardWriter` takes the store's ports, a lease already held and

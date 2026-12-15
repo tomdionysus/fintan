@@ -2,6 +2,24 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9b, mappings in Elasticsearch's words
+
+- `server/mapping.h`: `Mapping` and `MappedField` keep what was put (types, analyzer,
+  normalizer, ignore_above, store, multi-fields, dynamic); `fields_of` derives the schema.
+  `parse_mapping` refuses with `mapper_parsing_exception` whatever the library cannot keep
+  (other types, `index`/`doc_values: false`, analysers other than standard, simple,
+  whitespace and english, normalizers other than lowercase, date formats other than the
+  default, `runtime`, other root parameters). `to_json` writes it back; `merge` refuses a
+  changed field with `illegal_argument_exception`; `encode_mapping`/`decode_mapping` keep it
+  in its order.
+- `decode_source`, the write path: values read by type (integers truncate, strings coerce,
+  booleans and dates as Elasticsearch reads them), keywords past ignore_above or the term
+  bound left out, refusals as `document_parsing_exception`, `strict_dynamic_mapping_exception`
+  under strict, dynamic mapping's new fields in `added`. `read_source`, the read path, is
+  lenient. `parse_date` reads strict_date_optional_time.
+- Tests first, red against stubs, then green: nine `ServerMapping` tests. Full suite on
+  corvus-venus: 228 of 228 passed (2 disabled).
+
 ## 2026-12-15: step 9, part 9a, an index's schema grows
 
 - `Indexes::evolve(name, fields)`: the whole field list, as an Elasticsearch mapping update

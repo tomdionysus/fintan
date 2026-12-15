@@ -30,6 +30,7 @@ add_executable(fintan_tests
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_document_store_test.cpp
+  server_mapping_test.cpp
   server_owner_leases_test.cpp
   server_settings_test.cpp
   store_dagda_test.cpp

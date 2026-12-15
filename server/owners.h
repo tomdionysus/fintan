@@ -7,10 +7,12 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "server/api_request.h"
 
@@ -25,6 +27,14 @@ struct OwnerAnswer {
   std::string why;
 };
 
+// A node of the cluster heard of lately. Its record holds no name.
+struct ClusterNode {
+  std::string id;
+  std::string host;
+  std::uint16_t port = 0;
+  bool here = false;  // this node
+};
+
 class Owners {
  public:
   using Done = std::function<void(OwnerAnswer)>;
@@ -34,6 +44,8 @@ class Owners {
   virtual std::optional<std::string> elsewhere(std::string_view index) = 0;
   // Has `node` answer the request as one forwarded. `done` is called once, in time, whatever becomes of the node.
   virtual void ask(const std::string& node, const ApiRequest& request, Done done) = 0;
+  // The cluster's active nodes, this one first.
+  virtual std::vector<ClusterNode> nodes() = 0;
 };
 
 }  // namespace fintan::server

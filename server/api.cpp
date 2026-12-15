@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <charconv>
 #include <exception>
-#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -20,6 +19,7 @@
 #include <utility>
 
 #include "fintan/schema/schema.h"
+#include "fintan/segment/encoding.h"
 #include "fintan/version.h"
 #include "server/merge.h"
 #include "server/search.h"
@@ -141,11 +141,14 @@ std::optional<std::string> param(const ApiRequest& request, const std::string& n
   return out;
 }
 
+// A waiting health request reads every index it asks of, so it is looked at no more often than this.
+constexpr std::int64_t kHealthEveryMs = 500;
+
 // The query parameters every endpoint takes.
 constexpr std::string_view kAnyRequest[] = {"pretty", "human", "error_trace"};
 
 // Refuses a query parameter the endpoint does not take, as Elasticsearch does.
-void allow(const ApiRequest& request, std::initializer_list<std::string_view> names) {
+void allow(const ApiRequest& request, const std::vector<std::string_view>& names) {
   for (const auto& [name, value] : request.query) {
     if (std::find(std::begin(kAnyRequest), std::end(kAnyRequest), name) != std::end(kAnyRequest)) continue;
     if (std::find(names.begin(), names.end(), name) != names.end()) continue;
@@ -350,6 +353,7 @@ json::value search_body(const ApiRequest& request) {
 void Api::handle(const ApiRequest& request, Respond respond) {
   const Respond answer_with = request.method == Verb::head ? Respond([respond](ApiReply reply) {
     reply.body.reset();
+    reply.text.reset();
     respond(std::move(reply));
   })
                                                            : respond;
@@ -378,7 +382,28 @@ void Api::tick(std::int64_t now_ms) {
       ++at;
     }
   }
+  std::vector<std::pair<Respond, ApiReply>> told;
+  for (auto at = _health_waits.begin(); at != _health_waits.end();) {
+    if (!at->deadline) at->deadline = now_ms + at->ask.timeout_ms;
+    const auto last = now_ms >= *at->deadline;
+    std::optional<ApiReply> reply;
+    if (last || now_ms >= at->next) {
+      at->next = now_ms + kHealthEveryMs;
+      try {
+        reply = health(at->ask, last);
+      } catch (const std::exception&) {
+        if (last) reply = failure_reply(classify());
+      }
+    }
+    if (reply) {
+      told.emplace_back(std::move(at->respond), std::move(*reply));
+      at = _health_waits.erase(at);
+    } else {
+      ++at;
+    }
+  }
   for (auto& wait : done) wait.respond(std::move(wait.reply));
+  for (auto& [respond, reply] : told) respond(std::move(reply));
 }
 
 void Api::route(const ApiRequest& request, const Respond& respond) {
@@ -431,6 +456,13 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
       refresh(request, names, respond);
       return;
     }
+  } else if (segments[0] == "_cluster") {
+    if (method == Verb::get && (segments.size() == 2 || segments.size() == 3) && segments[1] == "health") {
+      health_request(request, respond);
+      return;
+    }
+  } else if (segments[0] == "_cat") {
+    if (method == Verb::get && cat_request(request, respond)) return;
   } else if (segments[0] == "_security") {
     if (security_request(request, respond)) return;
   } else if (!segments[0].starts_with('_')) {
@@ -1056,13 +1088,14 @@ void Api::search_request(const ApiRequest& request, std::string_view names, std:
   respond(answer(Status::ok, count(request.access, target, body)));
 }
 
-std::vector<std::string> Api::resolve(const Access& access, const Target& target) {
+std::vector<std::string> Api::expanded(const Target& target, const std::function<bool(const std::string&)>& visible,
+                                       const std::function<bool(const std::string&)>& outright) {
   std::set<std::string> found;
   std::optional<std::vector<std::string>> standing;
   const auto expand = [&](std::string_view pattern) {
     if (!standing) {
       standing = target.expand ? _indexes.list() : std::vector<std::string>();
-      std::erase_if(*standing, [&](const std::string& name) { return !access.may(Privilege::read, name); });
+      std::erase_if(*standing, [&](const std::string& name) { return !visible(name); });
     }
     auto any = false;
     for (const auto& name : *standing)
@@ -1079,17 +1112,394 @@ std::vector<std::string> Api::resolve(const Access& access, const Target& target
     } else if (is_pattern(name)) {
       expand(name == "_all" ? "*" : name);
     } else {
-      require(access, Privilege::read, name);
-      const std::string index(name);
-      check_name(index);
-      if (_indexes.schema(index))
-        found.insert(index);
-      else if (!target.ignore_unavailable)
-        throw index_missing(index);
+      std::string index(name);
+      if (outright(index)) found.insert(std::move(index));
     }
   }
   if (found.empty() && !target.allow_no_indices) throw index_missing(target.names.empty() ? "_all" : target.names.front());
   return {found.begin(), found.end()};
+}
+
+std::vector<std::string> Api::resolve(const Access& access, const Target& target) {
+  return expanded(
+      target, [&](const std::string& name) { return access.may(Privilege::read, name); },
+      [&](const std::string& name) {
+        require(access, Privilege::read, name);
+        check_name(name);
+        if (_indexes.schema(name)) return true;
+        if (!target.ignore_unavailable) throw index_missing(name);
+        return false;
+      });
+}
+
+std::vector<Api::Seen> Api::look(const Access& access, const Target& target, std::vector<std::string>& missing) {
+  // Whether the index stands, and its status if that can be read.
+  const auto read = [&](const std::string& name) -> std::pair<bool, std::optional<index::IndexStatus>> {
+    try {
+      auto status = _indexes.status(name);
+      const auto stands = status.has_value();
+      return {stands, std::move(status)};
+    } catch (const store::Unavailable&) {
+    } catch (const segment::FormatError&) {
+    }
+    return {true, std::nullopt};
+  };
+  const auto names = expanded(
+      target, [&](const std::string& name) { return access.may_see(name); },
+      [&](const std::string& name) {
+        require_sight(access, name);
+        check_name(name);
+        const auto stands = read(name).first;
+        if (!stands) missing.push_back(name);
+        return stands;
+      });
+  std::vector<Seen> out;
+  for (const auto& name : names)
+    if (auto [stands, status] = read(name); stands) out.push_back({.name = name, .status = std::move(status)});
+  return out;
+}
+
+namespace {
+
+constexpr std::int64_t kLongestWaitMs = 24LL * 60 * 60 * 1000;
+
+// A time as Elasticsearch writes one, "30s": a count and its unit, or 0 or -1 alone; never past kLongestWaitMs, as -1 is.
+std::int64_t millis_of(const std::string& text, std::string_view name) {
+  if (text == "0") return 0;
+  if (text == "-1") return kLongestWaitMs;
+  const auto end = std::min(text.find_first_not_of("0123456789"), text.size());
+  const auto count = digits(std::string_view(text).substr(0, end));
+  const auto unit = std::string_view(text).substr(end);
+  for (const auto& [known, each] : {std::pair{"ms", 1LL}, {"s", 1000LL}, {"m", 60000LL}, {"h", 3600000LL}, {"d", 86400000LL}})
+    if (count && unit == known) return *count > static_cast<std::uint64_t>(kLongestWaitMs / each) ? kLongestWaitMs : static_cast<std::int64_t>(*count) * each;
+  throw std::invalid_argument("failed to parse setting [" + std::string(name) + "] with value [" + text + "] as a time value: unit is missing or unrecognized");
+}
+
+// wait_for_nodes: 3, >=3, <=3, >3, <3, or ge(3), le(3), gt(3), lt(3).
+std::function<bool(std::size_t)> nodes_wanted(const std::string& text) {
+  using Will = bool (*)(std::size_t, std::uint64_t);
+  struct Form {
+    std::string_view before, after;
+    Will will;
+  };
+  constexpr Will ge = [](std::size_t have, std::uint64_t want) { return have >= want; };
+  constexpr Will le = [](std::size_t have, std::uint64_t want) { return have <= want; };
+  constexpr Will gt = [](std::size_t have, std::uint64_t want) { return have > want; };
+  constexpr Will lt = [](std::size_t have, std::uint64_t want) { return have < want; };
+  constexpr Will eq = [](std::size_t have, std::uint64_t want) { return have == want; };
+  for (const auto& form : {Form{">=", "", ge}, Form{"<=", "", le}, Form{">", "", gt}, Form{"<", "", lt}, Form{"ge(", ")", ge}, Form{"le(", ")", le},
+                           Form{"gt(", ")", gt}, Form{"lt(", ")", lt}, Form{"", "", eq}}) {
+    if (text.size() < form.before.size() + form.after.size() || !text.starts_with(form.before) || !text.ends_with(form.after)) continue;
+    const auto want = digits(std::string_view(text).substr(form.before.size(), text.size() - form.before.size() - form.after.size()));
+    if (want) return [will = form.will, want = *want](std::size_t have) { return will(have, want); };
+  }
+  throw std::invalid_argument("Failed to parse value [" + text + "] of [wait_for_nodes]: a count, with >=, <=, > or < before it or none");
+}
+
+std::string_view colour(bool red) { return red ? "red" : "green"; }
+
+// Shards as _cluster/health counts them; an unreadable index, whose shards are not known, as one unassigned.
+struct ShardCount {
+  std::size_t active = 0;
+  std::size_t unassigned = 0;
+
+  // Tenths of a percent.
+  std::size_t active_permille() const { return active + unassigned == 0 ? 1000 : active * 1000 / (active + unassigned); }
+};
+
+json::object shard_fields(std::string_view status, std::size_t active, std::size_t unassigned) {
+  return json::object{{"status", status},         {"active_primary_shards", num(active)}, {"active_shards", num(active)}, {"relocating_shards", 0},
+                      {"initializing_shards", 0}, {"unassigned_shards", num(unassigned)}};
+}
+
+}  // namespace
+
+void Api::health_request(const ApiRequest& request, const Respond& respond) {
+  allow(request, {"level", "timeout", "wait_for_status", "wait_for_nodes", "wait_for_active_shards", "wait_for_events", "wait_for_no_relocating_shards",
+                  "wait_for_no_initializing_shards", "expand_wildcards", "local", "master_timeout"});
+  HealthAsk ask;
+  ask.access = request.access;
+  if (request.segments.size() == 3) ask.target.names = names_in(request.segments[2]);
+  if (const auto states = param(request, "expand_wildcards")) ask.target.expand = expands(names_in(*states));
+  ask.level = param(request, "level").value_or("cluster");
+  if (ask.level != "cluster" && ask.level != "indices" && ask.level != "shards")
+    throw std::invalid_argument("level parameter must be one of [cluster] or [indices] or [shards] but was [" + ask.level + "]");
+  if (const auto wanted = param(request, "wait_for_status")) {
+    if (*wanted != "green" && *wanted != "yellow" && *wanted != "red") throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
+    ask.green = *wanted != "red";
+  }
+  if (const auto wanted = param(request, "wait_for_nodes")) ask.nodes = nodes_wanted(*wanted);
+  if (const auto wanted = param(request, "wait_for_active_shards")) {
+    const auto count = digits(*wanted);
+    if (!count && *wanted != "all") throw std::invalid_argument("cannot parse ActiveShardCount[" + *wanted + "]");
+    ask.shards = static_cast<std::size_t>(count.value_or(0));
+    ask.green = ask.green || !count;
+  }
+  if (const auto given = param(request, "timeout")) ask.timeout_ms = millis_of(*given, "timeout");
+  if (auto reply = health(ask, ask.timeout_ms == 0))
+    respond(std::move(*reply));
+  else
+    _health_waits.push_back({.ask = std::move(ask), .respond = respond, .deadline = std::nullopt, .next = 0});
+}
+
+std::optional<ApiReply> Api::health(const HealthAsk& ask, bool last) {
+  const auto nodes = _owners.nodes().size();
+  auto met = !ask.nodes || ask.nodes(nodes);
+  if (!met && !last) return std::nullopt;
+  std::vector<std::string> missing;
+  const auto indexes = look(ask.access, ask.target, missing);
+  ShardCount shards;
+  auto red = !missing.empty();
+  json::object each;
+  for (const auto& [name, status] : indexes) {
+    red = red || !status;
+    const auto active = status ? status->shards.size() : 0;
+    const std::size_t unassigned = status ? 0 : 1;
+    shards.active += active;
+    shards.unassigned += unassigned;
+    if (ask.level == "cluster") continue;
+    auto entry = shard_fields(colour(!status), active, unassigned);
+    entry["number_of_shards"] = num(active + unassigned);
+    entry["number_of_replicas"] = 0;
+    if (ask.level == "shards") {
+      json::object own;
+      if (status)
+        for (const auto& shard : status->shards) {
+          auto fields = shard_fields("green", 1, 0);
+          fields.erase("active_primary_shards");
+          fields["primary_active"] = true;
+          own[std::to_string(shard.range.shard)] = std::move(fields);
+        }
+      entry["shards"] = std::move(own);
+    }
+    each[name] = std::move(entry);
+  }
+  met = met && missing.empty() && !(ask.green && red) && shards.active >= ask.shards;
+  if (!met && !last) return std::nullopt;
+  auto out = shard_fields(colour(red), shards.active, shards.unassigned);
+  out["cluster_name"] = _options.cluster_name;
+  out["timed_out"] = !met;
+  out["number_of_nodes"] = num(nodes);
+  out["number_of_data_nodes"] = num(nodes);
+  for (const auto* none : {"delayed_unassigned_shards", "number_of_pending_tasks", "number_of_in_flight_fetch", "task_max_waiting_in_queue_millis"})
+    out[none] = 0;
+  out["active_shards_percent_as_number"] = static_cast<double>(shards.active_permille()) / 10;
+  if (ask.level != "cluster") out["indices"] = std::move(each);
+  return answer(met ? Status::ok : Status::request_timeout, std::move(out));
+}
+
+namespace {
+
+// Each _cat table's columns, named as Elasticsearch names them; none for an endpoint fintand does not serve.
+std::optional<std::vector<CatColumn>> cat_table(std::string_view kind) {
+  using Kind = CatColumn::Kind;
+  const auto text = [](std::string name, std::vector<std::string> aliases, std::string description) {
+    return CatColumn{.name = std::move(name), .aliases = std::move(aliases), .description = std::move(description)};
+  };
+  const auto of = [&](Kind form, std::string name, std::vector<std::string> aliases, std::string description) {
+    auto out = text(std::move(name), std::move(aliases), std::move(description));
+    out.kind = form;
+    return out;
+  };
+  const auto hidden = [](CatColumn column) {
+    column.shown = false;
+    return column;
+  };
+  const auto epoch = of(Kind::number, "epoch", {"t", "time"}, "seconds since 1970-01-01 00:00:00");
+  const auto timestamp = text("timestamp", {"ts", "hms", "hhmmss"}, "time in HH:MM:SS");
+  if (kind == "health")
+    return std::vector{epoch,
+                       timestamp,
+                       text("cluster", {"cl"}, "cluster name"),
+                       text("status", {"st"}, "health status"),
+                       of(Kind::number, "node.total", {"nt", "nodeTotal"}, "total number of nodes"),
+                       of(Kind::number, "node.data", {"nd", "nodeData"}, "number of nodes that can store data"),
+                       of(Kind::number, "shards", {"sh", "shards.total", "shardsTotal"}, "total number of shards"),
+                       of(Kind::number, "pri", {"p", "shards.primary", "shardsPrimary"}, "number of primary shards"),
+                       of(Kind::number, "relo", {"r", "shards.relocating", "shardsRelocating"}, "number of relocating nodes"),
+                       of(Kind::number, "init", {"i", "shards.initializing", "shardsInitializing"}, "number of initializing nodes"),
+                       of(Kind::number, "unassign", {"u", "shards.unassigned", "shardsUnassigned"}, "number of unassigned shards"),
+                       of(Kind::number, "pending_tasks", {"pt", "pendingTasks"}, "number of pending tasks"),
+                       text("max_task_wait_time", {"mtwt", "maxTaskWaitTime"}, "wait time of longest task pending"),
+                       text("active_shards_percent", {"asp", "activeShardsPercent"}, "active number of shards in percent")};
+  if (kind == "indices")
+    return std::vector{text("health", {"h"}, "current health status"),
+                       text("status", {"s"}, "open/close status"),
+                       text("index", {"i", "idx"}, "index name"),
+                       text("uuid", {"id"}, "index uuid: which creation of the name it is"),
+                       of(Kind::number, "pri", {"p", "shards.primary", "shardsPrimary"}, "number of primary shards"),
+                       of(Kind::number, "rep", {"r", "shards.replica", "shardsReplica"}, "number of replica shards"),
+                       of(Kind::number, "docs.count", {"dc", "docsCount"}, "available docs"),
+                       of(Kind::number, "docs.deleted", {"dd", "docsDeleted"}, "deleted docs"),
+                       of(Kind::bytes, "store.size", {"ss", "storeSize"}, "store size of primaries & replicas"),
+                       of(Kind::bytes, "pri.store.size", {}, "store size of primaries"),
+                       of(Kind::bytes, "dataset.size", {}, "total size of dataset"),
+                       hidden(of(Kind::number, "segments.count", {"sc", "segmentsCount"}, "number of segments"))};
+  if (kind == "count") return std::vector{epoch, timestamp, of(Kind::number, "count", {"dc", "docs.count", "docsCount"}, "the document count")};
+  if (kind == "shards")
+    return std::vector{text("index", {"i", "idx"}, "index name"),
+                       of(Kind::number, "shard", {"s", "sh"}, "shard name"),
+                       text("prirep", {"p", "pr", "primaryOrReplica"}, "primary or replica"),
+                       text("state", {"st"}, "shard state"),
+                       of(Kind::number, "docs", {"d", "dc"}, "number of docs in shard"),
+                       of(Kind::bytes, "store", {"sto"}, "store size of shard"),
+                       of(Kind::bytes, "dataset", {}, "total size of dataset"),
+                       text("ip", {}, "ip of the node that writes it, when this one does"),
+                       hidden(text("id", {}, "id of the node that writes it, when this one does")),
+                       text("node", {"n"}, "name of the node that writes it, when this one does"),
+                       hidden(of(Kind::number, "segments.count", {"sc", "segmentsCount"}, "number of segments"))};
+  if (kind == "nodes")
+    return std::vector{hidden(text("id", {"nodeId"}, "unique node id")),
+                       text("ip", {"i"}, "ip address"),
+                       hidden(of(Kind::number, "port", {"po"}, "port other nodes reach it at")),
+                       text("node.role", {"r", "role", "nodeRole"}, "d:data node"),
+                       text("master", {"m"}, "*:current master; fintand has none"),
+                       text("name", {"n"}, "node name; another node's id")};
+  if (kind == "aliases")
+    return std::vector{text("alias", {"a"}, "alias name"),
+                       text("index", {"i", "idx"}, "index alias points to"),
+                       text("filter", {"f", "fi"}, "filter"),
+                       text("routing.index", {"ri", "routingIndex"}, "index routing"),
+                       text("routing.search", {"rs", "routingSearch"}, "search routing"),
+                       text("is_write_index", {"w", "isWriteIndex"}, "write index")};
+  return std::nullopt;
+}
+
+constexpr std::string_view kCatEndpoints =
+    "=^.^=\n/_cat/aliases\n/_cat/aliases/{alias}\n/_cat/count\n/_cat/count/{index}\n/_cat/health\n/_cat/indices\n/_cat/indices/{index}\n"
+    "/_cat/nodes\n/_cat/shards\n/_cat/shards/{index}\n";
+
+ApiReply text_answer(std::string text) { return ApiReply{.status = Status::ok, .body = std::nullopt, .text = std::move(text)}; }
+
+// The time of day, UTC.
+std::string clock_text(std::uint64_t seconds) {
+  std::string out;
+  for (const auto part : {seconds / 3600 % 24, seconds / 60 % 60, seconds % 60})
+    out += (out.empty() ? "" : ":") + std::string(part < 10 ? "0" : "") + std::to_string(part);
+  return out;
+}
+
+}  // namespace
+
+bool Api::cat_request(const ApiRequest& request, const Respond& respond) {
+  const auto& segments = request.segments;
+  if (segments.size() == 1) {
+    allow(request, {"help", "s"});
+    respond(text_answer(std::string(kCatEndpoints)));
+    return true;
+  }
+  const std::string_view kind = segments[1];
+  auto columns = cat_table(kind);
+  if (!columns || segments.size() > 3 || (segments.size() == 3 && (kind == "health" || kind == "nodes"))) return false;
+  std::vector<std::string_view> names{"v", "h", "s", "help", "bytes", "format", "time", "local", "master_timeout"};
+  if (kind == "health") names.push_back("ts");
+  if (kind == "nodes") names.insert(names.end(), {"full_id", "include_unloaded_segments"});
+  if (kind == "aliases") names.push_back("expand_wildcards");
+  if (kind == "indices") names.insert(names.end(), {"health", "pri", "expand_wildcards", "include_unloaded_segments"});
+  allow(request, names);
+  CatTable table{.columns = std::move(*columns), .rows = {}};
+  if (switch_of(request, "help")) {
+    respond(text_answer(cat_help(table)));
+    return true;
+  }
+  const auto format = param(request, "format").value_or(request.wants_json ? "json" : "text");
+  if (format != "text" && format != "json") throw std::invalid_argument("[format] is text or json in fintand, and not [" + format + "]");
+  if (kind == "health" && param(request, "ts") && !switch_of(request, "ts")) table.columns[0].shown = table.columns[1].shown = false;
+  const CatOptions options{.headings = switch_of(request, "v"),
+                           .columns = cat_columns(param(request, "h").value_or("")),
+                           .sort = cat_sort(param(request, "s").value_or("")),
+                           .bytes = param(request, "bytes").value_or("")};
+  table.rows = cat_rows(request, kind, segments.size() == 3 ? std::string_view(segments[2]) : std::string_view());
+  respond(format == "json" ? answer(Status::ok, cat_json(table, options)) : text_answer(cat_text(table, options)));
+  return true;
+}
+
+std::vector<std::vector<CatCell>> Api::cat_rows(const ApiRequest& request, std::string_view kind, std::string_view names) {
+  using Row = std::vector<CatCell>;
+  const auto count = [](std::size_t value) { return CatCell(static_cast<std::uint64_t>(value)); };
+  const auto zero = count(0);
+  const CatCell blank, dash = std::string("-");
+  const auto seconds = _wall.unix_ms() / 1000;
+  std::vector<Row> rows;
+  if (kind == "aliases") return rows;
+  if (kind == "nodes") {
+    for (const auto& node : _owners.nodes())
+      rows.push_back({switch_of(request, "full_id") ? node.id : node.id.substr(0, 4), node.host, std::uint64_t{node.port}, std::string("d"), dash,
+                      node.here ? _options.node_name : node.id});
+    return rows;
+  }
+
+  Target target{.names = names_in(names)};
+  if (const auto states = param(request, "expand_wildcards")) target.expand = expands(names_in(*states));
+  std::vector<std::string> missing;
+  const auto indexes = look(request.access, target, missing);
+  if (!missing.empty()) throw index_missing(missing.front());
+
+  if (kind == "health") {
+    ShardCount shards;
+    for (const auto& index : indexes) {
+      if (index.status)
+        shards.active += index.status->shards.size();
+      else
+        ++shards.unassigned;
+    }
+    const auto nodes = count(_owners.nodes().size());
+    const auto permille = shards.active_permille();
+    rows.push_back({seconds, clock_text(seconds), _options.cluster_name, std::string(colour(shards.unassigned != 0)), nodes, nodes, count(shards.active),
+                    count(shards.active), zero, zero, count(shards.unassigned), zero, dash,
+                    std::to_string(permille / 10) + "." + std::to_string(permille % 10) + "%"});
+  } else if (kind == "count") {
+    std::uint64_t total = 0;
+    for (const auto& index : indexes) {
+      // A count that leaves an index out would be taken for the whole.
+      if (!index.status) throw store::Unavailable("the index [" + index.name + "] cannot be read, so its documents cannot be counted");
+      total += index.status->documents;
+    }
+    rows.push_back({seconds, clock_text(seconds), total});
+  } else if (kind == "indices") {
+    const auto wanted = param(request, "health");
+    if (wanted && *wanted != "green" && *wanted != "yellow" && *wanted != "red") throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
+    for (const auto& [name, status] : indexes) {
+      if (wanted && *wanted != colour(!status)) continue;
+      Row row{std::string(colour(!status)), std::string("open"), name};
+      if (status)
+        row.insert(row.end(), {std::to_string(status->incarnation), count(status->shards.size()), zero, status->documents, status->deleted, status->bytes,
+                               status->bytes, status->bytes, count(status->segments)});
+      row.resize(12);
+      rows.push_back(std::move(row));
+    }
+  } else if (kind == "shards") {
+    const auto nodes = _owners.nodes();
+    const auto here = std::find_if(nodes.begin(), nodes.end(), [](const ClusterNode& node) { return node.here; });
+    for (const auto& [name, status] : indexes) {
+      if (!status) {
+        Row row{name, blank, std::string("p"), std::string("UNASSIGNED")};
+        row.resize(11);
+        rows.push_back(std::move(row));
+        continue;
+      }
+      for (const auto& shard : status->shards) {
+        Row row{name,
+                std::uint64_t{shard.range.shard},
+                std::string("p"),
+                std::string("STARTED"),
+                shard.documents,
+                shard.bytes,
+                shard.bytes,
+                blank,
+                blank,
+                blank,
+                count(shard.segments)};
+        if (shard.written_here && here != nodes.end()) {
+          row[7] = here->host;
+          row[8] = here->id;
+          row[9] = _options.node_name;
+        }
+        rows.push_back(std::move(row));
+      }
+    }
+  }
+  return rows;
 }
 
 json::object Api::search(const Access& access, const Target& target, const json::value& body, bool typed_keys, bool total_as_int) {

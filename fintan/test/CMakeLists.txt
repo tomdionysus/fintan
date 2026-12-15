@@ -34,7 +34,9 @@ add_executable(fintan_tests
   server_api_test.cpp
   server_forwarding_test.cpp
   server_authenticator_test.cpp
+  server_cat_test.cpp
   server_document_store_test.cpp
+  server_health_test.cpp
   server_http_api_test.cpp
   server_index_mappings_test.cpp
   server_mapping_test.cpp

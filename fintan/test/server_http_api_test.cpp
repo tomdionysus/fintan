@@ -75,13 +75,14 @@ struct Wire {
   }
 
   beast_http::response<beast_http::string_body> exchange(http::Verb method, const std::string& target, const std::string& body = "",
-                                                         const std::vector<std::string>& authorization = {}) {
+                                                         const std::vector<std::string>& authorization = {}, const std::string& accept = "") {
     auto injected = listener.inject(io.get_executor());
     auto& client = *injected.client;
     beast_http::request<beast_http::string_body> request{method, target, 11};
     request.set(beast_http::field::host, "localhost");
     if (!body.empty()) request.set(beast_http::field::content_type, "application/json");
     for (const auto& field : authorization) request.insert(beast_http::field::authorization, field);
+    if (!accept.empty()) request.set(beast_http::field::accept, accept);
     request.body() = body;
     request.prepare_payload();
     beast_http::response_parser<beast_http::string_body> parser;
@@ -210,6 +211,28 @@ TEST(ServerHttpApi, SplitsTheRawTargetThenDecodesEachSegment) {
   EXPECT_FALSE(target_segments("/a%4"));
   EXPECT_FALSE(target_segments("mail"));
   EXPECT_FALSE(target_segments(""));
+}
+
+TEST(ServerHttpApi, KnowsAnAcceptThatTakesJsonAndNotText) {
+  using fintan::server::wants_json;
+  for (const auto* json_alone :
+       {"application/json", "Application/JSON; charset=utf-8", "application/vnd.elasticsearch+json; compatible-with=8", "application/*"})
+    EXPECT_TRUE(wants_json(json_alone)) << json_alone;
+  for (const auto* not_so : {"", "*/*", "text/plain", "text/plain, application/json", "application/json, */*;q=0.1", "application/yaml"})
+    EXPECT_FALSE(wants_json(not_so)) << not_so;
+}
+
+TEST(ServerHttpApi, ServesCatAsTextOrAsJson) {
+  Wire wire;
+  EXPECT_EQ(wire.exchange(http::Verb::put, "/mail").result(), http::Status::ok);
+  const auto text = wire.exchange(http::Verb::get, "/_cat/indices?h=index,pri");
+  EXPECT_EQ(text.result(), http::Status::ok);
+  EXPECT_EQ(text[beast_http::field::content_type], "text/plain; charset=UTF-8");
+  EXPECT_EQ(text[fintan::server::kProductHeader], fintan::server::kProduct);
+  EXPECT_EQ(text.body(), "mail 1\n");
+  const auto given = wire.exchange(http::Verb::get, "/_cat/indices?h=index,pri", "", {}, "application/json");
+  EXPECT_EQ(given[beast_http::field::content_type], "application/json");
+  EXPECT_EQ(body_of(given), json::parse(R"([{"index": "mail", "pri": "1"}])").value());
 }
 
 TEST(ServerHttpApi, ServesTheApiAsElasticsearch) {

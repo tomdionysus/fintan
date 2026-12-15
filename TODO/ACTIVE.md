@@ -20,17 +20,8 @@ Next, in order, each part red then green:
 1. Step 11, through the server (design 9.4), in parts:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, searches over several indexes, is done (COMPLETED);
-   - 11c, in progress: cluster health and the common `_cat` endpoints (design 9.4). The code is
-     written in the working tree, and neither compiled, run nor committed: `server/cat.*` and
-     `fintan/test/server_cat_test.cpp`; `nodes()` on `server/owners.h`, its adapter and its fake;
-     `ApiReply::text`, `ApiRequest::wants_json` and `wants_json()` in `server/http_api.cpp`; the
-     wall clock handed to the API; `health_request`, `health`, `look`, `cat_request` and
-     `cat_rows` in `server/api.cpp`, where `resolve` now shares `expanded`. Still to do, in order:
-     `fintan/test/server_health_test.cpp` (health, its waits, every `_cat` endpoint, access, an
-     unreadable index), the Accept and text cases in `server_http_api_test.cpp`, `nodes()` in
-     `server_node_owners_dagda_test.cpp`; red against stubs, green, the whole suite, Valgrind;
-     `LLMS.yaml` and its checker, `README.md`, 9.4's heading, COMPLETED;
-   - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
+   - 11c, cluster health and the common `_cat` endpoints, is done (COMPLETED);
+   - 11d, next: scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
@@ -43,6 +34,8 @@ Waiting:
 - Known gaps in the document store, for later: `changes_since` lists the whole log each
   call, a delete of a missing document gets no `_seq_no`, no external versions, and the
   store is single-threaded.
+- Each test in `server_http_api_test.cpp` that makes a `Wire` takes 5 s once, whatever it asks.
+  Not looked into; it may be the server's stop, so `fintand`'s own stop is to be timed too.
 - The pins move to Dagda 0.8.6 and Dannan 0.15.0 or later together (four pins, CLAUDE.md).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then

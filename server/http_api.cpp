@@ -7,7 +7,9 @@
 
 #include "server/http_api.h"
 
+#include <algorithm>
 #include <exception>
+#include <string>
 #include <utility>
 
 namespace fintan::server {
@@ -93,7 +95,21 @@ std::optional<std::vector<std::string>> target_segments(std::string_view target)
   return out;
 }
 
-Response http_response(const ApiReply& reply, bool head) { return json_response(reply.status, head ? std::nullopt : reply.body); }
+bool wants_json(std::string_view accept) {
+  std::string lower(accept);
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+  const auto holds = [&](std::string_view type) { return lower.find(type) != std::string::npos; };
+  if (holds("text/plain") || holds("text/*") || holds("*/*")) return false;
+  return holds("application/json") || holds("application/vnd.elasticsearch+json") || holds("application/*");
+}
+
+Response http_response(const ApiReply& reply, bool head) {
+  if (!reply.text) return json_response(reply.status, head ? std::nullopt : reply.body);
+  auto out = json_response(reply.status, std::nullopt);
+  out.headers.set(boost::beast::http::field::content_type, "text/plain; charset=UTF-8");
+  if (!head) out.body.assign(reply.text->begin(), reply.text->end());
+  return out;
+}
 
 Response core_error(Status status, const std::string& reason) {
   const auto code = static_cast<std::int64_t>(static_cast<unsigned>(status));
@@ -131,6 +147,9 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
     return;
   }
   ApiRequest request{.method = exchange->head().method(), .segments = std::move(*segments), .query = exchange->query(), .body = {}, .access = {}};
+  std::string accept;
+  for (auto [at, end] = exchange->head().equal_range(boost::beast::http::field::accept); at != end; ++at) accept += std::string(at->value()) + ",";
+  request.wants_json = wants_json(accept);
   if (!_authentication) {
     take(exchange, std::move(request), std::nullopt);
     return;

@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11c, cluster health and `_cat`
+
+- `_cluster/health`, with its waits answered from the API's tick, and `_cat/aliases` (always
+  empty), `count`, `health`, `indices`, `nodes` and `shards`, as text or JSON (design 9.4).
+  New: `server/cat`, the pure rendering of a table; `nodes()` on the owners port; a text body
+  in `ApiReply`; a wall clock handed to the API by the root.
+- Gate: 383 of 383 on corvus-jupiter (2 disabled), 18 of them new, and `nodes()` added to a
+  test that stood. The red run, with stubs, failed all 19.
+- Valgrind over the 19: no error, nothing definitely lost.
+- Not run: TSan, the install and package test, or the official clients.
+
 ## 2026-12-15: step 11b, searches over several indexes
 
 - `_search`, `_count` and `_msearch` take a list, patterns, `-name` after a pattern, `_all` or

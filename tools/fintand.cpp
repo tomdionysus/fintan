@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
     dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{});
   };
 
-  // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by.
+  // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by and _cat tells the time from.
   const dannan::contract::SteadyTimeSource steady_time;
   const dannan::contract::SystemWallClock wall_clock;
   // The worker: fintand's own thread, on which every call to the indexes and the document store runs.
@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
     other_owners = std::make_unique<server::NodeOwners>(program.node().context(), dagda, "fintand",
                                                         std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
     api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, *other_owners,
-                                        server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id, api_options);
+                                        server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id, wall_clock, api_options);
     forwarded = std::make_unique<server::ForwardedRequests>(
         program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
         [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });

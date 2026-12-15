@@ -152,8 +152,10 @@ interfaces:
       aggregations, and highlighting by the plain highlighter), and the
       _security/role routes, whose roles say what each caller may do once an
       authenticator plugin is configured. Any node takes any request: a write
-      goes to the node that owns its index. Other highlighters, cluster
-      health and the _cat APIs are planned.
+      goes to the node that owns its index. _cluster/health, with its waits,
+      and _cat (aliases, always empty, count, health, indices, nodes and
+      shards), as text or JSON, tell a caller of the indexes it may see. Other
+      highlighters are planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]

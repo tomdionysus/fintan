@@ -47,7 +47,10 @@ struct HttpApiOptions {
 // ('/' first) or holds a malformed escape. The query is the HTTP core's, already decoded.
 std::optional<std::vector<std::string>> target_segments(std::string_view target);
 
-// The reply as HTTP: its status, its JSON body (none for HEAD), `Content-Type: application/json` and the product header.
+// Whether an Accept field takes JSON, Elasticsearch's own type of it too, and not plain text. "*/*" takes both.
+bool wants_json(std::string_view accept);
+
+// The reply as HTTP: its status, its JSON body or its text (none for HEAD), the Content-Type of either and the product header.
 dannan::http::Response http_response(const ApiReply& reply, bool head);
 
 // The HTTP core's own answers (400, 404, 405, 408, 413, 431, 500, 503) in Elasticsearch's error shape, for

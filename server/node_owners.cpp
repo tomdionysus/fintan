@@ -68,6 +68,14 @@ void NodeOwners::ask(const std::string& node, const ApiRequest& request, Done do
                       });
 }
 
+std::vector<ClusterNode> NodeOwners::nodes() {
+  const auto self = _node.nodes().self().id;
+  std::vector<ClusterNode> out;
+  for (const auto& record : _node.nodes().active())
+    out.push_back({.id = dannan::identity::to_string(record.id), .host = record.host, .port = record.port, .here = record.id == self});
+  return out;
+}
+
 void NodeOwners::answered(std::uint64_t call, OwnerAnswer answer) {
   const auto found = _asked.find(call);
   if (found == _asked.end()) return;

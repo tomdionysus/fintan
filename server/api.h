@@ -16,11 +16,13 @@
 #include <utility>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
 #include "dannan/http/server.h"
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
 #include "server/access.h"
 #include "server/api_request.h"
+#include "server/cat.h"
 #include "server/document_store.h"
 #include "server/highlight.h"
 #include "server/index_mappings.h"
@@ -50,6 +52,11 @@
 // index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
 // outright is checked by itself. Each index reads the body under its own mapping, and an index that refuses it fails the
 // whole search. The answers are merged by server/merge.h.
+//
+// _cluster/health and _cat tell any caller of the indexes it may see. An index is green, or red when its store does not
+// answer or what is kept of it cannot be read; never yellow, as Dagda keeps the copies. A health request that waits (for a
+// colour, a count of nodes or of shards, or a missing index it names) is answered by a later tick(), once what it waits
+// for stands, or as a 408 when its timeout has passed. _cat's tables are rendered by server/cat.h.
 
 namespace fintan::server {
 
@@ -71,9 +78,10 @@ class Api {
   // A new document's id, for POST /{index}/_doc: the root's, from its randomness.
   using NewId = std::function<std::string()>;
 
-  // `highlighters` names the engines a search may highlight with; each outlives the API.
+  // `highlighters` names the engines a search may highlight with; each outlives the API, as `wall` does, which _cat's
+  // times are told by.
   Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Highlighters highlighters, NewId new_id,
-      ApiOptions options = {})
+      const dannan::contract::WallClock& wall, ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
@@ -81,17 +89,19 @@ class Api {
         _owners(owners),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
+        _wall(wall),
         _options(std::move(options)) {}
 
   // Answers the request through `respond`, now or at a later tick.
   void handle(const ApiRequest& request, Respond respond);
 
-  // Answers the refreshes whose writes are committed, and those past refresh_wait_ms; `now_ms` is the root's clock.
+  // Answers the refreshes whose writes are committed, and those past refresh_wait_ms, and the health requests met or
+  // past their timeout; `now_ms` is the root's clock.
   // Called after the indexes' tick.
   void tick(std::int64_t now_ms);
 
-  // Refreshes waiting.
-  std::size_t waiting() const { return _waits.size(); }
+  // Refreshes and health requests waiting.
+  std::size_t waiting() const { return _waits.size() + _health_waits.size(); }
 
  private:
   // Each index written and the greatest _seq_no written to it.
@@ -125,6 +135,30 @@ class Api {
     bool one() const;
   };
 
+  // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
+  struct Seen {
+    std::string name;
+    std::optional<index::IndexStatus> status;
+  };
+
+  // A _cluster/health request, read.
+  struct HealthAsk {
+    Access access;
+    Target target;
+    std::string level;                       // cluster, indices or shards
+    bool green = false;                      // wait for no red index; yellow is met by the same
+    std::function<bool(std::size_t)> nodes;  // whether this many nodes will do; empty for any
+    std::size_t shards = 0;                  // active, at least
+    std::int64_t timeout_ms = 30000;
+  };
+
+  struct HealthWait {
+    HealthAsk ask;
+    Respond respond;
+    std::optional<std::int64_t> deadline;  // set at the first tick that sees it
+    std::int64_t next = 0;                 // not looked at again before
+  };
+
   void route(const ApiRequest& request, const Respond& respond);
   bool security_request(const ApiRequest& request, const Respond& respond);
   bool index_request(const ApiRequest& request, const Respond& respond);
@@ -144,6 +178,18 @@ class Api {
   void search_request(const ApiRequest& request, std::string_view names, std::string_view kind, const Respond& respond);
   // The target's indexes, by name. Throws for one the caller may not read, and for what finds nothing unless the target allows it.
   std::vector<std::string> resolve(const Access& access, const Target& target);
+  // The target's patterns expanded over the standing indexes `visible` lets through, and each name written outright that
+  // `outright` answers true for, in order.
+  std::vector<std::string> expanded(const Target& target, const std::function<bool(const std::string&)>& visible,
+                                    const std::function<bool(const std::string&)>& outright);
+  // The target's indexes that the caller may see, with the status of each, and those named outright that are missing.
+  // Throws for one named outright that the caller may not see.
+  std::vector<Seen> look(const Access& access, const Target& target, std::vector<std::string>& missing);
+  void health_request(const ApiRequest& request, const Respond& respond);
+  // The answer; none while what is asked does not stand, unless this is its `last` look.
+  std::optional<ApiReply> health(const HealthAsk& ask, bool last);
+  bool cat_request(const ApiRequest& request, const Respond& respond);
+  std::vector<std::vector<CatCell>> cat_rows(const ApiRequest& request, std::string_view kind, std::string_view names);
   // One search or count over the target's indexes. Throws as handle() catches.
   json::object search(const Access& access, const Target& target, const json::value& body, bool typed_keys, bool total_as_int);
   json::object count(const Access& access, const Target& target, const json::value& body);
@@ -169,8 +215,10 @@ class Api {
   Owners& _owners;
   Highlighters _highlighters;
   NewId _new_id;
+  const dannan::contract::WallClock& _wall;
   ApiOptions _options;
   std::vector<Wait> _waits;
+  std::vector<HealthWait> _health_waits;
   std::map<std::string, std::uint64_t, std::less<>> _last;  // each index's greatest _seq_no written here
 };
 

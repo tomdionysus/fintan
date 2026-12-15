@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "fintan/test/fake_store.h"
 #include "server/api_codec.h"
@@ -55,6 +56,14 @@ class FakeOwners : public server::Owners {
       return;
     }
     _peers->nodes.at(node)(*sent, [done](server::ApiReply reply) { done(server::OwnerAnswer{server::decode_reply(server::encode_reply(reply)), ""}); });
+  }
+
+  std::vector<server::ClusterNode> nodes() override {
+    std::vector<server::ClusterNode> out{{.id = _id, .host = "host-" + _id, .port = 1, .here = true}};
+    if (_peers != nullptr)
+      for (const auto& [id, handle] : _peers->nodes)
+        if (id != _id) out.push_back({.id = id, .host = "host-" + id, .port = 1, .here = false});
+    return out;
   }
 
  private:

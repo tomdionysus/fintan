@@ -38,6 +38,7 @@ class NodeOwners : public Owners {
 
   std::optional<std::string> elsewhere(std::string_view index) override;
   void ask(const std::string& node, const ApiRequest& request, Done done) override;
+  std::vector<ClusterNode> nodes() override;
 
  private:
   void answered(std::uint64_t call, OwnerAnswer answer);

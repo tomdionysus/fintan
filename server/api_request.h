@@ -28,13 +28,15 @@ struct ApiRequest {
   std::vector<std::string> segments;  // the path's, decoded; none for "/"
   std::multimap<std::string, std::string> query;
   std::string body;
-  Access access;           // the caller's; nothing granted until it is set
-  bool forwarded = false;  // sent here by another node: answered here, never sent on
+  Access access;            // the caller's; nothing granted until it is set
+  bool forwarded = false;   // sent here by another node: answered here, never sent on
+  bool wants_json = false;  // its Accept takes JSON and not plain text, which _cat minds; such a request is never forwarded
 };
 
 struct ApiReply {
   dannan::http::Status status = dannan::http::Status::ok;
-  std::optional<json::value> body;  // none for HEAD
+  std::optional<json::value> body;                 // none for HEAD
+  std::optional<std::string> text = std::nullopt;  // plain text in the body's place, as _cat answers; never from another node
 };
 
 }  // namespace fintan::server

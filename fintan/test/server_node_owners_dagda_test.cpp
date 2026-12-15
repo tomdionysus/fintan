@@ -12,6 +12,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "dagda/test/fixtures/cluster.h"
@@ -64,6 +65,16 @@ TEST(ServerNodeOwnersDagda, AsksTheNodeThatHoldsTheLease) {
   server::NodeOwners owners(nodes.b.context(), nodes.b.api(), "fintand", kDeadline, here.executor());
   server::NodeOwners its_own(nodes.a.context(), nodes.a.api(), "fintand", kDeadline, there.executor());
   const auto a = dannan::identity::to_string(nodes.a.id());
+
+  // Every active node, this one first.
+  const auto known = owners.nodes();
+  ASSERT_EQ(known.size(), 3u);
+  EXPECT_TRUE(known[0].here);
+  EXPECT_EQ(known[0].id, dannan::identity::to_string(nodes.b.id()));
+  std::set<std::string> ids;
+  for (const auto& node : known) ids.insert(node.id);
+  EXPECT_EQ(ids, (std::set<std::string>{a, known[0].id, dannan::identity::to_string(nodes.c.id())}));
+  EXPECT_FALSE(known[1].here || known[2].here);
 
   EXPECT_EQ(owners.elsewhere("x"), std::nullopt);
   store::DagdaLeases leases(nodes.a.api(), "fintand", kDeadline);

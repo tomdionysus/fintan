@@ -7,10 +7,12 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "dannan/contract/time_source.h"
 #include "fintan/index/indexes.h"
 #include "fintan/test/fake_owners.h"
 #include "fintan/test/fake_store.h"
@@ -28,6 +30,11 @@
 
 namespace fintan::test {
 
+struct SetWallClock final : dannan::contract::WallClock {
+  std::uint64_t ms = 1'700'000'000'000;  // 2023-11-14 22:13:20 UTC
+  std::uint64_t unix_ms() const noexcept override { return ms; }
+};
+
 struct ApiNode {
   ApiNode(FakeCluster& documents, FakeCluster& index_space, const std::string& id, server::ApiOptions options = {}, FakePeers* peers = nullptr)
       : docs(documents, id),
@@ -43,7 +50,7 @@ struct ApiNode {
         owners(documents, id, peers),
         api(
             indexes, store, mappings, roles, owners, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
-            [this] { return "id-" + std::to_string(++ids); }, std::move(options)) {
+            [this] { return "id-" + std::to_string(++ids); }, wall, std::move(options)) {
     if (peers != nullptr)
       peers->nodes[id] = [this](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api.handle(request, std::move(respond)); };
   }
@@ -58,6 +65,7 @@ struct ApiNode {
   FakeOwners owners;
   server::PlainHighlighter plain;
   int ids = 0;
+  SetWallClock wall;
   server::Api api;
 };
 

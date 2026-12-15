@@ -138,6 +138,7 @@ void exercise(const Segment& opened) {
       leaves.push_back({query::Term{name, first}});
       leaves.push_back({query::Match{name, first + " " + first}});
       leaves.push_back({query::Phrase{name, first + " " + first}});
+      leaves.push_back({query::PhrasePrefix{name, first + " " + first.substr(0, 1), 2}});
       leaves.push_back({query::Prefix{name, first.substr(0, 1)}});
       leaves.push_back({query::Wildcard{name, "*?"}});
       leaves.push_back({query::Regexp{name, ".*"}});

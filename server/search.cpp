@@ -42,7 +42,6 @@ std::string text_of(const json::value& value) {
 // The queries Elasticsearch has that fintand does not answer yet: refused as unsupported, not as unknown.
 constexpr std::string_view kNotYet[] = {"query_string",
                                         "simple_query_string",
-                                        "match_phrase_prefix",
                                         "match_bool_prefix",
                                         "combined_fields",
                                         "dis_max",
@@ -311,18 +310,31 @@ class QueryReader {
       return value_query(_mapping, clause.field, *clause.value);
     }
     if (name == "terms") return terms(body);
-    if (name == "match" || name == "match_phrase") {
+    if (name == "match" || name == "match_phrase" || name == "match_phrase_prefix") {
       const auto clause = field_clause(body, name, {"query"});
+      std::size_t expansions = 50;
       if (clause.options != nullptr) {
-        check_options(clause.options, name, {"query", "operator", "zero_terms_query", "auto_generate_synonyms_phrase_query", "slop"});
+        check_options(clause.options, name, {"query", "operator", "zero_terms_query", "auto_generate_synonyms_phrase_query", "slop", "max_expansions"});
+        if (const auto* most = clause.options->if_contains("max_expansions")) {
+          if (name != "match_phrase_prefix") throw parsing("[" + std::string(name) + "] query does not support [max_expansions]");
+          const auto value = count(*most, "max_expansions");
+          if (value > query::kMaxExpansions)
+            throw unsupported("[max_expansions] [" + std::to_string(value) + "] is past fintand's bound of " + std::to_string(query::kMaxExpansions));
+          expansions = static_cast<std::size_t>(value);
+        }
         if (const auto* op = clause.options->if_contains("operator")) {
           const auto text = string_of(*op, "operator");
           if (text != "or" && text != "OR") throw unsupported("[" + std::string(name) + "] query's operator [" + text + "] is not supported by fintand yet");
         }
         if (const auto* zero = clause.options->if_contains("zero_terms_query"); zero != nullptr && string_of(*zero, "zero_terms_query") != "none")
           throw unsupported("zero_terms_query [" + text_of(*zero) + "] is not supported by fintand yet");
-        if (const auto* slop = clause.options->if_contains("slop"); slop != nullptr && (name != "match_phrase" || count(*slop, "slop") != 0))
+        if (const auto* slop = clause.options->if_contains("slop"); slop != nullptr && (name == "match" || count(*slop, "slop") != 0))
           throw unsupported("[" + std::string(name) + "] query's slop [" + text_of(*slop) + "] is not supported by fintand yet");
+      }
+      if (name == "match_phrase_prefix") {
+        const auto kind = kind_of(_mapping, clause.field);
+        if (kind == Kind::kNumber || kind == Kind::kDate || kind == Kind::kBoolean) return value_query(_mapping, clause.field, *clause.value);
+        return query::Query{query::PhrasePrefix{clause.field, term_text(*clause.value, clause.field), expansions}};
       }
       return text_query(clause.field, *clause.value, name == "match_phrase");
     }

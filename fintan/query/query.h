@@ -40,6 +40,20 @@ struct Phrase {
   std::string text;
 };
 
+// The most terms a phrase prefix's last word may stand for.
+inline constexpr std::size_t kMaxExpansions = 1024;
+
+// A phrase whose last word is a prefix, Elasticsearch's match_phrase_prefix. The words before the last stand as a
+// phrase's do; the last stands for any of the first max_expansions terms of the field, in byte order, that begin with
+// its term, taken from every segment searched. On a keyword field the whole value, folded as the field folds, is the
+// one word. Scored as a phrase is, its idf the sum over the words before the last and every term the last stands for.
+// Throws std::invalid_argument for max_expansions past kMaxExpansions.
+struct PhrasePrefix {
+  std::string field;
+  std::string text;
+  std::size_t max_expansions = 50;
+};
+
 // The multi-term queries match the terms of a text or keyword field, not analysed but folded for a keyword field that
 // folds (a regexp is never folded, since folding would change its escapes). Each scores 1, as Elasticsearch's
 // constant_score rewrite.
@@ -105,7 +119,7 @@ struct Bool {
 };
 
 struct Query {
-  std::variant<Term, Match, Phrase, Prefix, Wildcard, Regexp, Fuzzy, Range, Exists, Ids, Bool> node;
+  std::variant<Term, Match, Phrase, PhrasePrefix, Prefix, Wildcard, Regexp, Fuzzy, Range, Exists, Ids, Bool> node;
 };
 
 }  // namespace fintan::query

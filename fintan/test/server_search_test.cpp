@@ -74,6 +74,8 @@ std::string describe(const query::Query& query) {
         if constexpr (std::is_same_v<T, query::Term>) return "term(" + node.field + "," + node.value + ")";
         if constexpr (std::is_same_v<T, query::Match>) return "match(" + node.field + "," + node.text + ")";
         if constexpr (std::is_same_v<T, query::Phrase>) return "phrase(" + node.field + "," + node.text + ")";
+        if constexpr (std::is_same_v<T, query::PhrasePrefix>)
+          return "phrase_prefix(" + node.field + "," + node.text + "," + std::to_string(node.max_expansions) + ")";
         if constexpr (std::is_same_v<T, query::Prefix>) return "prefix(" + node.field + "," + node.value + ")";
         if constexpr (std::is_same_v<T, query::Wildcard>) return "wildcard(" + node.field + "," + node.pattern + ")";
         if constexpr (std::is_same_v<T, query::Regexp>) return "regexp(" + node.field + "," + node.pattern + ")";
@@ -135,6 +137,9 @@ TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
   EXPECT_EQ(translated(R"({"match": {"title": {"query": "quick fox", "operator": "or"}}})"), "match(title,quick fox)");
   EXPECT_EQ(translated(R"({"match": {"price": 2.5}})"), "range(price,[2.5,2.5])");
   EXPECT_EQ(translated(R"({"match_phrase": {"title": "quick fox"}})"), "phrase(title,quick fox)");
+  EXPECT_EQ(translated(R"({"match_phrase_prefix": {"title": "quick br"}})"), "phrase_prefix(title,quick br,50)");
+  EXPECT_EQ(translated(R"({"match_phrase_prefix": {"title": {"query": "quick br", "max_expansions": 10, "slop": 0}}})"), "phrase_prefix(title,quick br,10)");
+  EXPECT_EQ(translated(R"({"match_phrase_prefix": {"count": 5}})"), "range(count,[5,5])");
   EXPECT_EQ(translated(R"({"multi_match": {"query": "fox", "fields": ["title", "tag"]}})"), "bool(should=[match(title,fox),match(tag,fox)];msm=1)");
   EXPECT_EQ(translated(R"({"prefix": {"tag": "re"}})"), "prefix(tag,re)");
   EXPECT_EQ(translated(R"({"prefix": {"tag": {"value": "re"}}})"), "prefix(tag,re)");
@@ -170,7 +175,10 @@ TEST(ServerSearch, RefusesWhatItCannotAnswerExactly) {
   EXPECT_EQ(query(R"({"bool": {"minimum_should_match": "50%", "should": [{"term": {"tag": "a"}}]}})"), "illegal_argument_exception");
   EXPECT_EQ(query(R"({"multi_match": {"query": "a", "fields": ["title^2"]}})"), "illegal_argument_exception");
   EXPECT_EQ(query(R"({"fuzzy": {"tag": {"value": "a", "fuzziness": 3}}})"), "illegal_argument_exception");
-  EXPECT_EQ(query(R"({"query_string": {"query": "a"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"match_phrase_prefix": {"title": {"query": "a b", "slop": 1}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"match_phrase_prefix": {"title": {"query": "a b", "max_expansions": 5000}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"match_phrase_prefix": {"title": {"query": "a b", "max_expansions": -1}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"match_bool_prefix": {"title": "a"}})"), "illegal_argument_exception");
 }
 
 TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {

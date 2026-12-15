@@ -57,7 +57,7 @@ class ReferenceIndex {
 
   // The documents matching, best first (score down, then id up), [from, from + size) of them. Throws
   // std::invalid_argument for a query of the wrong type for its field (a term on a number, a range on text), a
-  // malformed regexp, or a fuzzy query past kMaxEdits.
+  // malformed regexp, a fuzzy query past kMaxEdits, or a phrase prefix past kMaxExpansions.
   Results search(const query::Query& query, std::size_t from, std::size_t size) const;
 
   // The request's hits in its order, its window or the page after its cursor. Throws std::invalid_argument as the
@@ -96,7 +96,8 @@ class ReferenceIndex {
   double idf(const schema::Field& field, std::string_view term, const Statistics& statistics) const;
   double saturation(const schema::Field& field, double frequency, std::size_t length, const Statistics& statistics) const;
   Scores score_terms(const schema::Field& field, const std::vector<std::string>& terms) const;
-  Scores score_phrase(const schema::Field& field, const std::vector<analysis::Token>& words) const;
+  // A phrase: each word's position in the query, and the terms that may stand for it.
+  Scores score_phrase(const schema::Field& field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const;
   Scores matching_terms(const schema::Field& field, const std::function<bool(std::string_view)>& matches) const;
 
   schema::Schema _schema;

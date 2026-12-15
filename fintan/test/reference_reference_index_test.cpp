@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,7 @@ using fintan::query::Fuzzy;
 using fintan::query::Ids;
 using fintan::query::Match;
 using fintan::query::Phrase;
+using fintan::query::PhrasePrefix;
 using fintan::query::Prefix;
 using fintan::query::Query;
 using fintan::query::Range;
@@ -267,6 +269,39 @@ TEST(ReferenceIndex, APhraseNeedsItsWordsInOrderWithNoGap) {
   EXPECT_NEAR(results.hits[0].score, (idf_quick + idf_brown) / (1 + norm), 1e-12);
 }
 
+TEST(ReferenceIndex, APhrasePrefixsLastWordStandsForTheTermsItBegins) {
+  ReferenceIndex index(mail_schema());
+  index.put(doc("a", 1, "the quick brown fox"));
+  index.put(doc("b", 1, "quick brownie bake"));
+  index.put(doc("c", 1, "quick bread"));
+  index.put(doc("d", 1, "brown quick"));
+  index.put(Document{"e", 1, {{"tag", std::string("Inbox Work")}}});
+  const auto hits = [&](std::string field, std::string text, std::size_t most) {
+    auto out = ids(index.search(Query{PhrasePrefix{std::move(field), std::move(text), most}}, 0, 10));
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  EXPECT_EQ(hits("body", "Quick BR", 50), (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(hits("body", "quick br", 1), std::vector<std::string>{"c"});  // the first term in byte order: bread
+  EXPECT_EQ(hits("body", "quick brown", 50), (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(hits("body", "qui", 50), (std::vector<std::string>{"a", "b", "c", "d"}));
+  EXPECT_TRUE(hits("body", "fox qu", 50).empty());
+  EXPECT_TRUE(hits("body", "...", 50).empty());
+  EXPECT_TRUE(hits("body", "quick", 0).empty());
+  EXPECT_EQ(hits("tag", "INBOX W", 50), std::vector<std::string>{"e"});  // a keyword's whole value, folded
+  EXPECT_TRUE(hits("tag", "work", 50).empty());
+  EXPECT_TRUE(hits("nowhere", "quick", 50).empty());
+
+  // Scored as a phrase whose idf sums every term the last word stands for: bread (c), brown (a, d), brownie (b).
+  const auto results = index.search(Query{PhrasePrefix{"body", "quick br", 50}}, 0, 10);
+  const auto idf = [](double holding) { return std::log(1 + (4 - holding + 0.5) / (holding + 0.5)); };
+  const double norm = fintan::reference::kBm25K1 * (1 - fintan::reference::kBm25B + fintan::reference::kBm25B * 2 / (11.0 / 4));
+  const auto c = std::find_if(results.hits.begin(), results.hits.end(), [](const auto& hit) { return hit.id == "c"; });
+  ASSERT_NE(c, results.hits.end());
+  EXPECT_NEAR(c->score, (idf(4) + idf(1) + idf(2) + idf(1)) / (1 + norm), 1e-12);
+  EXPECT_THROW(index.search(Query{PhrasePrefix{"body", "quick", fintan::query::kMaxExpansions + 1}}, 0, 10), std::invalid_argument);
+}
+
 TEST(ReferenceIndex, PrefixWildcardRegexpAndFuzzyMatchTermsAndScoreOne) {
   ReferenceIndex index(mail_schema());
   index.put(doc("a", 1, "quick fox"));
@@ -323,8 +358,9 @@ TEST(ReferenceIndex, ExistsAndIdsScoreOne) {
 
 TEST(ReferenceIndex, AQueryOfTheWrongTypeForItsFieldIsRefused) {
   ReferenceIndex index(mail_schema());
-  for (const Query& query : {Query{Phrase{"size", "1"}}, Query{Prefix{"sent", "1"}}, Query{Wildcard{"size", "1*"}}, Query{Regexp{"size", "1"}},
-                             Query{Fuzzy{"size", "1", 1, 0, true}}, Query{Range{"body", Bound{1, true}, {}}}, Query{Range{"tag", Bound{1, true}, {}}}}) {
+  for (const Query& query :
+       {Query{Phrase{"size", "1"}}, Query{PhrasePrefix{"size", "1", 50}}, Query{Prefix{"sent", "1"}}, Query{Wildcard{"size", "1*"}}, Query{Regexp{"size", "1"}},
+        Query{Fuzzy{"size", "1", 1, 0, true}}, Query{Range{"body", Bound{1, true}, {}}}, Query{Range{"tag", Bound{1, true}, {}}}}) {
     EXPECT_THROW(index.search(query, 0, 10), std::invalid_argument);
   }
 }

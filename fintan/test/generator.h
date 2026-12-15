@@ -112,6 +112,8 @@ class Generator {
         for (std::size_t n = below(4); n > 0; --n) ids.values.push_back("d" + std::to_string(10 + below(30)));
         return {ids};
       }
+      case 10:
+        return {query::PhrasePrefix{pick(text), words(2) + " " + pick(std::vector<std::string>{"r", "f", "Y", "b", "fo", "x"}), 1 + below(3)}};
       default:
         return {query::Match{"body", words(2)}};
     }

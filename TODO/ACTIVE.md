@@ -23,8 +23,10 @@ Next, in order, each part red then green:
      the `_source` filter and the hit flags (`Search`).
    - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
      `_count` and `_msearch` on one index each.
-   - 10c, next: highlighting, query_string and simple_query_string (and the URL's `q`),
-     match_phrase_prefix.
+   - 10c, in progress, one commit each: (i) match_phrase_prefix, done (COMPLETED);
+     (ii) next: query_string and simple_query_string, and the URL's `q`, parsed in the
+     server into the library's nodes; (iii) highlighting in the server by re-analysing the
+     stored source text (the plain highlighter's way).
 2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 

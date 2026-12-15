@@ -679,7 +679,7 @@ TEST(IndexesSplitting, SplitsAShardPastItsBound) {
   using fintan::test::differential::Generator;
   using fintan::test::differential::Tally;
   Tally tally;
-  for (std::uint64_t seed = 901; seed < 905; ++seed) {
+  for (std::uint64_t seed = 901; seed < 907; ++seed) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeSource source;
@@ -711,7 +711,7 @@ TEST(IndexesSplitting, SplitsAShardPastItsBound) {
     for (int r = 0; r < 40; ++r)
       differ(tally, reference, search, generate.request(true), true, "seed " + std::to_string(seed) + " request " + std::to_string(r));
   }
-  EXPECT_GT(tally.hits, 4 * 40 / 5) << tally.refused << " refused";
+  EXPECT_GT(tally.hits, 6 * 40 / 5) << tally.refused << " refused";
 }
 
 // While a split is built, readers and committed see the parent alone, and nothing searchable or committed goes back.

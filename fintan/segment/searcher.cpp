@@ -97,6 +97,28 @@ class Statistics {
     return sum;
   }
 
+  // The first `most` terms of the field in byte order that begin with prefix and that a live document holds, in any
+  // part: a deleted document's terms crowd out none.
+  std::vector<std::string> expand(const schema::Field& field, std::string_view prefix, std::size_t most) const {
+    std::set<std::string, std::less<>> found;
+    if (most == 0) return {};
+    for (const auto& part : _parts) {
+      const auto number = same(part.segment, field);
+      if (!number) continue;
+      part.segment.walk(*number, prefix, [&](std::string_view term, std::uint32_t) {
+        if (found.size() == most && term > *found.rbegin()) return false;
+        if (found.contains(term)) return true;
+        const auto held = part.segment.documents(*number, term);
+        if (std::none_of(held.begin(), held.end(), [&](const Posting& posting) { return part.deleted.empty() || !part.deleted[posting.document]; }))
+          return true;
+        found.emplace(term);
+        if (found.size() > most) found.erase(std::prev(found.end()));
+        return true;
+      });
+    }
+    return {found.begin(), found.end()};
+  }
+
  private:
   static std::optional<std::size_t> same(const Segment& segment, const schema::Field& field) {
     const auto number = segment.field_number(field.name);
@@ -139,7 +161,7 @@ class Run {
   const schema::Field& at(std::size_t field) const { return _segment.fields()[field]; }
   Scores evaluate_bool(const query::Bool& node) const;
   Scores score_terms(std::size_t field, const std::vector<std::string>& terms) const;
-  Scores score_phrase(std::size_t field, const std::vector<analysis::Token>& words) const;
+  Scores score_phrase(std::size_t field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const;
   Scores matching_terms(std::size_t field, std::string_view prefix, const std::function<bool(std::string_view)>& matches) const;
   Scores every(const std::function<bool(std::uint32_t)>& matches) const;
   double saturation(std::size_t field, double frequency, std::uint32_t document, double average_length) const;
@@ -177,33 +199,51 @@ Scores Run::score_terms(std::size_t field, const std::vector<std::string>& terms
   return scores;
 }
 
-Scores Run::score_phrase(std::size_t field, const std::vector<analysis::Token>& words) const {
+// A phrase: each word's position in the query, and the terms that may stand for it.
+Scores Run::score_phrase(std::size_t field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const {
   Scores scores;
-  if (words.empty()) return scores;
+  if (terms.empty()) return scores;
   const FieldStatistics statistics = _statistics.field(at(field));
   const double average = average_length(statistics);
   double idf_sum = 0;
-  std::vector<std::vector<Posting>> postings;
-  for (const auto& word : words) {
-    idf_sum += idf(statistics, _statistics.frequency(at(field), word.term));
-    postings.push_back(_segment.postings(field, word.term));
+  // Each word's live documents, ascending, each with where any of the word's terms stands in it.
+  using Places = std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>>;
+  std::vector<Places> words;
+  for (const auto& word : terms) {
+    Places places;
+    if (word.size() == 1) {
+      idf_sum += idf(statistics, _statistics.frequency(at(field), word.front()));
+      for (auto& posting : _segment.postings(field, word.front()))
+        if (live(posting.document)) places.emplace_back(posting.document, std::move(posting.positions));
+    } else {
+      std::map<std::uint32_t, std::vector<std::uint32_t>> merged;
+      for (const auto& term : word) {
+        idf_sum += idf(statistics, _statistics.frequency(at(field), term));
+        for (const auto& posting : _segment.postings(field, term))
+          if (live(posting.document)) merged[posting.document].insert(merged[posting.document].end(), posting.positions.begin(), posting.positions.end());
+      }
+      for (auto& [document, where] : merged) {
+        std::sort(where.begin(), where.end());
+        where.erase(std::unique(where.begin(), where.end()), where.end());
+        places.emplace_back(document, std::move(where));
+      }
+    }
+    words.push_back(std::move(places));
   }
-  // Each document's positions for each word, for those holding every word.
-  std::map<std::uint32_t, std::vector<const std::vector<std::uint32_t>*>> lists;
-  for (const auto& posting : postings.front())
-    if (live(posting.document)) lists[posting.document].push_back(&posting.positions);
-  for (std::size_t k = 1; k < words.size(); ++k)
-    for (const auto& posting : postings[k])
-      if (const auto found = lists.find(posting.document); found != lists.end() && found->second.size() == k) found->second.push_back(&posting.positions);
-  for (const auto& [document, held] : lists) {
+  std::vector<std::size_t> next(words.size(), 0);
+  for (const auto& [document, starts] : words.front()) {
+    // The other words' places in this document, if each stands in it.
+    std::vector<const std::vector<std::uint32_t>*> held{&starts};
+    for (std::size_t k = 1; k < words.size(); ++k) {
+      while (next[k] < words[k].size() && words[k][next[k]].first < document) ++next[k];
+      if (next[k] == words[k].size() || words[k][next[k]].first != document) break;
+      held.push_back(&words[k][next[k]].second);
+    }
     if (held.size() != words.size()) continue;
     double frequency = 0;
-    for (const std::uint32_t start : *held.front()) {
+    for (const std::uint32_t start : starts) {
       bool all = true;
-      for (std::size_t k = 1; k < words.size() && all; ++k) {
-        const std::uint32_t want = start + (words[k].position - words.front().position);
-        all = std::binary_search(held[k]->begin(), held[k]->end(), want);
-      }
+      for (std::size_t k = 1; k < words.size() && all; ++k) all = std::binary_search(held[k]->begin(), held[k]->end(), start + (positions[k] - positions[0]));
       if (all) frequency += 1;
     }
     if (frequency > 0) scores.push_back({document, idf_sum * saturation(field, frequency, document, average)});
@@ -328,10 +368,45 @@ Scores Run::evaluate(const query::Query& query) const {
           const auto f = terms_field(node.field, "phrase");
           if (!f) return {};
           if (at(*f).type == FieldType::kKeyword) return score_terms(*f, {folded(*f, node.text)});
-          std::vector<analysis::Token> words;
+          std::vector<std::uint32_t> positions;
+          std::vector<std::vector<std::string>> terms;
           for (auto& token : analysis::analyse(node.text, at(*f).analyser))
-            if (words.empty() || words.back().position != token.position) words.push_back(std::move(token));
-          return score_phrase(*f, words);
+            if (positions.empty() || positions.back() != token.position) {
+              positions.push_back(token.position);
+              terms.push_back({std::move(token.term)});
+            }
+          return score_phrase(*f, positions, terms);
+        } else if constexpr (std::is_same_v<Node, query::PhrasePrefix>) {
+          const auto f = terms_field(node.field, "phrase prefix");
+          if (node.max_expansions > query::kMaxExpansions)
+            throw std::invalid_argument("phrase prefix expansions " + std::to_string(node.max_expansions) + " past " + std::to_string(query::kMaxExpansions));
+          if (!f) return {};
+          if (at(*f).type == FieldType::kKeyword) {
+            // One word, the whole value; a keyword keeps no positions, and each of a document's values is its own place.
+            const auto expanded = _statistics.expand(at(*f), folded(*f, node.text), node.max_expansions);
+            const FieldStatistics statistics = _statistics.field(at(*f));
+            double idf_sum = 0;
+            std::map<std::uint32_t, double> frequency;
+            for (const auto& term : expanded) {
+              idf_sum += idf(statistics, _statistics.frequency(at(*f), term));
+              for (const auto& posting : _segment.documents(*f, term))
+                if (live(posting.document)) frequency[posting.document] += posting.frequency;
+            }
+            Scores scores;
+            for (const auto& [document, held] : frequency) scores.push_back({document, idf_sum * saturation(*f, held, document, average_length(statistics))});
+            return scores;
+          }
+          std::vector<std::uint32_t> positions;
+          std::vector<std::vector<std::string>> terms;
+          for (auto& token : analysis::analyse(node.text, at(*f).analyser))
+            if (positions.empty() || positions.back() != token.position) {
+              positions.push_back(token.position);
+              terms.push_back({std::move(token.term)});
+            }
+          if (terms.empty()) return {};
+          terms.back() = _statistics.expand(at(*f), terms.back().front(), node.max_expansions);
+          if (terms.back().empty()) return {};
+          return score_phrase(*f, positions, terms);
         } else if constexpr (std::is_same_v<Node, query::Prefix>) {
           const auto f = terms_field(node.field, "prefix");
           if (!f) return {};

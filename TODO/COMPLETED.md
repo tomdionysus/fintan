@@ -2,6 +2,24 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10c (i), match_phrase_prefix
+
+- Library: `query::PhrasePrefix{field, text, max_expansions = 50}`, bounded by
+  `query::kMaxExpansions` (1024). The words before the last stand as a phrase's do; the last
+  stands for the first max_expansions terms of the field in byte order that begin with it,
+  across every segment searched and held by a live document, so a deleted document's terms
+  crowd out none. On a keyword field the folded whole value is the one word. Scored as a
+  phrase, idf summed over the earlier words and every expansion. The reference index and
+  the searcher share one generalised phrase (each word a set of terms); the generator and
+  the segment fuzzer produce the node.
+- Server: `match_phrase_prefix` with `max_expansions` and slop 0; on a number, date or
+  boolean field it is the value's equality, as match_phrase is.
+- Tests: `ReferenceIndex.APhrasePrefixsLastWordStandsForTheTermsItBegins`, the wrong-type
+  refusal, `ServerSearch` reading and refusals; the differential tests now draw the node.
+  `IndexesSplitting.SplitsAShardPastItsBound` runs 6 seeds (was 4): the new random stream
+  left its evidence floor one short, every answer agreeing. Red against stubs (3 failing),
+  then green: 258 of 258 on corvus-venus.
+
 ## 2026-12-15: the API over TLS 1.3 only
 
 - `server::http_listener` sets Dannan's `tls.minimum` to TLS 1.3, as design 9 asks (Dannan's

@@ -142,32 +142,34 @@ ReferenceIndex::Scores ReferenceIndex::score_terms(const schema::Field& field, c
   return scores;
 }
 
-ReferenceIndex::Scores ReferenceIndex::score_phrase(const schema::Field& field, const std::vector<analysis::Token>& words) const {
+ReferenceIndex::Scores ReferenceIndex::score_phrase(const schema::Field& field, const std::vector<std::uint32_t>& positions,
+                                                    const std::vector<std::vector<std::string>>& terms) const {
   Scores scores;
-  if (words.empty()) return scores;
+  if (terms.empty()) return scores;
   const Statistics stats = statistics(field);
   double idf_sum = 0;
-  for (const auto& word : words) idf_sum += idf(field, word.term, stats);
+  for (const auto& word : terms)
+    for (const auto& term : word) idf_sum += idf(field, term, stats);
   for (const auto& [id, entry] : _entries) {
     const auto indexed = entry.fields.find(field.name);
     if (indexed == entry.fields.end()) continue;
-    const auto& positions = indexed->second.positions;
+    // Where each word stands: wherever any of its terms does.
+    std::vector<std::vector<std::uint32_t>> lists;
+    for (const auto& word : terms) {
+      std::set<std::uint32_t> at;
+      for (const auto& term : word)
+        if (const auto found = indexed->second.positions.find(term); found != indexed->second.positions.end())
+          at.insert(found->second.begin(), found->second.end());
+      if (at.empty()) break;
+      lists.emplace_back(at.begin(), at.end());
+    }
+    if (lists.size() != terms.size()) continue;
     // Each place the first word stands is a match if every other word stands at the same distance from it as in the
     // query.
-    std::vector<const std::vector<std::uint32_t>*> lists;
-    for (const auto& word : words) {
-      const auto found = positions.find(word.term);
-      if (found == positions.end()) break;
-      lists.push_back(&found->second);
-    }
-    if (lists.size() != words.size()) continue;
     double frequency = 0;
-    for (const std::uint32_t start : *lists.front()) {
+    for (const std::uint32_t start : lists.front()) {
       bool all = true;
-      for (std::size_t k = 1; k < words.size() && all; ++k) {
-        const std::uint32_t want = start + (words[k].position - words.front().position);
-        all = std::binary_search(lists[k]->begin(), lists[k]->end(), want);
-      }
+      for (std::size_t k = 1; k < terms.size() && all; ++k) all = std::binary_search(lists[k].begin(), lists[k].end(), start + (positions[k] - positions[0]));
       if (all) frequency += 1;
     }
     if (frequency > 0) scores[id] = idf_sum * saturation(field, frequency, indexed->second.length, stats);
@@ -263,10 +265,46 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
           if (!field) return {};
           if (field->type == schema::FieldType::kKeyword) return score_terms(*field, {folded(*field, node.text)});
           // A word's whole term comes first at its position; its edge n-grams play no part.
-          std::vector<analysis::Token> words;
+          std::vector<std::uint32_t> positions;
+          std::vector<std::vector<std::string>> terms;
           for (auto& token : analysis::analyse(node.text, field->analyser))
-            if (words.empty() || words.back().position != token.position) words.push_back(std::move(token));
-          return score_phrase(*field, words);
+            if (positions.empty() || positions.back() != token.position) {
+              positions.push_back(token.position);
+              terms.push_back({std::move(token.term)});
+            }
+          return score_phrase(*field, positions, terms);
+        } else if constexpr (std::is_same_v<Node, query::PhrasePrefix>) {
+          const auto* field = text_or_keyword(node.field, "phrase prefix");
+          if (node.max_expansions > query::kMaxExpansions)
+            throw std::invalid_argument("phrase prefix expansions " + std::to_string(node.max_expansions) + " past " + std::to_string(query::kMaxExpansions));
+          if (!field) return {};
+          std::vector<std::uint32_t> positions;
+          std::vector<std::vector<std::string>> terms;
+          if (field->type == schema::FieldType::kKeyword) {
+            positions.push_back(0);
+            terms.push_back({folded(*field, node.text)});
+          } else {
+            for (auto& token : analysis::analyse(node.text, field->analyser))
+              if (positions.empty() || positions.back() != token.position) {
+                positions.push_back(token.position);
+                terms.push_back({std::move(token.term)});
+              }
+          }
+          if (terms.empty()) return {};
+          // The last word stands for the first terms of the field, in byte order, that begin with it.
+          const std::string prefix = std::move(terms.back().front());
+          std::set<std::string, std::less<>> held;
+          for (const auto& [id, entry] : _entries)
+            if (const auto indexed = entry.fields.find(field->name); indexed != entry.fields.end())
+              for (const auto& [term, where] : indexed->second.positions)
+                if (term.starts_with(prefix)) held.insert(term);
+          terms.back().clear();
+          for (const auto& term : held) {
+            if (terms.back().size() == node.max_expansions) break;
+            terms.back().push_back(term);
+          }
+          if (terms.back().empty()) return {};
+          return score_phrase(*field, positions, terms);
         } else if constexpr (std::is_same_v<Node, query::Prefix>) {
           const auto* field = text_or_keyword(node.field, "prefix");
           if (!field) return {};

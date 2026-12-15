@@ -12,9 +12,9 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Step 10 of the order of work, search over the Elasticsearch API, is done (10a to 10c). Steps 1 to 9 are
-done (COMPLETED): the library and its measurements, `fintand`'s document store, change log
-and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
+Steps 1 to 10 of the order of work are done (COMPLETED): the library and its measurements,
+`fintand`'s document store, change log and root, and the index, document and search APIs
+over HTTP or TLS.
 
 Next, in order, each part red then green:
 1. Authentication and permissions (design 9 and 9.2), which lift the loopback-only rule:
@@ -71,6 +71,9 @@ Owed to siblings (their trees, not edited from here):
   context, and the worker drops its queued jobs while that context is there. Before, a job
   still queued held its exchange past the context's end, and a body that arrived during the
   stop reached a destroyed `HttpApi`.
+- **A stop drains the API first** (this session, 2026-12-15): it takes no new request and
+  waits for those under way, as long as `node.drain_ms`, then stops the rest. Without it the
+  smoke run's callers lost their connections unanswered. What outlasts the drain still does.
 - **Highlighters are engines compiled in behind one interface, plain alone for now**
   (Tom, 2026-12-15: "a built plugin, plain for now and we can add other engines later").
   The root builds them and passes them in; nothing is loaded at run time. A request naming
@@ -103,10 +106,8 @@ Owed to siblings (their trees, not edited from here):
   rather than reading offsets from the postings: the segments keep no offsets, and the
   source and the field's analyser give the same tokens with their byte ranges.
 
-- The API is served on loopback only (2026-12-15): `http.listen.address` refuses any other
-  address until an authenticator comes (TLS alone does not lift it), so nothing
-  unauthenticated leaves the machine. A node needs key custody to keep Dagda's ledgers: the operator gives
-  `cluster.custody.*` and runs `--init-custody` once (found by the first smoke test).
+- A node needs key custody to keep Dagda's ledgers (2026-12-15): the operator
+  gives `cluster.custody.*` and runs `--init-custody` once (found by the first smoke test).
 - One listener for the API, plain or TLS (2026-12-15), not an HTTP and an HTTPS listener
   side by side: Elasticsearch serves one port either way and its clients default to 9200,
   so two listeners would need two defaults. Its settings are Dannan's shared listener

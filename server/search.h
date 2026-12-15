@@ -1,0 +1,73 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "dannan/json/json.h"
+#include "fintan/query/query.h"
+#include "fintan/query/search.h"
+#include "server/mapping.h"
+
+// A search body in Elasticsearch's words (design 9, step 10), read under the index's mapping into the library's
+// request, with what the answer's shape needs beside it. Pure: nothing is searched or fetched here.
+//
+// The Query DSL taken: match_all, match_none, bool, term, terms, match, match_phrase, multi_match (best_fields over
+// fields without boosts, or phrase), prefix, wildcard, regexp, fuzzy, range, exists, ids, constant_score. A field's
+// type, from the mapping, decides the library's query: on a number or date field, term and match are an equality
+// range and a date's value is read as strict_date_optional_time or milliseconds; on a boolean field a term is "true"
+// or "false". A field the mapping lacks passes as written, and the library matches nothing on it.
+//
+// Scores, where they differ from Elasticsearch's: match_all and constant_score score 0, not 1; terms is a filter and
+// scores 0; multi_match sums its fields' scores rather than taking the best.
+//
+// Refused with EsError, so that nothing given is silently ignored: parsing_exception for a body or query not shaped as
+// Elasticsearch's (an unknown query or key, two queries in one object); illegal_argument_exception for what fintand
+// cannot answer exactly yet: a boost other than 1, match's operator and, minimum_should_match as a percentage, date
+// math (now), a range's format or time_zone, query_string and simple_query_string, match_phrase_prefix, highlighting,
+// sorting by _doc, sub-aggregations, calendar intervals past a day, and anything past the library's bounds (the result
+// window, kMaxBuckets).
+
+namespace fintan::server {
+
+// How an aggregation's answer is shaped: the library's four kinds, and stats' single values.
+enum class AggregationKind { kTerms, kHistogram, kDateHistogram, kStats, kMin, kMax, kSum, kAvg, kValueCount };
+
+struct AggregationShape {
+  AggregationKind kind = AggregationKind::kTerms;
+  std::string field_type;  // the field's Elasticsearch type: a date's or a boolean's keys are also given as strings
+  std::size_t size = 0;    // a terms aggregation's buckets as asked; the library is asked for every bucket
+};
+
+// The body's _source: none (false), or the fields included (all when empty) less those excluded, each a dotted path
+// with * matching any run of characters.
+struct SourceFilter {
+  bool enabled = true;
+  std::vector<std::string> includes;
+  std::vector<std::string> excludes;
+};
+
+struct Search {
+  query::Request request;
+  std::vector<AggregationShape> shapes;  // one for each of request.aggregations, in its order
+  SourceFilter source;
+  bool sorted = false;               // a sort was given: each hit gives its sort values, then its id, for search_after
+  bool version = false;              // each hit gives its _version
+  bool seq_no_primary_term = false;  // each hit gives its _seq_no and _primary_term
+};
+
+// One query of the Query DSL. Throws EsError as above.
+query::Query parse_query(const dannan::json::value& query, const Mapping& mapping);
+
+// A search body; a null body is every document, best first, ten at a time. search_after takes the values a hit's
+// "sort" gives: its value for each sort key, then its id. Throws EsError as above.
+Search parse_search(const dannan::json::value& body, const Mapping& mapping);
+
+}  // namespace fintan::server

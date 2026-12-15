@@ -1,0 +1,263 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include <gtest/gtest.h>
+
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+#include "fintan/query/query.h"
+#include "fintan/query/search.h"
+#include "server/mapping.h"
+#include "server/search.h"
+
+// A search body in Elasticsearch's words, read under the index's mapping into the library's request: the Query DSL by
+// each field's type (a term on a long is an equality range, a date's value is parsed), the sort, the window and the
+// cursor, the aggregations with what their answer's shape needs, and the _source filter.
+
+using fintan::server::AggregationKind;
+using fintan::server::EsError;
+using fintan::server::Mapping;
+using fintan::server::parse_mapping;
+using fintan::server::parse_query;
+using fintan::server::parse_search;
+namespace json = dannan::json;
+namespace query = fintan::query;
+
+namespace {
+
+json::value parsed(std::string_view text) {
+  auto value = json::parse(text);
+  EXPECT_TRUE(value) << text;
+  return value ? *value : json::value();
+}
+
+Mapping mapping() {
+  return parse_mapping(parsed(R"({"properties": {
+    "title": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
+    "tag": {"type": "keyword"},
+    "count": {"type": "long"},
+    "price": {"type": "double"},
+    "at": {"type": "date"},
+    "flag": {"type": "boolean"}
+  }})"));
+}
+
+std::string number(double value) {
+  char out[32];
+  std::snprintf(out, sizeof out, "%.17g", value);
+  return out;
+}
+
+std::string describe(const query::Query& query);
+
+std::string list(const std::vector<query::Query>& queries) {
+  std::string out;
+  for (const auto& query : queries) out += (out.empty() ? "" : ",") + describe(query);
+  return "[" + out + "]";
+}
+
+// A query in short words, for comparison: term(tag,x), range(count,[5,5]), bool(must=[...]).
+std::string describe(const query::Query& query) {
+  return std::visit(
+      [](const auto& node) -> std::string {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, query::Term>) return "term(" + node.field + "," + node.value + ")";
+        if constexpr (std::is_same_v<T, query::Match>) return "match(" + node.field + "," + node.text + ")";
+        if constexpr (std::is_same_v<T, query::Phrase>) return "phrase(" + node.field + "," + node.text + ")";
+        if constexpr (std::is_same_v<T, query::Prefix>) return "prefix(" + node.field + "," + node.value + ")";
+        if constexpr (std::is_same_v<T, query::Wildcard>) return "wildcard(" + node.field + "," + node.pattern + ")";
+        if constexpr (std::is_same_v<T, query::Regexp>) return "regexp(" + node.field + "," + node.pattern + ")";
+        if constexpr (std::is_same_v<T, query::Fuzzy>)
+          return "fuzzy(" + node.field + "," + node.value + "," + std::to_string(node.edits) + "," + std::to_string(node.prefix_length) + "," +
+                 (node.transpositions ? "t" : "f") + ")";
+        if constexpr (std::is_same_v<T, query::Range>) {
+          const auto lower = node.lower ? (node.lower->inclusive ? "[" : "(") + number(node.lower->value) : std::string("(*");
+          const auto upper = node.upper ? number(node.upper->value) + (node.upper->inclusive ? "]" : ")") : std::string("*)");
+          return "range(" + node.field + "," + lower + "," + upper + ")";
+        }
+        if constexpr (std::is_same_v<T, query::Exists>) return "exists(" + node.field + ")";
+        if constexpr (std::is_same_v<T, query::Ids>) {
+          std::string ids;
+          for (const auto& id : node.values) ids += (ids.empty() ? "" : ",") + id;
+          return "ids(" + ids + ")";
+        }
+        if constexpr (std::is_same_v<T, query::Bool>) {
+          std::string out;
+          const auto part = [&](std::string_view name, const std::vector<query::Query>& clauses) {
+            if (!clauses.empty()) out += (out.empty() ? "" : ";") + std::string(name) + "=" + list(clauses);
+          };
+          part("must", node.must);
+          part("filter", node.filter);
+          part("should", node.should);
+          part("must_not", node.must_not);
+          if (node.minimum_should_match) out += (out.empty() ? "" : ";") + std::string("msm=") + std::to_string(*node.minimum_should_match);
+          return "bool(" + out + ")";
+        }
+      },
+      query.node);
+}
+
+std::string translated(std::string_view text) { return describe(parse_query(parsed(text), mapping())); }
+
+// The EsError type `run` throws, or "none".
+std::string refusal(const std::function<void()>& run) {
+  try {
+    run();
+  } catch (const EsError& error) {
+    return error.type();
+  }
+  return "none";
+}
+
+}  // namespace
+
+TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
+  EXPECT_EQ(translated(R"({"match_all": {}})"), "bool()");
+  EXPECT_EQ(translated(R"({"match_none": {}})"), "bool(must_not=[bool()])");
+  EXPECT_EQ(translated(R"({"term": {"tag": "red"}})"), "term(tag,red)");
+  EXPECT_EQ(translated(R"({"term": {"tag": {"value": "red", "boost": 1.0}}})"), "term(tag,red)");
+  EXPECT_EQ(translated(R"({"term": {"count": 5}})"), "range(count,[5,5])");
+  EXPECT_EQ(translated(R"({"term": {"count": "5"}})"), "range(count,[5,5])");
+  EXPECT_EQ(translated(R"({"term": {"flag": true}})"), "term(flag,true)");
+  EXPECT_EQ(translated(R"({"term": {"at": "2024-01-01"}})"), "range(at,[1704067200000,1704067200000])");
+  EXPECT_EQ(translated(R"({"terms": {"tag": ["a", "b"]}})"), "bool(filter=[bool(should=[term(tag,a),term(tag,b)];msm=1)])");
+  EXPECT_EQ(translated(R"({"match": {"title": "quick fox"}})"), "match(title,quick fox)");
+  EXPECT_EQ(translated(R"({"match": {"title": {"query": "quick fox", "operator": "or"}}})"), "match(title,quick fox)");
+  EXPECT_EQ(translated(R"({"match": {"price": 2.5}})"), "range(price,[2.5,2.5])");
+  EXPECT_EQ(translated(R"({"match_phrase": {"title": "quick fox"}})"), "phrase(title,quick fox)");
+  EXPECT_EQ(translated(R"({"multi_match": {"query": "fox", "fields": ["title", "tag"]}})"), "bool(should=[match(title,fox),match(tag,fox)];msm=1)");
+  EXPECT_EQ(translated(R"({"prefix": {"tag": "re"}})"), "prefix(tag,re)");
+  EXPECT_EQ(translated(R"({"prefix": {"tag": {"value": "re"}}})"), "prefix(tag,re)");
+  EXPECT_EQ(translated(R"({"wildcard": {"tag": {"wildcard": "r*d"}}})"), "wildcard(tag,r*d)");
+  EXPECT_EQ(translated(R"({"regexp": {"tag": "r.d"}})"), "regexp(tag,r.d)");
+  EXPECT_EQ(translated(R"({"fuzzy": {"tag": "red"}})"), "fuzzy(tag,red,1,0,t)");
+  EXPECT_EQ(translated(R"({"fuzzy": {"tag": {"value": "re", "fuzziness": "AUTO"}}})"), "fuzzy(tag,re,0,0,t)");
+  EXPECT_EQ(translated(R"({"fuzzy": {"tag": {"value": "reddish", "fuzziness": 1, "prefix_length": 2, "transpositions": false}}})"), "fuzzy(tag,reddish,1,2,f)");
+  EXPECT_EQ(translated(R"({"range": {"count": {"gte": 1, "lt": 10}}})"), "range(count,[1,10))");
+  EXPECT_EQ(translated(R"({"range": {"count": {"gt": 1}}})"), "range(count,(1,*))");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-02T00:00:00Z"}}})"), "range(at,(*,1704153600000])");
+  EXPECT_EQ(translated(R"({"exists": {"field": "tag"}})"), "exists(tag)");
+  EXPECT_EQ(translated(R"({"ids": {"values": ["1", "2"]}})"), "ids(1,2)");
+  EXPECT_EQ(translated(R"({"constant_score": {"filter": {"term": {"tag": "red"}}}})"), "bool(filter=[term(tag,red)])");
+  EXPECT_EQ(translated(R"({"bool": {"must": {"match": {"title": "fox"}}, "filter": [{"term": {"tag": "red"}}],
+                                    "should": [{"term": {"flag": true}}], "must_not": [{"exists": {"field": "price"}}],
+                                    "minimum_should_match": "1"}})"),
+            "bool(must=[match(title,fox)];filter=[term(tag,red)];should=[term(flag,true)];must_not=[exists(price)];msm=1)");
+  // A field the mapping lacks matches nothing in the library: its query passes as written.
+  EXPECT_EQ(translated(R"({"term": {"absent": 5}})"), "term(absent,5)");
+}
+
+TEST(ServerSearch, RefusesWhatItCannotAnswerExactly) {
+  const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
+  EXPECT_EQ(query(R"({"nonsense": {}})"), "parsing_exception");
+  EXPECT_EQ(query(R"({"term": {"tag": "a"}, "match": {"tag": "b"}})"), "parsing_exception");
+  EXPECT_EQ(query(R"("text")"), "parsing_exception");
+  EXPECT_EQ(query(R"({"term": {"tag": {"value": "a", "boost": 2}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"match": {"title": {"query": "a b", "operator": "and"}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"term": {"count": "many"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"range": {"at": {"gte": "now-1d"}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"range": {"count": {"gte": 1, "format": "x"}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"bool": {"minimum_should_match": "50%", "should": [{"term": {"tag": "a"}}]}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"multi_match": {"query": "a", "fields": ["title^2"]}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"fuzzy": {"tag": {"value": "a", "fuzziness": 3}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "a"}})"), "illegal_argument_exception");
+}
+
+TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {
+  const auto search = parse_search(parsed(R"({"query": {"match": {"title": "fox"}}, "from": 5, "size": 20,
+                                              "sort": ["tag", {"count": "desc"}, {"at": {"order": "asc", "missing": "_first"}}, "_score"],
+                                              "track_total_hits": true, "timeout": "1s"})"),
+                                   mapping());
+  EXPECT_EQ(describe(search.request.query), "match(title,fox)");
+  EXPECT_EQ(search.request.from, 5u);
+  EXPECT_EQ(search.request.size, 20u);
+  ASSERT_EQ(search.request.sort.size(), 4u);
+  EXPECT_EQ(search.request.sort[0].field, "tag");
+  EXPECT_TRUE(search.request.sort[0].ascending);
+  EXPECT_EQ(search.request.sort[1].field, "count");
+  EXPECT_FALSE(search.request.sort[1].ascending);
+  EXPECT_TRUE(search.request.sort[2].missing_first);
+  EXPECT_EQ(search.request.sort[3].field, "");
+  EXPECT_FALSE(search.request.sort[3].ascending);
+  EXPECT_TRUE(search.sorted);
+
+  // With no body, every document, best first, ten at a time.
+  const auto every = parse_search(json::value(), mapping());
+  EXPECT_EQ(describe(every.request.query), "bool()");
+  EXPECT_EQ(every.request.size, 10u);
+  EXPECT_FALSE(every.sorted);
+
+  // A cursor is the sort values a hit gives, then its id, as fintand's hits give them.
+  const auto after = parse_search(parsed(R"({"sort": [{"count": "asc"}, "tag"], "search_after": [5, null, "doc-9"]})"), mapping());
+  ASSERT_TRUE(after.request.search_after);
+  ASSERT_EQ(after.request.search_after->values.size(), 2u);
+  EXPECT_EQ(std::get<double>(after.request.search_after->values[0]), 5);
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(after.request.search_after->values[1]));
+  EXPECT_EQ(after.request.search_after->id, "doc-9");
+
+  const auto search_of = [](std::string_view text) { return refusal([&] { parse_search(parsed(text), mapping()); }); };
+  EXPECT_EQ(search_of(R"({"from": 9990, "size": 11})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"size": -1})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"search_after": [1, "x"]})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"sort": ["tag"], "search_after": [1]})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"sort": ["tag"], "search_after": ["a", "x"], "from": 1})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"sort": ["_doc"]})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"sort": [{"tag": "sideways"}]})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"highlight": {"fields": {"title": {}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"querry": {}})"), "parsing_exception");
+}
+
+TEST(ServerSearch, ReadsTheAggregationsAndTheSourceFilter) {
+  const auto search = parse_search(parsed(R"({"size": 0, "_source": ["title", "user.*"],
+    "aggs": {
+      "tags": {"terms": {"field": "tag", "size": 3}},
+      "counts": {"histogram": {"field": "count", "interval": 10}},
+      "days": {"date_histogram": {"field": "at", "fixed_interval": "12h"}},
+      "hours": {"date_histogram": {"field": "at", "calendar_interval": "hour"}},
+      "prices": {"stats": {"field": "price"}},
+      "cheapest": {"min": {"field": "price"}},
+      "flags": {"terms": {"field": "flag"}}
+    }})"),
+                                   mapping());
+  EXPECT_EQ(search.request.size, 0u);
+  ASSERT_EQ(search.request.aggregations.size(), 7u);
+  ASSERT_EQ(search.shapes.size(), 7u);
+  EXPECT_EQ(search.request.aggregations[0].name, "tags");
+  // A terms aggregation asks for every bucket, so its answer can count the documents in those it leaves out.
+  EXPECT_EQ(std::get<query::TermsAggregation>(search.request.aggregations[0].kind).size, query::kMaxBuckets);
+  EXPECT_EQ(search.shapes[0].kind, AggregationKind::kTerms);
+  EXPECT_EQ(search.shapes[0].size, 3u);
+  EXPECT_EQ(std::get<query::HistogramAggregation>(search.request.aggregations[1].kind).interval, 10);
+  EXPECT_EQ(std::get<query::DateHistogramAggregation>(search.request.aggregations[2].kind).interval_milliseconds, 43200000);
+  EXPECT_EQ(std::get<query::DateHistogramAggregation>(search.request.aggregations[3].kind).interval_milliseconds, 3600000);
+  EXPECT_EQ(search.shapes[3].field_type, "date");
+  EXPECT_EQ(search.shapes[4].kind, AggregationKind::kStats);
+  EXPECT_EQ(search.shapes[5].kind, AggregationKind::kMin);
+  EXPECT_TRUE(std::holds_alternative<query::StatsAggregation>(search.request.aggregations[5].kind));
+  EXPECT_EQ(search.shapes[6].field_type, "boolean");
+  EXPECT_TRUE(search.source.enabled);
+  EXPECT_EQ(search.source.includes, (std::vector<std::string>{"title", "user.*"}));
+
+  EXPECT_FALSE(parse_search(parsed(R"({"_source": false})"), mapping()).source.enabled);
+  const auto filtered = parse_search(parsed(R"({"_source": {"includes": "a*", "excludes": ["ab"]}})"), mapping());
+  EXPECT_EQ(filtered.source.includes, (std::vector<std::string>{"a*"}));
+  EXPECT_EQ(filtered.source.excludes, (std::vector<std::string>{"ab"}));
+
+  const auto search_of = [](std::string_view text) { return refusal([&] { parse_search(parsed(text), mapping()); }); };
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {"cardinality": {"field": "tag"}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {"terms": {"field": "tag"}, "aggs": {"y": {"min": {"field": "count"}}}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {"date_histogram": {"field": "at", "calendar_interval": "month"}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {"histogram": {"field": "count", "interval": 0}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {"terms": {"field": "tag", "size": 70000}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"aggs": {"x": {}}})"), "parsing_exception");
+}

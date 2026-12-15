@@ -35,6 +35,7 @@ add_executable(fintan_tests
   server_index_mappings_test.cpp
   server_mapping_test.cpp
   server_owner_leases_test.cpp
+  server_search_test.cpp
   server_settings_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp

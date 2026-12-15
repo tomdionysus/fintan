@@ -2,6 +2,28 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10a, the search body read under the mapping
+
+- `server/search.h`: `parse_query` and `parse_search`, a search body in Elasticsearch's words
+  read into the library's `query::Request` under the index's `Mapping`, pure. The Query DSL:
+  match_all, match_none, bool, term, terms, match, match_phrase, multi_match (best_fields and
+  most_fields as a sum, phrase), prefix, wildcard, regexp, fuzzy (AUTO by code points),
+  range, exists, ids, constant_score. On a number or date field term and match are an
+  equality range, a date read as strict_date_optional_time or epoch millis; on a boolean
+  a term "true" or "false". Sort (fields, `_score`, order, missing first or last), from and
+  size within the result window, `search_after` as the hit's sort values then its id,
+  `_source` includes and excludes, `version`, `seq_no_primary_term`; the terms, histogram,
+  date_histogram (fixed, or calendar up to a day), stats, min, max, sum, avg and
+  value_count aggregations, a terms aggregation asking the library for every bucket so its
+  answer can give sum_other_doc_count. Bounds: nesting 30, 4096 queries.
+- Refused (EsError, never ignored): parsing_exception for malformed bodies and unknown
+  queries or keys; illegal_argument_exception for what is not answered exactly yet (boost
+  other than 1, operator and, percentages, date math, a range's format or time_zone,
+  query_string and the other known queries, highlight and the other body keys, `_doc` sort,
+  sub-aggregations, calendar intervals past a day).
+- Tests: `ServerSearch.*`, 4, seen red against a stub, then green. Full suite 253 of 253
+  on corvus-venus.
+
 ## 2026-12-15: step 9, part 9d, TLS for the API
 
 - One listener, plain or TLS, its settings Dannan's shared listener settings under "http":

@@ -17,11 +17,22 @@ done (COMPLETED): the library and its measurements, `fintand`'s document store, 
 and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
 Next, in order, each part red then green:
-1. Step 10: `_search`, `_count`, `_msearch` and aggregations over HTTP (the Query DSL to
-   `fintan/query`, sort, `from`/`size`, `search_after`, `_source` filtering,
-   highlighting; design 9). The library's side is `fintan/query/query.h`,
-   `fintan/query/search.h` (`Request`, `Results`, the four aggregations) and
-   `Indexes::search(name, request)`. Plan the parts here before the first.
+1. Step 10, `_search`, `_count`, `_msearch` and aggregations (design 9), in parts:
+   - 10a, done (COMPLETED): `server/search.h`, `parse_search` and `parse_query`, the body
+     read under the mapping into `query::Request`, with each aggregation's answer shape,
+     the `_source` filter and the hit flags (`Search`).
+   - 10b, next: the answer and the routes. `search_reply` in `server/search.h`: took,
+     timed_out, `_shards`, hits.total `{value, relation: eq}`, max_score (null when
+     sorted), each hit `_index`, `_id`, `_score`, `_source` (filtered, fetched from
+     `DocumentStore::get`), `sort` (values then id) when sorted, `_version` and
+     `_seq_no`/`_primary_term` when asked; aggregations shaped by `AggregationShape`
+     (terms buckets cut to the asked size with sum_other_doc_count, key_as_string for
+     date and boolean keys, date_histogram key_as_string ISO in UTC, stats with nulls
+     at count 0, single values `{value}`). In `Api::route`: GET and POST
+     `/{index}/_search` and `/{index}/_count` (one index; a list or pattern refused
+     until step 11), URL `size`, `from`, `sort`, `q` refused until 10c; `/_msearch`
+     and `/{index}/_msearch` (NDJSON pairs, each answered or its error in place).
+   - 10c: highlighting, query_string and simple_query_string, match_phrase_prefix.
 2. With step 10's first build: `http_listener` sets `tls.minimum = tls13`, as design 9 says
    TLS 1.3 (Dannan's listener defaults to 1.2); the TLS test's client offers 1.3.
 3. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only

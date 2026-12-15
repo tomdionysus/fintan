@@ -15,11 +15,36 @@
 
 namespace fintan::auth_lugh {
 
+namespace {
+
+std::variant<Ldap, std::string> read_ldap(const YAML::Node& node) {
+  if (!node.IsMap()) return std::string("ldap is a map: host, port and base_dn");
+  Ldap out;
+  for (const auto& entry : node) {
+    const auto key = entry.first.as<std::string>();
+    if (key == "host") {
+      out.host = entry.second.as<std::string>();
+    } else if (key == "port") {
+      out.port = entry.second.as<std::uint16_t>();
+      if (out.port == 0) return std::string("ldap.port is 1 to 65535");
+    } else if (key == "base_dn") {
+      out.base_dn = entry.second.as<std::string>();
+    } else {
+      return "there is no setting \"ldap." + key + "\"";
+    }
+  }
+  if (out.host.empty()) return std::string("ldap.host is required");
+  if (out.base_dn.empty()) return std::string("ldap.base_dn is required: the top of Lugh's tree");
+  return out;
+}
+
+}  // namespace
+
 std::variant<Settings, std::string> read_settings(const std::string& yaml) {
   Settings out;
   try {
     const auto root = YAML::Load(yaml);
-    if (!root.IsMap()) return std::string("the settings are a map: issuers, audience and, for roots of your own, ca");
+    if (!root.IsMap()) return std::string("the settings are a map: issuers, audience, ca and ldap");
     for (const auto& entry : root) {
       const auto key = entry.first.as<std::string>();
       const auto& value = entry.second;
@@ -35,6 +60,10 @@ std::variant<Settings, std::string> read_settings(const std::string& yaml) {
         auto text = value.as<std::string>();
         if (text.empty()) return key + " is empty";
         (key == "ca" ? out.ca : out.audience) = std::move(text);
+      } else if (key == "ldap") {
+        auto ldap = read_ldap(value);
+        if (auto* why = std::get_if<std::string>(&ldap)) return std::move(*why);
+        out.ldap = std::get<Ldap>(std::move(ldap));
       } else {
         return "there is no setting \"" + key + "\"";
       }

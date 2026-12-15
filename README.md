@@ -51,7 +51,7 @@ ports, the document source, ticking, acknowledging, searching and status.
 
 With `lugh-dev` 0.8.0 as well, `-DFINTAN_BUILD_AUTH_LUGH=ON` builds `fintand_auth_lugh.so`,
 installed in `lib/fintand/`. It takes bearer tokens, checked against the keys each Lugh
-publishes; HTTP basic and groups are not built yet, so it refuses a user and password.
+publishes, and with `ldap` set, a user and password, checked by a bind over LDAPS.
 
 ```yaml
 auth:
@@ -61,7 +61,15 @@ auth:
       issuers: [https://lugh.example]  # each Lugh whose tokens are taken
       audience: fintan                 # what a token must be for
       ca: /etc/fintan/lugh-ca.pem      # the roots they chain to; left out, the system's
+      ldap:                            # left out, a user and password are refused
+        host: lugh.example             # port is 636 unless set; TLS 1.3 only
+        base_dn: dc=lugh,dc=example    # Lugh's own ldap.base_dn
 ```
+
+A plain user name is a person's, and `service/NAME` is a service's. Grant these callers access
+by group: a user and password bring groups and no scopes, and a token brings scopes and, until
+they are built, no groups. A sign-in that succeeds is kept for 30 seconds, so a changed
+password or a disabled user may work that much longer.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
 [`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part

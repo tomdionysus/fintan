@@ -7,10 +7,12 @@
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <chrono>
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -19,13 +21,16 @@
 #include <vector>
 
 #include "dannan/contract/time_source.h"
+#include "dannan/identity/crypto.h"
 #include "fintand/plugin/authenticator.h"
 #include "lugh/client/relying_party.h"
+#include "plugins/auth_lugh/basic_check.h"
+#include "plugins/auth_lugh/ldaps_directory.h"
 #include "plugins/auth_lugh/settings.h"
 #include "plugins/auth_lugh/token_check.h"
 
 // The Lugh authenticator plugin's root: the C ABI's one entry, and what it makes and stops. One thread runs the io context
-// the keys are fetched on; a token is checked on the caller's thread, as that waits on nothing. No exception leaves a
+// the keys are fetched and users signed in on; a token is checked on the caller's thread, as that waits on nothing. No exception leaves a
 // function the host calls.
 
 namespace fintan::auth_lugh {
@@ -87,8 +92,11 @@ class Plugin {
         _time(host),
         _wall(host),
         _work(boost::asio::make_work_guard(_io)),
-        _tokens(_io, {.issuers = std::move(settings.issuers), .audience = std::move(settings.audience), .ca_path = std::move(settings.ca), .keys = {}}, _time,
-                _wall) {
+        _tokens(_io, {.issuers = std::move(settings.issuers), .audience = std::move(settings.audience), .ca_path = settings.ca, .keys = {}}, _time, _wall) {
+    if (settings.ldap) {
+      _directory.emplace(_io, _time, std::move(settings.ldap->host), settings.ldap->port, settings.ca);
+      _basic.emplace(*_directory, _time, std::move(settings.ldap->base_dn), dannan::identity::random_bytes(32));
+    }
     _table.abi_version = FINTAND_AUTHENTICATOR_ABI_VERSION;
     _table.instance = this;
     _table.name = view("lugh");
@@ -101,7 +109,7 @@ class Plugin {
   ~Plugin() {
     _tokens.stop();
     _work.reset();
-    // A fetch under way is dropped, not waited for.
+    // A fetch or a sign-in under way is dropped, not waited for.
     _io.stop();
     _thread.join();
   }
@@ -122,27 +130,41 @@ class Plugin {
     }
   }
 
+  static void unavailable(const Host& host, std::uint64_t request) noexcept {
+    const fintand_identity failed{
+        .verdict = FINTAND_UNAVAILABLE, .subject = {}, .scopes = {}, .scope_count = 0, .groups = {}, .group_count = 0, .why = view("the check failed")};
+    host.answer(host.context, request, &failed);
+  }
+
   static void check_token(void* instance, std::uint64_t request, fintand_str token, std::uint32_t) noexcept {
     const auto& self = *static_cast<Plugin*>(instance);
     try {
       answer(self._host, request, auth_lugh::check_token(self._tokens, text(token)));
     } catch (...) {
-      const fintand_identity failed{
-          .verdict = FINTAND_UNAVAILABLE, .subject = {}, .scopes = {}, .scope_count = 0, .groups = {}, .group_count = 0, .why = view("the check failed")};
-      self._host.answer(self._host.context, request, &failed);
+      unavailable(self._host, request);
     }
   }
 
-  static void check_basic(void* instance, std::uint64_t request, fintand_str, fintand_str, std::uint32_t) noexcept {
-    const auto& self = *static_cast<Plugin*>(instance);
-    const fintand_identity refused{.verdict = FINTAND_REFUSED,
-                                   .subject = {},
-                                   .scopes = {},
-                                   .scope_count = 0,
-                                   .groups = {},
-                                   .group_count = 0,
-                                   .why = view("the Lugh plugin takes bearer tokens only")};
-    self._host.answer(self._host.context, request, &refused);
+  static void check_basic(void* instance, std::uint64_t request, fintand_str user, fintand_str password, std::uint32_t deadline_ms) noexcept {
+    auto& self = *static_cast<Plugin*>(instance);
+    try {
+      if (!self._basic) {
+        Answer none;
+        none.verdict = Answer::Verdict::refused;
+        none.why = "no ldap is set, so only bearer tokens are taken";
+        return answer(self._host, request, none);
+      }
+      boost::asio::post(self._io, [&self, request, name = std::string(text(user)), secret = std::string(text(password)), deadline_ms] {
+        try {
+          self._basic->check(name, secret, std::chrono::milliseconds(deadline_ms),
+                             [&self, request](const Answer& found) { answer(self._host, request, found); });
+        } catch (...) {
+          unavailable(self._host, request);
+        }
+      });
+    } catch (...) {
+      unavailable(self._host, request);
+    }
   }
 
   static void stop(void* instance) noexcept { delete static_cast<Plugin*>(instance); }
@@ -153,6 +175,9 @@ class Plugin {
   boost::asio::io_context _io;
   boost::asio::executor_work_guard<boost::asio::io_context::executor_type> _work;
   lugh::client::RelyingParty _tokens;
+  // Both or neither; used on the thread alone.
+  std::optional<LdapsDirectory> _directory;
+  std::optional<BasicCheck> _basic;
   fintand_authenticator_plugin _table{};
   // Last made, and joined before anything above goes.
   std::thread _thread;

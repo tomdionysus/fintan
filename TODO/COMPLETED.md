@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 6, HTTP basic in the Lugh plugin
+
+- `plugins/auth_lugh/` (design 9.3): `ldap`, the codec; `directory.h`, the port, and
+  `ldaps_directory`, its adapter; `basic_check`, names, the cache and shared sign-ins; `ldap`
+  in the settings. The test certificate maker is now `fintan/test/certificate.h`.
+- A fault of part 5 found and fixed: with Asio's symbols hidden in the plugin, its first open
+  connection crashed the process (ACTIVE, Decisions). Part 5's tests never connected.
+- Gate: 324 of 324 on corvus-jupiter (2 disabled), the plugin's tests also 30 times over. The
+  red run, with stubs, failed 13 of the 16 new tests; the other 3 expect a refusal, a failure
+  or nothing kept, which the stubs gave too. Green first failed on two codec tests, one a wrong
+  length in the test, one junk that was waited on until the deadline, now invalid at once.
+- Valgrind over the plugin's tests: no memory error; the same 8 bytes a load as in part 5.
+- Not run: TSan, a real Lugh, the real `fintand` with this plugin, or the built library
+  fetching keys from a server that answers.
+
 ## 2026-12-15: authentication, part 5, the Lugh plugin's bearer tokens
 
 - `plugins/auth_lugh/` (design 9.3): `settings`, `token_check` and `plugin.cpp`, its root,

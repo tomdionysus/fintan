@@ -25,16 +25,10 @@ Next, in order, each part red then green:
    - done (COMPLETED, part 5): `plugins/auth_lugh/` (design 9.3) takes bearer tokens. Built
      with `-DFINTAN_BUILD_AUTH_LUGH=ON`; on corvus-jupiter `lugh-dev` 0.8.0 is unpacked, not
      installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
-   - next: HTTP basic by LDAPS bind (the plugin refuses it until then). Settled, no code
-     yet, in `plugins/auth_lugh/`: `ldap.{h,cpp}`, the pure codec (bind, a base search, unbind,
-     reading answers, DN escaping, a group's name from its DN); `directory.h`, a port with one
-     call (DN, password and deadline to subject and groups), its adapter `ldaps_directory`
-     over Dannan's `StreamConnector`, and a fake; `basic_check`, names to DNs, the cache, and
-     one lookup for callers who ask the same at once. Tests: the codec, the check over the
-     fake, the adapter against a scripted LDAPS listener on loopback (the certificate maker in
-     `server_http_api_test.cpp` moves to a shared header), and the built plugin. Dannan 0.14.2,
-     the pin, is older than `../dannan`: read its headers in `/usr/include` on the cluster;
-   - then a token's groups, through Lugh's API;
+   - done (COMPLETED, part 6): HTTP basic by LDAPS bind. Dannan 0.14.2, the pin, is older than
+     `../dannan`: read its headers in `/usr/include` on the cluster;
+   - next: a token's groups, through Lugh's API. With it, a test of the built library fetching
+     keys from a real HTTPS server: no test has done so (Decisions, Asio's symbols);
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
@@ -72,6 +66,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **The Lugh plugin exports Asio's symbols beside its entry** (this session, 2026-12-15): hidden,
+  its thread and Dannan's sockets held two copies of Asio's state, and the first connection
+  crashed the process. The bearer half as first committed (f1afd56) has the same fault. Dannan
+  ships no static library to keep the plugin wholly apart.
+- **Only a refused bind refuses a user and password; a success is kept 30 s and a refusal not
+  at all** (this session, 2026-12-15; design 9.3, not ruled on by Tom): a directory that is
+  down must not read as a bad password, a bind for every request would be slow, and Lugh does
+  the backing off.
 - **The Lugh plugin refuses a token bound to a key or certificate, and checks basic with no
   credential of its own** (this session, 2026-12-15; design 9.3, not ruled on by Tom): it
   cannot see a binding's proof, and a bound caller can read their own groups over LDAP.

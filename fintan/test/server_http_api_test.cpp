@@ -6,9 +6,6 @@
 //
 
 #include <gtest/gtest.h>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/x509.h>
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -17,8 +14,6 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http.hpp>
 #include <chrono>
-#include <cstdio>
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -32,6 +27,7 @@
 #include "dannan/listen/listener.h"
 #include "dannan/test/fixtures/temp_dir.h"
 #include "fintan/test/api_node.h"
+#include "fintan/test/certificate.h"
 #include "fintan/test/fake_store.h"
 #include "server/authenticator.h"
 #include "server/http_api.h"
@@ -45,6 +41,7 @@ using fintan::server::HttpApi;
 using fintan::server::HttpApiOptions;
 using fintan::server::target_segments;
 using fintan::test::ApiNode;
+using fintan::test::certificate;
 using fintan::test::FakeCluster;
 namespace beast_http = boost::beast::http;
 namespace http = dannan::http;
@@ -53,29 +50,6 @@ namespace json = dannan::json;
 namespace {
 
 using Strings = std::vector<std::string>;
-
-// A self-signed certificate for localhost and its key, as PEM files in `directory`: ECDSA P-256, or RSA to be refused.
-dannan::listen::CertificatePaths certificate(const std::filesystem::path& directory, bool rsa) {
-  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(rsa ? EVP_RSA_gen(2048) : EVP_EC_gen("P-256"), EVP_PKEY_free);
-  std::unique_ptr<X509, decltype(&X509_free)> x509(X509_new(), X509_free);
-  X509_set_version(x509.get(), 2);
-  ASN1_INTEGER_set(X509_get_serialNumber(x509.get()), 1);
-  X509_gmtime_adj(X509_getm_notBefore(x509.get()), -60);
-  X509_gmtime_adj(X509_getm_notAfter(x509.get()), 3600);
-  X509_set_pubkey(x509.get(), key.get());
-  auto* name = X509_get_subject_name(x509.get());
-  X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0);
-  X509_set_issuer_name(x509.get(), name);
-  X509_sign(x509.get(), key.get(), EVP_sha256());
-  const dannan::listen::CertificatePaths paths{.chain = directory / "chain.pem", .key = directory / "key.pem", .client_ca = {}};
-  auto* chain = std::fopen(paths.chain.c_str(), "w");
-  PEM_write_X509(chain, x509.get());
-  std::fclose(chain);
-  auto* key_file = std::fopen(paths.key.c_str(), "w");
-  PEM_write_PrivateKey(key_file, key.get(), nullptr, nullptr, 0, nullptr, nullptr);
-  std::fclose(key_file);
-  return paths;
-}
 
 struct Wire {
   explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr,

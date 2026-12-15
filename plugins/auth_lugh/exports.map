@@ -1,7 +1,20 @@
-/* The plugin's one export; everything linked into it, Lugh's client included, stays its own. */
+/* The plugin's one entry, and Asio. Asio keeps state of its own in its headers' code (which io
+   context a thread runs, for one), and libdannan's sockets use the process's copy: with a hidden
+   copy here, the plugin's thread and Dannan's sockets disagree, and the first connection crashes.
+   Everything else linked in, Lugh's client included, stays its own. */
 {
   global:
     fintand_authenticator_plugin_v1;
+    _ZN5boost4asio*;
+    _ZNK5boost4asio*;
+    _ZZN5boost4asio*;
+    _ZZNK5boost4asio*;
+    _ZGVN5boost4asio*;
+    _ZGVZN5boost4asio*;
+    _ZGVZNK5boost4asio*;
+    _ZTVN5boost4asio*;
+    _ZTIN5boost4asio*;
+    _ZTSN5boost4asio*;
   local:
     *;
 };

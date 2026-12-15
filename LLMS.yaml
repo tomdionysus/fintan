@@ -158,7 +158,8 @@ interfaces:
     transports: [http, tls, tcp]
     authentication: >-
       Through an authenticator plugin (auth.plugin.path); the Lugh plugin
-      checks bearer tokens against Lugh's keys, and HTTP basic is planned. With none
+      checks bearer tokens against Lugh's keys, and HTTP basic by a bind over
+      LDAPS, where service/NAME names a service. With none
       configured, fintand listens on loopback only; off loopback it needs one
       and TLS.
     specification:

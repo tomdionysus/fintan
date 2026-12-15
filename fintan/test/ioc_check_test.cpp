@@ -106,14 +106,16 @@ const std::set<std::string> kAdapters = {
     "tools/fintand.cpp",             // the server's composition root
     "fintan/store/dagda_store.h",    // the store's ports over Dagda
     "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
-    "plugins/auth_lugh/plugin.cpp",  // the Lugh plugin's root: its thread, over the host's clocks
-    "server/http_api.h",             // the Elasticsearch API over Dannan's HTTP server
-    "server/http_api.cpp",           // the Elasticsearch API over Dannan's HTTP server
-    "server/plugin_library.cpp",     // the authenticator plugin's shared library, over dlopen
-    "server/worker.h",               // the thread every call to the library runs on
-    "server/worker.cpp",             // the thread every call to the library runs on
-    "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
-    "tools/fintan_measure.cpp",      // the measurement tool, its own root over the in-memory store
+    "plugins/auth_lugh/ldaps_directory.h",
+    "plugins/auth_lugh/ldaps_directory.cpp",  // Lugh over LDAPS
+    "plugins/auth_lugh/plugin.cpp",           // the Lugh plugin's root: its thread, over the host's clocks
+    "server/http_api.h",                      // the Elasticsearch API over Dannan's HTTP server
+    "server/http_api.cpp",                    // the Elasticsearch API over Dannan's HTTP server
+    "server/plugin_library.cpp",              // the authenticator plugin's shared library, over dlopen
+    "server/worker.h",                        // the thread every call to the library runs on
+    "server/worker.cpp",                      // the thread every call to the library runs on
+    "tools/ucd_gen.cpp",                      // the build tool that writes the Unicode tables, its own root
+    "tools/fintan_measure.cpp",               // the measurement tool, its own root over the in-memory store
 };
 
 const Pattern& named(const std::vector<Pattern>& all, const std::string& name) {

@@ -37,15 +37,35 @@ Step 9, the document and index APIs (design 9), next, in parts, each red then gr
   later schema at their next tick (`ShardWriter::evolve`).
 - Done (COMPLETED), 9b: `server/mapping.h`, mappings in Elasticsearch's words, the schema
   derived from them, and sources decoded under them (dynamic mapping included).
-- 9c, `server/api.h` (and where each index's `Mapping` is kept: `encode_mapping` under
-  the server's own key, written by the owner with the schema's `Indexes::evolve`): the handlers on Dannan's `http::Router` (`dannan/http/server.h`:
-  `Router::add(Verb, pattern, Handler)`, `Exchange::read_whole`, `respond_json`), each
-  running its store work on the worker and answering in Elasticsearch's shapes, errors
-  included: `GET /` (with `X-Elastic-Product: Elasticsearch`), `PUT`/`DELETE /{index}`,
-  `GET`/`PUT /{index}/_mapping`, `PUT`/`POST /{index}/_doc/{id}`, `POST /{index}/_doc`
-  (a generated id: randomness is a port), `PUT /{index}/_create/{id}`, `GET`/`DELETE
-  /{index}/_doc/{id}`, `POST /{index}/_update/{id}` (partial document), `_bulk`,
-  `_refresh` (and `refresh=wait_for`, by `Indexes::committed`).
+- 9c, in progress, three commits:
+  1. `DocumentStore::claim(index)` (take the owner's lease, NotOwner otherwise) and
+     `clear(index)` (remove every register under `{index}/`, batches of `kClearBatch`
+     1000, the log starting again at 1): done (COMPLETED).
+  2. In progress: stubs and tests written (`ServerIndexMappings.*`, `ServerApi.*`), red
+     on corvus-venus; implementing.
+     `server/index_mappings.h` `IndexMappings(store::Registers& documents)`: `get(index)`
+     (the greatest key `{index}/mapping/{20-digit schema version}`, cached by key and
+     bytes) and `put(index, version, mapping)` (removing earlier versions' keys).
+     `server/api.h` `Api(Indexes&, DocumentStore&, IndexMappings&, new_id function,
+     ApiOptions)`: `handle(Request{method, decoded segments, query, body}, respond)` and
+     `tick(now_ms)` answering refresh waits (every shard's committed cursor numeric and
+     at or past the write's `_seq_no`; a walk cursor is not; past `refresh_wait_ms`
+     answered anyway). Endpoints: `GET`/`HEAD /`; `PUT`/`GET`/`HEAD`/`DELETE /{index}`
+     (settings `number_of_shards`, `number_of_replicas` ignored, others refused; create
+     = claim, `clear`, `Indexes::create`, mapping put; drop = claim, `Indexes::drop`,
+     `clear`); `GET /_mapping`, `GET`/`PUT /{index}/_mapping` (merge, `evolve`, put);
+     `PUT`/`POST /{index}/_doc/{id}`, `POST /{index}/_doc`, `/{index}/_create/{id}`,
+     `GET`/`HEAD`/`DELETE /{index}/_doc/{id}`, `GET /{index}/_source/{id}`, `POST
+     /{index}/_update/{id}` (doc merge, detect_noop, doc_as_upsert, upsert; no
+     scripts), `_bulk` (index, create, delete, update; per-item errors), `_refresh`. A
+     write to a missing index creates it (dynamic mapping). Errors in Elasticsearch's
+     shape: EsError 400, VersionConflict 409, NotOwner and store::Unavailable 503
+     (forwarding comes later), invalid_argument 400, unknown route 400 "no handler
+     found". The root's decoder becomes `read_source(source, mappings.get(index))`.
+  3. The HTTP adapter on Dannan's router (segments split from the raw target and
+     percent-decoded, body read whole up to a bound, the work posted to the worker,
+     `X-Elastic-Product: Elasticsearch` on every answer) and the root's wiring; may go
+     with 9d.
 - 9d, the root: the HTTPS listener (ECDSA or Ed25519 only), settings `https.*` as
   Anghammarad's; with no authenticator, loopback only (the Lugh plugin is later). Forwarding writes to the owner may wait for step 9
   or 11; until then a write is made on the owner.
@@ -79,6 +99,15 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **An index's documents go with it** (2026-12-15). A drop removes every register under
+  the index's name in the documents space (`DocumentStore::clear`, on the owner), and a
+  create clears first, so a name created again never shows the earlier index's documents
+  and its `_seq_no` starts at 1, as Elasticsearch's does. Removal breaks "a write only
+  adds" for this one case: a cut-off owner's late write can bring a document back; the
+  incarnation in the keys would close that, and waits with compaction.
+- **Each index's mapping is kept in the documents space** (2026-12-15), at
+  `{index}/mapping/{schema version}`, written on the owner after `Indexes::evolve`, so the
+  index's own clear removes it, and the decoder reads the greatest version.
 - **fintand keeps Elasticsearch's mapping words; the schema is derived** (2026-12-15).
   The library's schema has no long/double, boolean, analyser names or `dynamic`, so
   `GET _mapping` could not give back what was put. The server keeps a `Mapping` in

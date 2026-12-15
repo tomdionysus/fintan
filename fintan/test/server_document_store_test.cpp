@@ -143,6 +143,42 @@ TEST(ServerDocumentStore, OnlyTheOwnerWrites) {
   EXPECT_EQ(b.store.put("news", "n1", "x").primary_term, 1u);  // another index's owner
 }
 
+TEST(ServerDocumentStore, AClaimTakesTheIndexAsAWriteWould) {
+  FakeCluster cluster;
+  Node a(cluster, "a"), b(cluster, "b");
+  a.store.claim("mail");
+  EXPECT_THROW(b.store.claim("mail"), NotOwner);
+  EXPECT_THROW(b.store.put("mail", "m1", "x"), NotOwner);
+  EXPECT_EQ(a.store.put("mail", "m1", "x").seq_no, 1u);
+  EXPECT_THROW(a.store.claim("Mail"), std::invalid_argument);
+}
+
+TEST(ServerDocumentStore, AClearRemovesTheIndexsKeysOnItsOwner) {
+  FakeCluster cluster;
+  Node a(cluster, "a"), b(cluster, "b");
+  for (int i = 0; i < 1200; ++i) a.store.put("mail", "m" + std::to_string(i), "x");  // past one batch of removals
+  a.store.put("mailbox", "k", "kept");
+  a.fake.commit({fintan::store::RegisterOp::put("mail/mapping/1", "{}", {})});  // the server's own key under the name
+  EXPECT_THROW(b.store.clear("mail"), NotOwner);
+
+  const auto before = cluster.commits();
+  a.store.clear("mail");
+  EXPECT_EQ(cluster.commits() - before, 3u);  // 2400 documents' and log entries' keys, a term and a mapping: batches of 1000
+  EXPECT_TRUE(a.fake.list("mail/").empty());
+  EXPECT_FALSE(a.store.get("mail", "m1"));
+  std::string cursor;
+  EXPECT_TRUE(pull(a.store, cursor).empty());
+  EXPECT_EQ(a.store.get("mailbox", "k")->source, "kept");
+
+  const auto again = a.store.put("mail", "m1", "new");  // the log starts again
+  EXPECT_EQ(again.result, Result::created);
+  EXPECT_EQ(again.seq_no, 1u);
+  EXPECT_EQ(again.version, 1u);
+  cursor.clear();
+  EXPECT_EQ(pull(a.store, cursor), (std::vector<std::string>{"m1@1:new"}));
+  a.store.clear("empty");  // an index with no keys
+}
+
 TEST(ServerDocumentStore, ANewOwnerCarriesTheOrderOnUnderItsEpoch) {
   FakeCluster cluster;
   Node a(cluster, "a"), b(cluster, "b");

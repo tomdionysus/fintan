@@ -204,6 +204,23 @@ Written DocumentStore::put(std::string_view index, std::string_view id, std::str
 
 Written DocumentStore::remove(std::string_view index, std::string_view id, const Expect& expect) { return write(index, id, std::nullopt, expect); }
 
+void DocumentStore::claim(std::string_view index) {
+  index::check_index_name(index);
+  own(index);
+}
+
+void DocumentStore::clear(std::string_view index) {
+  claim(index);
+  const auto keys = _documents.list(std::string(index) + "/");
+  for (std::size_t at = 0; at < keys.size(); at += kClearBatch) {
+    std::vector<store::RegisterOp> ops;
+    for (std::size_t i = at; i < keys.size() && i < at + kClearBatch; ++i) ops.push_back(store::RegisterOp::remove(keys[i].first));
+    _documents.commit(std::move(ops));
+  }
+  // The next write takes the index afresh: its term written again, its log from 1.
+  if (const auto found = _owned.find(index); found != _owned.end()) _owned.erase(found);
+}
+
 std::optional<Stored> DocumentStore::get(std::string_view index, std::string_view id) {
   index::check_index_name(index);
   check_id(id);

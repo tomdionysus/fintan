@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9c(1), an index's owner claims and clears it
+
+- `DocumentStore::claim(index)` takes the owner's lease as a write would (`NotOwner`
+  otherwise); `clear(index)` removes every register under `{index}/` on the owner, in
+  commits of `kClearBatch` (1000), and forgets the owned term, so the next write takes the
+  lease afresh and the log starts again at 1. A drop and a create clear the index's
+  documents (Decisions, "An index's documents go with it").
+- Tests: `ServerDocumentStore.AClaimTakesTheIndexAsAWriteWould` and
+  `AClearRemovesTheIndexsKeysOnItsOwner` (1200 documents in three commits, a neighbour
+  index kept). Written with the implementation, no separate red run; `ServerDocumentStore`
+  12 of 12 passed on corvus-venus.
+
 ## 2026-12-15: step 9, part 9b, mappings in Elasticsearch's words
 
 - `server/mapping.h`: `Mapping` and `MappedField` keep what was put (types, analyzer,

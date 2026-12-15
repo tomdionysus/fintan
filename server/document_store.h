@@ -82,6 +82,15 @@ class DocumentStore final : public index::DocumentSource {
   // Deletes the document, as put; a document not there answers not_found and writes nothing.
   Written remove(std::string_view index, std::string_view id, const Expect& expect = {});
 
+  // Makes this node the index's owner, as a write does: takes the owner's lease if it is free; throws NotOwner if
+  // another node holds it. The server claims an index before it changes its mapping, creates or drops it.
+  void claim(std::string_view index);
+  // Removes every register under the index's name (its documents, its log, its terms and whatever else the server keeps
+  // there), on its owner, in commits of at most kClearBatch removals; the next write starts the log again at 1. Throws
+  // as put does. A create after a drop finds none of the earlier index's documents.
+  void clear(std::string_view index);
+  static constexpr std::size_t kClearBatch = 1000;
+
   // The document as this node's view holds it, on any node; none if it is not there or deleted.
   std::optional<Stored> get(std::string_view index, std::string_view id);
 

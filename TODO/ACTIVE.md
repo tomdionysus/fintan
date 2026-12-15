@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: design step 9, the Elasticsearch API: 9c (the index and document APIs over HTTP) and 9d (TLS) are done; search is next. Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
+Now: step 10 of the order of work, search over the Elasticsearch API. Step 9 (the index and document APIs, over HTTP and TLS) is done. Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
@@ -47,9 +47,15 @@ Step 9, the document and index APIs (design 9), next, in parts, each red then gr
   3. `HttpApi`, the Elasticsearch API over plain HTTP on loopback, the `http.*` settings and
      the root's wiring: done (COMPLETED).
 - 9d, TLS for the API, one listener plain or TLS: done (COMPLETED).
-- Next, step 9e: `_search` over HTTP (the Query DSL to `fintan/query`, sort, paging,
-  highlighting, aggregations), per design 9. Then the authenticator (the Lugh plugin), which
-  lifts the loopback-only rule; and forwarding writes to the owner (step 9 or 11).
+- Step 9 (order of work, design 8) is done. Next, step 10: `_search`, `_count`,
+  `_msearch` and aggregations over HTTP (the Query DSL to `fintan/query`, sort, `from`/
+  `size`, `search_after`, `_source` filtering, highlighting; design 9), in parts, red then
+  green. First read `fintan/query/query.h`, `fintan/query/search.h` and `Indexes`' search
+  entry, and plan the parts here.
+- Small, with step 10's first build: `http_listener` sets `tls.minimum = tls13`, as design 9
+  says TLS 1.3 (Dannan's listener defaults to 1.2); the TLS test's client offers 1.3.
+- Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only rule;
+  forwarding writes to the owner (step 9 or 11).
 - Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
   settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).
 

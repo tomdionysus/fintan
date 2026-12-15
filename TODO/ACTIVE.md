@@ -22,7 +22,11 @@ Next, in order, each part red then green:
      `_security/role`; the plugin's C ABI and loader; the `auth.*` settings and the root's
      wiring. With `auth.plugin.path` set, callers are checked, and `fintand` may listen off
      loopback over TLS;
-   - next: `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
+   - next: `plugins/auth_lugh/` (design 9.3, no code yet): bearer tokens, then HTTP basic by
+     LDAPS bind, then groups. `lugh-dev` 0.8.0 is in the apt source and not installed on
+     corvus-jupiter; it is unpacked in `/root/fintan-work/lugh-deb/root`, whose `usr` goes on
+     `CMAKE_PREFIX_PATH`. Untried: that the plugin links against it there. The IoC check must
+     cover `plugins/` too, with the plugin's root and adapters listed;
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
@@ -60,6 +64,9 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **The Lugh plugin refuses a token bound to a key or certificate, and checks basic with no
+  credential of its own** (this session, 2026-12-15; design 9.3, not ruled on by Tom): it
+  cannot see a binding's proof, and a bound caller can read their own groups over LDAP.
 - **Off loopback takes both an authenticator and TLS** (this session, 2026-12-15; not ruled
   on by Tom): HTTP basic passwords and bearer tokens cross that address, so `fintand`
   refuses to start without TLS there. On loopback either may be left out.

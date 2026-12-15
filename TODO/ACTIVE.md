@@ -35,16 +35,20 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
 Step 9, the document and index APIs (design 9), next, in parts, each red then green:
 - Done (COMPLETED), 9a: `Indexes::evolve(name, fields)`, a mapping update; writers take a
   later schema at their next tick (`ShardWriter::evolve`).
-- 9b, `server/mapping.h`: Elasticsearch mappings JSON to and from `schema::Field`s
-  (text, keyword, the numbers to kNumber, date to kTime, the analysers `standard`,
-  `simple`, `whitespace`, `keyword` and the language ones to `AnalyserOptions`; object
-  `properties` flattened with dots), and the source decoder: a `_source` to a
-  `schema::Document` (objects flattened, arrays as repeated values, dates as
-  `strict_date_optional_time` or epoch millis), naming the fields dynamic mapping would
-  add (string: text with a `.keyword` keyword, as Elasticsearch; numbers; dates
-  detected). JSON is Dannan's `dannan/json/json.h` (Boost.JSON: `dannan::json::parse`,
-  `value`, `object`). This gives the root its decoder.
-- 9c, `server/api.h`: the handlers on Dannan's `http::Router` (`dannan/http/server.h`:
+- 9b, in progress: `server/mapping.h` is written (not committed): `MappedField` and
+  `Mapping` in Elasticsearch's words, `field_of`/`fields_of` derive the schema,
+  `parse_mapping`, `to_json`, `merge`, `encode_mapping`/`decode_mapping`, `decode_source`
+  (write path: strict, dynamic mapping's `added`), `read_source` (read path: lenient, the
+  root's decoder), `parse_date`, and `EsError` (type + reason). Next: stub
+  `server/mapping.cpp`, add it to `server/CMakeLists.txt`, write
+  `fintan/test/server_mapping_test.cpp` (parse, refusals, to_json round trip, merge, decode,
+  dynamic true/false/strict, refused values, lenient read, dates), see it red, implement,
+  green. Expected epoch ms: 2026 1767225600000; 2026-12 1796083200000; 2026-12-15
+  1797292800000; T01 1797296400000; T01:02 1797296520000; T01:02:03Z 1797296523000;
+  T01:02:03.5+01:00 1797292923500; T01:02:03.123456789-05:30 1797316323123; 2024-02-29
+  1709164800000; 1969-12-31T23:59:59.999Z -1; 0001-01-01 -62135596800000.
+- 9c, `server/api.h` (and where each index's `Mapping` is kept: `encode_mapping` under
+  the server's own key, written by the owner with the schema's `Indexes::evolve`): the handlers on Dannan's `http::Router` (`dannan/http/server.h`:
   `Router::add(Verb, pattern, Handler)`, `Exchange::read_whole`, `respond_json`), each
   running its store work on the worker and answering in Elasticsearch's shapes, errors
   included: `GET /` (with `X-Elastic-Product: Elasticsearch`), `PUT`/`DELETE /{index}`,
@@ -84,6 +88,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **fintand keeps Elasticsearch's mapping words; the schema is derived** (2026-12-15).
+  The library's schema has no long/double, boolean, analyser names or `dynamic`, so
+  `GET _mapping` could not give back what was put. The server keeps a `Mapping` in
+  Elasticsearch's terms and derives the schema from it. Whatever the library cannot do
+  (other types, `index: false`, `doc_values: false`, custom analysers or date formats,
+  language analysers other than English) is refused with `mapper_parsing_exception`,
+  never silently dropped.
 
 - Compaction waits for Dagda 0.9.0 (2026-12-14). It is safe only when the owner is caught up
   with a majority; Dagda 0.8.5's `caught_up` on a register space asks to cover every active

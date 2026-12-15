@@ -181,6 +181,29 @@ TEST(ServerHttpApi, ServesOverTlsGivenACertificate) {
   stream.next_layer().close(ignored);
 }
 
+TEST(ServerHttpApi, AClientOfferingOnlyTls12IsTurnedAway) {
+  dannan::test::TempDir directory;
+  const auto paths = certificate(directory.path(), false);
+  Wire wire(std::make_shared<dannan::listen::Certificates>(paths));
+  boost::asio::ssl::context client(boost::asio::ssl::context::tls_client);
+  client.load_verify_file(paths.chain.string());
+  SSL_CTX_set_max_proto_version(client.native_handle(), TLS1_2_VERSION);
+  boost::asio::ssl::stream<boost::asio::ip::tcp::socket> stream(wire.io, client);
+  std::optional<boost::system::error_code> outcome;
+  const boost::asio::ip::tcp::endpoint at(boost::asio::ip::make_address("127.0.0.1"), wire.listener.port());
+  stream.next_layer().async_connect(at, [&](boost::system::error_code error) {
+    if (error) return ADD_FAILURE() << "connect: " << error.message();
+    stream.async_handshake(boost::asio::ssl::stream_base::client, [&](boost::system::error_code handshake) { outcome = handshake; });
+  });
+  wire.io.restart();
+  while (!outcome && wire.io.run_one_for(std::chrono::seconds(5)) > 0) {
+  }
+  ASSERT_TRUE(outcome);
+  EXPECT_TRUE(*outcome) << "a TLS 1.2 handshake was accepted";
+  boost::system::error_code ignored;
+  stream.next_layer().close(ignored);
+}
+
 TEST(ServerHttpApi, AnRsaCertificateIsRefused) {
   dannan::test::TempDir directory;
   EXPECT_THROW(dannan::listen::Certificates(certificate(directory.path(), true)), std::exception);

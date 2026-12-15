@@ -88,7 +88,10 @@ dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t 
   out.name = "http";
   out.host = std::move(address);
   out.port = port;
-  if (certificates) out.tls.alpn = {"http/1.1"};
+  if (certificates) {
+    out.tls.alpn = {"http/1.1"};
+    out.tls.minimum = dannan::listen::TlsVersion::tls13;  // design 9: TLS 1.3 only, above Dannan's 1.2 default
+  }
   out.certificates = std::move(certificates);
   return out;
 }

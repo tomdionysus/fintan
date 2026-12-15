@@ -2,6 +2,12 @@
 
 The record, newest first.
 
+## 2026-12-15: the API over TLS 1.3 only
+
+- `server::http_listener` sets Dannan's `tls.minimum` to TLS 1.3, as design 9 asks (Dannan's
+  listener defaults to 1.2). Test: `ServerHttpApi.AClientOfferingOnlyTls12IsTurnedAway`,
+  seen red against the 1.2 default, then green.
+
 ## 2026-12-15: step 10, part 10a, the search body read under the mapping
 
 - `server/search.h`: `parse_query` and `parse_search`, a search body in Elasticsearch's words

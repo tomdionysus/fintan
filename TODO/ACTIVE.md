@@ -33,9 +33,7 @@ Next, in order, each part red then green:
      until step 11), URL `size`, `from`, `sort`, `q` refused until 10c; `/_msearch`
      and `/{index}/_msearch` (NDJSON pairs, each answered or its error in place).
    - 10c: highlighting, query_string and simple_query_string, match_phrase_prefix.
-2. With step 10's first build: `http_listener` sets `tls.minimum = tls13`, as design 9 says
-   TLS 1.3 (Dannan's listener defaults to 1.2); the TLS test's client offers 1.3.
-3. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
+2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 
 Waiting:

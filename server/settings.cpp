@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -24,8 +26,40 @@ using Kind = config::Setting::Kind;
 
 namespace {
 
+std::set<std::string> names(const config::Settings& settings, const std::string& key) {
+  const auto given = settings.list(key);
+  std::set<std::string> out(given.begin(), given.end());
+  if (out.count("") != 0) throw config::ConfigError(key + " holds an empty name");
+  return out;
+}
+
+// None without a plugin: then nothing else of auth.* may be given, so nobody thinks callers are checked when they are not.
+std::optional<AuthenticationSettings> authentication_settings(const config::Settings& settings) {
+  const auto own = settings.node("auth.plugin.settings");
+  const auto path = settings.path_of("auth.plugin.path");
+  if (!path) {
+    for (const auto* key : {"auth.deadline_ms", "auth.administrators.scopes", "auth.administrators.groups"}) {
+      if (settings.find(key) != nullptr) throw config::ConfigError(std::string(key) + " does nothing without auth.plugin.path");
+    }
+    if (own) throw config::ConfigError("auth.plugin.settings does nothing without auth.plugin.path");
+    return std::nullopt;
+  }
+  // A bare name would be looked for along the loader's own path, wherever that leads.
+  if (path->front() != '/') throw config::ConfigError("auth.plugin.path is an absolute path, not \"" + *path + "\"");
+  AuthenticationSettings out;
+  out.plugin = *path;
+  if (own) {
+    if (!own.IsMap()) throw config::ConfigError("auth.plugin.settings is a map");
+    out.plugin_settings = YAML::Dump(own);
+  }
+  if (const auto deadline = settings.number("auth.deadline_ms", 100, 20000)) out.deadline = std::chrono::milliseconds(*deadline);
+  out.administrators = {.scopes = names(settings, "auth.administrators.scopes"), .groups = names(settings, "auth.administrators.groups")};
+  return out;
+}
+
 // The flag and the variable made from the key, by Dannan's docs/config.md rule.
 config::Setting setting(std::string key, Kind kind, std::string what) {
+  if (kind == Kind::node) return {std::move(key), kind, {}, {}, std::move(what)};  // from the files alone
   std::string flag = "--";
   std::string variable = std::string(settings_prefix) + "_";
   for (const char c : key) {
@@ -44,6 +78,11 @@ void add_settings(config::Reader& reader) {
            setting("storage.data.reserve_free", Kind::value, "free bytes the DATA directory's filesystem keeps"),
            setting("index.tick_ms", Kind::value, "how often the indexes are pulled, flushed, merged and split, 10 to 10000; default 200"),
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
+           setting("auth.plugin.path", Kind::value, "the authenticator plugin's shared library, an absolute path"),
+           setting("auth.plugin.settings", Kind::node, "the authenticator plugin's own settings, a map"),
+           setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
+           setting("auth.administrators.scopes", Kind::list, "the scopes whose holders may do everything, the roles included"),
+           setting("auth.administrators.groups", Kind::list, "the groups whose members may do everything, the roles included"),
        })
     reader.settings.push_back(std::move(s));
   dannan::supervise::add_listener_settings(reader, std::string(settings_prefix), "http", http_default_port);
@@ -70,9 +109,14 @@ ServerSettings server_settings(const config::Settings& settings) {
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
-  if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost")
-    throw config::ConfigError("http.listen.address is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http.address +
-                              "\": with no authenticator the API is served to this machine only");
+  out.authentication = authentication_settings(settings);
+  if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost") {
+    const auto refuse = [&](const std::string& why) {
+      throw config::ConfigError("http.listen.address is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http.address + "\": " + why);
+    };
+    if (!out.authentication) refuse("with no authenticator (auth.plugin.path) the API is served to this machine only");
+    if (!out.http.tls) refuse("without TLS (http.tls.certificate, http.tls.key) callers' passwords and tokens would cross the network in the clear");
+  }
   if (out.http.tls && !out.http.tls->client_ca.empty()) throw config::ConfigError("http.tls.ca is not used yet: client certificates are not asked for");
   return out;
 }

@@ -2,6 +2,24 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 4, the settings and the root's wiring
+
+- `server/settings.{h,cpp}`: `auth.plugin.path`, `auth.plugin.settings`, `auth.deadline_ms`
+  and `auth.administrators.{scopes,groups}`. An address off loopback needs the plugin and TLS.
+- `server/worker.{h,cpp}`: the library's one thread, taken out of the root; a stop lets go
+  of the jobs still queued. An adapter in the IoC check.
+- `tools/fintand.cpp`: the plugin is loaded and started before the store opens, and
+  `fintand` does not start without it; callers' access comes from the stored roles and the
+  administrators. Two faults at stop are fixed (ACTIVE, Decisions, "At stop"), and a stop
+  now drains: no new request is taken and those under way are answered, within node.drain_ms.
+- Gate: 300 of 300 on corvus-jupiter (2 disabled). The red run, the settings and the
+  worker's letting go stubbed, failed 7 of the 8 new tests (running in order was not stubbed).
+- The real `fintand` with the test plugin, over TLS on 0.0.0.0, by hand with curl: 401, 200,
+  403 and 503 where each belongs; no start off loopback without the plugin or TLS, nor with a
+  plugin that is missing or not one. Stopped with requests in flight, exit 0: all answered
+  within the drain; with a 100 ms drain their connections close. Valgrind found no error in
+  either. The two faults were found by reading and never reproduced. Not run under TSan.
+
 ## 2026-12-15: authentication, part 3, the authenticator plugin's boundary
 
 - `server/include/fintand/plugin/authenticator.h`: the C ABI (design 9.2), installed with the

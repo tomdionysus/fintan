@@ -16,7 +16,7 @@ Fintan is a full-text index in two parts:
 - **The server, `fintand`.** A host of the library like any other, on a cluster of its own,
   serving the Elasticsearch 8 API: documents, `_bulk`, `_search` with the common Query DSL, and
   aggregations. Sign-in is a plugin, [Lugh](https://github.com/tomdionysus/lugh) the main one;
-  with none configured it listens on loopback only.
+  with none configured it listens on loopback only, and off loopback it serves TLS only.
 
 Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
 

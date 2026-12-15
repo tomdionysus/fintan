@@ -143,23 +143,24 @@ interfaces:
     description: >-
       The Elasticsearch 8 REST API's core: index and document APIs, _bulk,
       _search with the common Query DSL, sorting and paging, highlighting and
-      the main aggregations. Built so far, on loopback only, over plain HTTP
+      the main aggregations. Built so far, over plain HTTP
       or TLS 1.3 (an ECDSA or Ed25519 certificate): the root, the index APIs, the
       document APIs, _bulk and refresh, and _search, _count and _msearch on
       one index each (the Query DSL's common queries, sort, from and size,
       search_after, _source filtering, query_string, simple_query_string and
       the URL's q, and the terms, histogram, date_histogram and metric
       aggregations, and highlighting by the plain highlighter), and the
-      _security/role routes, whose roles take effect once an authenticator can
-      be loaded. Other highlighters, searches across indexes and
-      authentication are planned.
+      _security/role routes, whose roles say what each caller may do once an
+      authenticator plugin is configured. Other highlighters, searches across
+      indexes and the Lugh authenticator plugin are planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]
     authentication: >-
-      Through an authenticator plugin; the Lugh plugin checks HTTP basic and
-      bearer credentials against Lugh. With none configured, fintand listens
-      on loopback only.
+      Through an authenticator plugin (auth.plugin.path); the planned Lugh
+      plugin checks HTTP basic and bearer credentials against Lugh. With none
+      configured, fintand listens on loopback only; off loopback it needs one
+      and TLS.
     specification:
       - path: TODO/2026-12-14-design.md
         section: 9. The server, fintand
@@ -170,9 +171,8 @@ interfaces:
     direction: provides
     description: >-
       A C ABI for a shared library that says who a bearer token, or a user and
-      password, names: the subject, its scopes and its groups. The header, the
-      host and the loader are built; fintand has no setting that loads a plugin
-      yet.
+      password, names: the subject, its scopes and its groups. fintand loads
+      the one auth.plugin.path names. No plugin is shipped yet.
     availability: unreleased
     versions: ["1"]
     specification:

@@ -109,6 +109,8 @@ const std::set<std::string> kAdapters = {
     "server/http_api.h",             // the Elasticsearch API over Dannan's HTTP server
     "server/http_api.cpp",           // the Elasticsearch API over Dannan's HTTP server
     "server/plugin_library.cpp",     // the authenticator plugin's shared library, over dlopen
+    "server/worker.h",               // the thread every call to the library runs on
+    "server/worker.cpp",             // the thread every call to the library runs on
     "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
     "tools/fintan_measure.cpp",      // the measurement tool, its own root over the in-memory store
 };

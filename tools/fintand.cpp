@@ -17,14 +17,14 @@
 // time, as the library asks (docs/host-guide.md) and as Dagda's blocking forms need (no io thread); the tick runs there
 // every index.tick_ms. A document's source is read under its index's mapping as it stands (server/index_mappings.h), kept
 // in fintand.documents beside the documents. The Elasticsearch API (server/api.h) is served on http.listen.address and
-// http.listen.port, loopback only until an authenticator comes, over TLS when http.tls.certificate and http.tls.key are
-// given (their files read again on SIGHUP) and plain HTTP otherwise (server/http_api.h): the HTTP server runs on the
-// helper's io context and hands each request to the worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the
-// system's CSPRNG.
+// http.listen.port, over TLS when http.tls.certificate and http.tls.key are given (their files read again on SIGHUP) and
+// plain HTTP otherwise (server/http_api.h): the HTTP server runs on the helper's io context and hands each request to the
+// worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the system's CSPRNG.
+//
+// With auth.plugin.path, the authenticator plugin is loaded and started before anything else, and fintand does not start
+// without it; every caller is then known by it, and may do what the stored roles and the administrators' setting allow.
+// Without it every caller may do everything, and the address must be a loopback one.
 
-#include <boost/asio/executor_work_guard.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <chrono>
 #include <cstddef>
@@ -36,7 +36,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 #include "dagda/context.h"
@@ -53,6 +52,7 @@
 #include "fintan/store/dagda_store.h"
 #include "fintan/store/store.h"
 #include "fintan/version.h"
+#include "server/access.h"
 #include "server/api.h"
 #include "server/document_store.h"
 #include "server/http_api.h"
@@ -60,8 +60,11 @@
 #include "server/mapping.h"
 #include "server/owner_leases.h"
 #include "server/plain_highlighter.h"
+#include "server/plugin_authenticator.h"
+#include "server/plugin_library.h"
 #include "server/roles.h"
 #include "server/settings.h"
+#include "server/worker.h"
 
 int main(int argc, char** argv) {
   using namespace fintan;
@@ -96,12 +99,11 @@ int main(int argc, char** argv) {
   std::unique_ptr<dagda::Node> dagda_node;
   spec.prepare = [&](dannan::Node& built) { dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{}); };
 
-  // The steady clock the ticks are measured by.
+  // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by.
   const dannan::contract::SteadyTimeSource steady_time;
+  const dannan::contract::SystemWallClock wall_clock;
   // The worker: fintand's own thread, on which every call to the indexes and the document store runs.
-  boost::asio::io_context work;
-  std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> keep;
-  std::thread worker;
+  server::Worker worker;
   std::optional<boost::asio::steady_timer> timer;
   std::unique_ptr<store::DagdaObjects> objects;
   std::unique_ptr<store::DagdaRegisters> index_registers;
@@ -115,27 +117,30 @@ int main(int argc, char** argv) {
   // The engines a search may highlight with, by the type that names them; another is added here.
   const server::PlainHighlighter plain;
   std::unique_ptr<server::Api> api;
+  // The helper's io threads reach these until its context ends, after on_stop: there they are stopped, not destroyed.
+  std::unique_ptr<server::PluginLibrary> plugin;
+  std::unique_ptr<server::PluginAuthenticator> authenticator;
   std::unique_ptr<server::HttpApi> http_api;
   std::unique_ptr<dannan::listen::StreamListener> listener;
   std::unique_ptr<dannan::http::Server> http_server;
 
   const auto serve = [&](dannan::supervise::Program& program) {
     auto log = program.logger("fintand");
-    // In reverse order of making, before the node stops: the HTTP server and its listener stop taking requests, the
-    // worker stops (a tick or a request under way finishes; one still queued is not answered), then the HTTP server, the
-    // listener, the adapter, the API, the indexes, the document store, the roles, the mappings, the leases, the register spaces'
-    // adapters and the objects', then the store.
+    // In reverse order of making, after the drain and before the node stops: the HTTP server and its listener stop; the
+    // plugin stops and its library is closed; the worker stops (a tick or a request under way finishes, one still queued
+    // is dropped). A request the drain left may lose its connection before its answer is written. Then the HTTP server, the listener, the API, the
+    // indexes, the document store, the roles, the mappings, the leases, the register spaces' adapters and the objects',
+    // then the store.
     program.on_stop([&] {
       if (http_server) http_server->stop();
       if (listener) listener->stop();
-      work.stop();
-      if (worker.joinable()) worker.join();
+      if (authenticator) authenticator->stop();
+      if (plugin) plugin->close();
+      worker.stop();
       timer.reset();
-      keep.reset();
       http_server.reset();
       listener.reset();
       certificates.reset();
-      http_api.reset();
       api.reset();
       indexes.reset();
       documents.reset();
@@ -149,6 +154,19 @@ int main(int argc, char** argv) {
       if (dagda_node) dagda_node->stop();
       dagda_node.reset();
     });
+
+    if (settings.authentication) {
+      const auto& given = *settings.authentication;
+      plugin = std::make_unique<server::PluginLibrary>(given.plugin);
+      if (const auto why = plugin->open(); !why.empty()) throw std::runtime_error(why);
+      authenticator = std::make_unique<server::PluginAuthenticator>(
+          plugin->entry(), given.plugin_settings,
+          server::PluginAuthenticator::Host{
+              .time = steady_time, .wall = wall_clock, .executor = program.io().get_executor(), .log = program.logger("auth"), .deadline = given.deadline});
+      if (const auto why = authenticator->start(); !why.empty()) throw std::runtime_error(why);
+      if (given.administrators.scopes.empty() && given.administrators.groups.empty())
+        log.warn("auth.administrators names nobody, so no caller can read or change the roles");
+    }
 
     // The store, opened on this thread (the helper's, not an io thread).
     dagda_node->open_store();
@@ -165,8 +183,8 @@ int main(int argc, char** argv) {
     const auto document_space = open("fintand.documents");
 
     objects = std::make_unique<store::DagdaObjects>(dagda, settings.deadline, extent_size);
-    index_registers = std::make_unique<store::DagdaRegisters>(dagda, index_space, settings.deadline, work.get_executor());
-    document_registers = std::make_unique<store::DagdaRegisters>(dagda, document_space, settings.deadline, work.get_executor());
+    index_registers = std::make_unique<store::DagdaRegisters>(dagda, index_space, settings.deadline, worker.executor());
+    document_registers = std::make_unique<store::DagdaRegisters>(dagda, document_space, settings.deadline, worker.executor());
     owners = std::make_unique<store::DagdaLeases>(dagda, "fintand", settings.deadline);
     leases = std::make_unique<server::OwnerLeases>(*owners);
     mappings = std::make_unique<server::IndexMappings>(*document_registers);
@@ -185,8 +203,7 @@ int main(int argc, char** argv) {
                                         new_id);
 
     // The tick, every index.tick_ms on the worker; what it could not do is logged, and tried again at the next.
-    timer.emplace(work);
-    keep.emplace(work.get_executor());
+    timer.emplace(worker.executor());
     const auto tick = [&, log](const auto& again) -> void {
       timer->expires_after(settings.tick);
       timer->async_wait([&, log, again](const boost::system::error_code& error) {
@@ -204,13 +221,19 @@ int main(int argc, char** argv) {
         again(again);
       });
     };
-    boost::asio::post(work, [tick] { tick(tick); });
-    worker = std::thread([&] { work.run(); });
+    worker.post([tick] { tick(tick); });
+    worker.start();
     log.info("the indexes are served from the spaces fintand.indexes and fintand.documents");
 
     // The Elasticsearch API on the helper's io context, over TLS when given its certificate; every request is handed to
-    // the worker.
-    http_api = std::make_unique<server::HttpApi>(*api, std::nullopt, [&](std::function<void()> job) { boost::asio::post(work, std::move(job)); });
+    // the worker, where its caller's access is worked out.
+    std::optional<server::Authentication> authentication;
+    if (authenticator) {
+      authentication.emplace(server::Authentication{*authenticator, [&](const server::Principal& principal) {
+                                                      return server::access_of(principal, roles->granted(), settings.authentication->administrators);
+                                                    }});
+    }
+    http_api = std::make_unique<server::HttpApi>(*api, std::move(authentication), [&](std::function<void()> job) { worker.post(std::move(job)); });
     dannan::http::Router router;
     http_api->add_routes(router);
     dannan::http::ServerOptions http_options;
@@ -232,6 +255,8 @@ int main(int argc, char** argv) {
     http_server =
         std::make_unique<dannan::http::Server>(program.io().get_executor(), std::move(http_options), std::move(router), nullptr, program.logger("http"));
     http_server->serve(*listener);
+    // A stop takes no new request and waits for those under way, as long as node.drain_ms.
+    program.on_drain([&](dannan::contract::Deadline, std::function<void()> done) { http_server->stop(std::move(done)); });
     log.info(std::string("the Elasticsearch API is served over ") + (certificates ? "HTTPS" : "HTTP") + " on " + settings.http.address + ":" +
              std::to_string(listener->port()));
   };

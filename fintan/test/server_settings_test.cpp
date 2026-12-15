@@ -6,13 +6,16 @@
 //
 
 // fintand's own settings (server/settings.h), read as the node-program helper reads them: the node needs its state
-// and the cluster key; the store's DATA directory is required; the tick and the store's deadline are bounded.
+// and the cluster key; the store's DATA directory is required; the tick and the store's deadline are bounded; and the
+// API leaves loopback only with both an authenticator and TLS.
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,16 @@ config::Settings read(const std::vector<std::string>& arguments) {
   auto reader = program_reader(no_environment);
   reader.default_path.clear();
   return reader.read(arguments);
+}
+
+// As read from a file holding `text`.
+config::Settings read_file(const std::string& text, std::vector<std::string> more = {}) {
+  const auto path = std::filesystem::path(testing::TempDir()) / (std::string(testing::UnitTest::GetInstance()->current_test_info()->name()) + ".yaml");
+  std::ofstream(path) << text;
+  more.insert(more.begin(), {"--config", path.string()});
+  const auto settings = read(more);
+  std::filesystem::remove(path);
+  return settings;
 }
 
 dannan::NodeConfig a_node() {
@@ -105,6 +118,62 @@ TEST(ServerSettings, TheApiIsServedOverTlsGivenACertificateAndItsKey) {
   EXPECT_THROW((void)server_settings(read(
                    with({"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem", "--http-listen-address", "0.0.0.0"}))),
                config::ConfigError);
+}
+
+const std::vector<std::string> kPlugin{"--auth-plugin-path", "/usr/lib/fintand/auth.so"};
+
+std::vector<std::string> with_plugin(std::vector<std::string> more) {
+  more.insert(more.begin(), kPlugin.begin(), kPlugin.end());
+  return with(std::move(more));
+}
+
+TEST(ServerSettings, AuthenticationIsThePluginItsDeadlineAndTheAdministrators) {
+  EXPECT_FALSE(server_settings(read(with({}))).authentication);
+  const auto defaults = server_settings(read(with_plugin({}))).authentication;
+  ASSERT_TRUE(defaults);
+  EXPECT_EQ(defaults->plugin, "/usr/lib/fintand/auth.so");
+  EXPECT_EQ(defaults->plugin_settings, "");
+  EXPECT_EQ(defaults->deadline, std::chrono::milliseconds(10000));
+  EXPECT_TRUE(defaults->administrators.scopes.empty());
+  EXPECT_TRUE(defaults->administrators.groups.empty());
+  const auto given = server_settings(read(with_plugin({"--auth-deadline-ms", "3000", "--auth-administrators-scopes", "search.admin",
+                                                       "--auth-administrators-groups", "ops", "--auth-administrators-groups", "sre"})))
+                         .authentication;
+  ASSERT_TRUE(given);
+  EXPECT_EQ(given->deadline, std::chrono::milliseconds(3000));
+  EXPECT_EQ(given->administrators.scopes, (std::set<std::string>{"search.admin"}));
+  EXPECT_EQ(given->administrators.groups, (std::set<std::string>{"ops", "sre"}));
+  EXPECT_THROW((void)server_settings(read(with_plugin({"--auth-deadline-ms", "99"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with_plugin({"--auth-deadline-ms", "20001"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-plugin-path", "auth.so"}))), config::ConfigError);
+}
+
+TEST(ServerSettings, ThePluginsOwnSettingsReachItAsYaml) {
+  const auto given =
+      server_settings(read_file("auth:\n  plugin:\n    path: /p.so\n    settings:\n      url: https://lugh\n      scopes: [a, b]\n")).authentication;
+  ASSERT_TRUE(given);
+  const auto own = YAML::Load(given->plugin_settings);
+  EXPECT_EQ(own["url"].as<std::string>(), "https://lugh");
+  EXPECT_EQ(own["scopes"][1].as<std::string>(), "b");
+  EXPECT_EQ(own.size(), 2u);
+  EXPECT_THROW((void)server_settings(read_file("auth:\n  plugin:\n    path: /p.so\n    settings: text\n")), config::ConfigError);
+}
+
+TEST(ServerSettings, AuthenticationSettingsWithNoPluginAreRefused) {
+  EXPECT_THROW((void)server_settings(read(with({"--auth-deadline-ms", "3000"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-administrators-scopes", "search.admin"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-administrators-groups", "ops"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read_file("auth:\n  plugin:\n    settings:\n      url: https://lugh\n")), config::ConfigError);
+}
+
+TEST(ServerSettings, AnAddressOffLoopbackNeedsAnAuthenticatorAndTls) {
+  const std::vector<std::string> tls{"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem"};
+  std::vector<std::string> both{"--http-listen-address", "0.0.0.0"};
+  EXPECT_THROW((void)server_settings(read(with_plugin(both))), config::ConfigError);
+  both.insert(both.end(), tls.begin(), tls.end());
+  EXPECT_THROW((void)server_settings(read(with(both))), config::ConfigError);
+  EXPECT_EQ(server_settings(read(with_plugin(both))).http.address, "0.0.0.0");
+  EXPECT_NO_THROW((void)server_settings(read(with_plugin({}))));  // loopback, in the clear
 }
 
 }  // namespace

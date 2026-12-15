@@ -6,6 +6,6 @@
 #
 
 # fintand's own components, built over the library; the root in tools/fintand.cpp wires them.
-add_library(fintan_server STATIC access.cpp api.cpp authenticator.cpp document_store.cpp highlight.cpp http_api.cpp index_mappings.cpp mapping.cpp owner_leases.cpp plain_highlighter.cpp plugin_authenticator.cpp plugin_library.cpp roles.cpp search.cpp settings.cpp)
+add_library(fintan_server STATIC access.cpp api.cpp authenticator.cpp document_store.cpp highlight.cpp http_api.cpp index_mappings.cpp mapping.cpp owner_leases.cpp plain_highlighter.cpp plugin_authenticator.cpp plugin_library.cpp roles.cpp search.cpp settings.cpp worker.cpp)
 target_include_directories(fintan_server PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fintan_server PUBLIC fintan PRIVATE fintan_warnings ${CMAKE_DL_LIBS})

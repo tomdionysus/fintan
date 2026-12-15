@@ -16,10 +16,17 @@
 //   index.tick_ms: how often the indexes are ticked (pulled, flushed, merged, split), 10 to 10000, default 200.
 //   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
 //   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
-//     any). The address must be a loopback one: with no authenticator yet, the API is served to this machine only.
+//     any). An address that is not loopback needs both an authenticator (auth.plugin.path) and TLS, as callers'
+//     passwords and tokens cross it.
 //   http.tls.certificate, http.tls.key: the API's certificate chain (leaf first) and its key, PEM, ECDSA or Ed25519
 //     (an RSA one is refused); given both, the API is served over TLS only, and reloaded on SIGHUP. http.tls.ca is
 //     refused: client certificates are not asked for yet.
+//   auth.plugin.path: the authenticator plugin's shared library (fintand/plugin/authenticator.h), an absolute path. None:
+//     every caller may do everything, and the rest of auth.* is refused, as it would protect nothing.
+//   auth.plugin.settings: the plugin's own settings, a map, from the file and secrets.yaml only, handed to it as YAML.
+//   auth.deadline_ms: how long the plugin has to answer, 100 to 20000, default 10000: under the 30 s a connection may
+//     stand idle.
+//   auth.administrators.scopes, auth.administrators.groups: who may do everything, the roles included.
 //
 // The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.
 // Every refusal is a dannan::config::ConfigError naming the key, so a setting that cannot be used stops the start
@@ -27,12 +34,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "dagda/node.h"
 #include "dannan/config/config.h"
 #include "dannan/node.h"
 #include "dannan/supervise/node_program.h"
+#include "server/access.h"
 
 namespace fintan::server {
 
@@ -43,11 +53,20 @@ inline constexpr std::uint16_t http_default_port = 9200;
 // The file read when none is named, if it exists.
 inline constexpr const char* default_config = "/etc/fintand/config.yaml";
 
+// How callers are authenticated, when they are.
+struct AuthenticationSettings {
+  std::string plugin;           // the library's path
+  std::string plugin_settings;  // YAML text; empty when none are given
+  std::chrono::milliseconds deadline{10000};
+  Holders administrators;
+};
+
 // fintand's own settings, read.
 struct ServerSettings {
   std::chrono::milliseconds tick{200};
   std::chrono::milliseconds deadline{10000};
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
+  std::optional<AuthenticationSettings> authentication;
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.

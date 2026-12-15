@@ -18,21 +18,11 @@ and root, and the index and document APIs over HTTP or TLS on loopback (9bff713)
 
 Next, in order, each part red then green:
 1. Authentication and permissions (design 9 and 9.2), which lift the loopback-only rule:
-   - done (COMPLETED): the authenticator port, the grants and the check on every route,
-     against a fake. The root passes no authenticator yet, so `fintand` still lets every
-     caller do everything, on loopback only;
-   - done (COMPLETED): the roles' store and the `_security/role` routes;
-   - done (COMPLETED): the plugin's C ABI (`server/include/fintand/plugin/authenticator.h`),
-     `PluginAuthenticator` over it and its loader, `PluginLibrary`, tested with a plugin in C.
-     The root makes neither yet;
-   - next: the settings (the administrators' scopes and groups, the plugin's path and its own
-     settings, the deadline, shorter than the HTTP route's 30 s idle bound) and the root's
-     wiring: open the library, start the plugin and stop `fintand` if either cannot; in
-     on_stop, stop the plugin after the HTTP server and before the library closes. This
-     lifts loopback-only. Open: whether an address off loopback also needs TLS, as basic
-     passwords and bearer tokens cross it (this session's view: yes, refused at start
-     without it);
-   - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
+   - done (COMPLETED, parts 1 to 4): the port, grants and checks; the stored roles and
+     `_security/role`; the plugin's C ABI and loader; the `auth.*` settings and the root's
+     wiring. With `auth.plugin.path` set, callers are checked, and `fintand` may listen off
+     loopback over TLS;
+   - next: `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
@@ -70,6 +60,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Off loopback takes both an authenticator and TLS** (this session, 2026-12-15; not ruled
+  on by Tom): HTTP basic passwords and bearer tokens cross that address, so `fintand`
+  refuses to start without TLS there. On loopback either may be left out.
+- **`auth.*` without `auth.plugin.path` is refused** (this session, 2026-12-15): naming
+  administrators while nothing checks callers would look like protection and give none.
+  A plugin with no administrators starts, with a warning: the stored roles may be enough.
+- **At stop, what the helper's io threads can reach is stopped but not destroyed** (this
+  session, 2026-12-15): `HttpApi`, the authenticator and its library outlive the helper's io
+  context, and the worker drops its queued jobs while that context is there. Before, a job
+  still queued held its exchange past the context's end, and a body that arrived during the
+  stop reached a destroyed `HttpApi`.
 - **Highlighters are engines compiled in behind one interface, plain alone for now**
   (Tom, 2026-12-15: "a built plugin, plain for now and we can add other engines later").
   The root builds them and passes them in; nothing is loaded at run time. A request naming

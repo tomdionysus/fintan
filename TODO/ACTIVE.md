@@ -44,10 +44,26 @@ Step 9, the document and index APIs (design 9), next, in parts, each red then gr
   2. `IndexMappings` and `Api`, the index and document APIs apart from HTTP, and the root's
      decoder over the kept mappings: done (COMPLETED), with the library fix it found (a
      shard commits a cursor moved past other shards' changes).
-  3. Next: the HTTP adapter on Dannan's router (segments split from the raw target and
-     percent-decoded, body read whole up to a bound, the work posted to the worker,
-     `X-Elastic-Product: Elasticsearch` on every answer) and the root's wiring; may go
-     with 9d.
+  3. Next, in progress (nothing written yet): `server/http_api.h`, the adapter. Shape found
+     in Dannan 0.14.2 (read from venus's `/usr/include/dannan`; the local checkout is past it):
+     - `target_segments(raw target)`: split `head().target()` on '/', empties dropped, each
+       percent-decoded (an id with `%2F` stays one segment); none for a bad escape.
+     - `http_response(ApiReply, head)`: `dannan::http::Response{status, headers, body}`,
+       `Content-Type: application/json`, `X-Elastic-Product: Elasticsearch`; no body for
+       HEAD. `core_error(status, reason)` for `ServerOptions::error_body`, ES-shaped.
+     - `HttpApi(Api&, Post post, HttpApiOptions{body_limit 100 MiB, idle})`,
+       `add_routes(Router&)`: `/` and `/{path...}` for get, head, put, post, delete;
+       `read_whole(body_limit)` then `post` to the worker, which calls `Api::handle`;
+       `Exchange::respond` may be called from any thread.
+     - Test: `fintan/test/server_http_api_test.cpp` drives it with Beast over
+       `StreamListener::inject` (an in-memory connection; `Carrier` is asio-style),
+       `post` running on the test's io_context. Move the API test's `Node` to a shared
+       test header. Add the adapter to `kAdapters` in `ioc_check_test.cpp`.
+     - Root: a plain HTTP listener, loopback only until 9d (settings `http.host`,
+       `http.port` 9200, in `server/settings.h`); `Api::tick` after the indexes' tick;
+       `new_id` from a randomness port (none in Fintan yet: add a real adapter and a fake);
+       `ServerOptions::default_headers` with `X-Elastic-Product`; stop order: server,
+       listener, then the rest. `LLMS.yaml`: the API becomes available (loopback, HTTP).
 - 9d, the root: the HTTPS listener (ECDSA or Ed25519 only), settings `https.*` as
   Anghammarad's; with no authenticator, loopback only (the Lugh plugin is later). Forwarding writes to the owner may wait for step 9
   or 11; until then a write is made on the owner.

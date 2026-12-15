@@ -22,7 +22,17 @@ Next, in order, each part red then green:
      against a fake. The root passes no authenticator yet, so `fintand` still lets every
      caller do everything, on loopback only;
    - done (COMPLETED): the roles' store and the `_security/role` routes;
-   - next: the C ABI and its loader, tested with a plugin built for the tests;
+   - next, designed and not started: the C ABI and its loader (design 9.2, "The plugin's
+     boundary"), tested with a plugin built for the tests. Four pieces: the C header
+     `server/include/fintand/plugin/authenticator.h`; `server/plugin_authenticator.*`, the
+     port over a plugin's table; `server/plugin_library.*`, the one caller of `dlopen`, an
+     adapter in the IoC check, which gains a `dlopen` pattern; and a plugin written in C
+     under `fintan/test/plugin/`. The models are Anghammarad's `auth/plugin_identity.cpp`,
+     `node/plugin_library.cpp` and `test/plugin/test_identity_plugin.c`;
+   - then the settings (the administrators' scopes and groups, the plugin's path and its own
+     settings) and the root's wiring, which lift loopback-only. Open: whether an address
+     off loopback also needs TLS, as basic passwords and bearer tokens cross it (this
+     session's view: yes, refused at start without it);
    - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
@@ -384,6 +394,10 @@ Owed to siblings (their trees, not edited from here):
   `query`, `field_security`, cluster privileges and the rest) is refused, since ignoring it
   would grant more than the role says. A deleted role is a value saying so, because a
   removed register can come back and would restore the access taken away.
+- The plugin's C ABI (this session, 2026-12-15): Anghammarad's shape, cut to what `fintand`
+  asks, which is who a token or a user and password names. Its host table gives the log, the
+  clocks, the settings and the answer, and no HTTP client or posted tasks: the Lugh plugin
+  binds over LDAPS, so it has its own sockets and thread in any case.
 - An `ApiRequest` carries its caller's `Access`, which grants nothing until set, so a path
   that forgets it is refused; and an empty basic password is refused before any directory
   sees it, as an LDAP bind with one succeeds as anonymous (RFC 4513 5.1.2).

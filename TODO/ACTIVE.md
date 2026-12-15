@@ -28,7 +28,11 @@ Next, in order, each part red then green:
    - done (COMPLETED, part 6): HTTP basic by LDAPS bind. Dannan 0.14.2, the pin, is older than
      `../dannan`: read its headers in `/usr/include` on the cluster;
    - next: a token's groups, through Lugh's API. With it, a test of the built library fetching
-     keys from a real HTTPS server: no test has done so (Decisions, Asio's symbols);
+     keys from a real HTTPS server: no test has done so (Decisions, Asio's symbols). Planned in
+     design 9.3, no code yet. First check in `../lugh`: the group's name field
+     (`lugh/api/representations.h`), and which scope name a client registers for. Then settings,
+     the port and its adapter (the IoC check's list), and `check_token` in `plugin.cpp`, which
+     must then answer from the io thread when it has to ask;
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 

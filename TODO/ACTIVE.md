@@ -35,10 +35,24 @@ Next, in order, each part red then green:
         c. Done (COMPLETED): the adapter over Dannan's messages, `server/node_shards`
            (`NodeShards` asks, `ShardQuestions` answers; types 1025 and 1026). The root
            registers the types; it makes neither side yet, so a question is refused.
-        d. Next: the API: `search`, `count` and `msearch` (`server/api.cpp`) answer through a
-           callback, as a scattered index answers later; an `_msearch` runs its searches one
-           after another, by a loop and not by recursion. `_shards` failures,
-           `allow_partial_search_results`, the `scatter_documents` setting, the root's wiring.
+        d. Next: the API, and scattering turned on. As designed, none of it written:
+           - `Api` takes a `Scatter&` and calls it where `Api::search` and `Api::count`
+             (`server/api.cpp`) call `_indexes.search`. Names, access and the body are read
+             before anything is asked, so those refusals are thrown as now.
+           - A request's indexes are all asked at once; the last answer makes the reply. What
+             throws in a callback is answered with `failure_reply(classify())`, as `handle`
+             does. With several errors, the first by index name is given.
+           - `_msearch` runs one search after another, by a loop and not by recursion, as a
+             search answered at once would otherwise deepen the stack by each line.
+           - `ReplyOptions` (`server/search.h`) grows the failed shards; `_shards` then gives
+             `failed` and `failures` (index, shard, node, reason), in a search and a count.
+           - `allow_partial_search_results=false` with a failed shard is a 503,
+             `search_phase_execution_exception`. It is accepted and ignored today.
+           - The `scatter_documents` setting (`server/settings`), and the root's wiring of
+             `NodeShards`, `Scatter` and `ShardQuestions`, the last stopped with `forwarded`.
+           - `fintan/test/api_node.h` makes the `Scatter` for the API's tests.
+           - With it: `LLMS.yaml`, `README.md`'s Status and `docs/`, which describe what
+             `fintand` does.
      3. The interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
@@ -105,6 +119,10 @@ Owed to siblings (their trees, not edited from here):
     between the rounds does not count against its node.
   - An `_msearch`'s searches run one after another: each node searches on one worker, so
     sending them together would mostly use up their deadlines in its queue.
+  - A question between nodes has no no-progress deadline, only its round's: a node searching
+    sends nothing meanwhile, and would otherwise be cut off while at work.
+  - A search several of whose indexes fail gives the first error by index name, so the same
+    failure answers alike whichever node was slower.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

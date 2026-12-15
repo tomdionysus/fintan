@@ -17,20 +17,21 @@ Steps 1 to 10 of the order of work are done (COMPLETED): the library and its mea
 over HTTP or TLS.
 
 Next, in order, each part red then green:
-1. Authentication and permissions (design 9 and 9.2), which lift the loopback-only rule:
-   - done (COMPLETED, parts 1 to 4): the port, grants and checks; the stored roles and
-     `_security/role`; the plugin's C ABI and loader; the `auth.*` settings and the root's
-     wiring. With `auth.plugin.path` set, callers are checked, and `fintand` may listen off
-     loopback over TLS;
-   - done (COMPLETED, part 5): `plugins/auth_lugh/` (design 9.3) takes bearer tokens. Built
-     with `-DFINTAN_BUILD_AUTH_LUGH=ON`; on corvus-jupiter `lugh-dev` 0.8.0 is unpacked, not
-     installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
-   - done (COMPLETED, part 6): HTTP basic by LDAPS bind. Dannan 0.14.2, the pin, is older than
-     `../dannan`: read its headers in `/usr/include` on the cluster;
-   - done (COMPLETED, part 7): a token's groups, through Lugh's API. Not tried against a real
-     Lugh, nor has the real `fintand` run with this plugin;
-2. Next: step 11, forwarding writes to the owner, scatter-gather (searches over several indexes
-   and patterns), cluster health and `_cat`.
+1. Step 11, through the server (design 9.4, a draft; no code yet), in parts:
+   - 11a, forwarding: a write arriving at a node that does not own its index goes to the owner.
+     First read Dannan 0.14.2's `Context` messages (`/usr/include/dannan/context.h`,
+     `net/client.h` and `net/server.h` on the cluster): the size bound, how a handler answers
+     later, how a deadline is given. Then the tests, red, over `ApiNode` pairs
+     (`fintan/test/api_node.h`) with a fake of the port, and one over `dagda::test::Cluster`;
+   - 11b, searches over several indexes, lists and patterns, `_all` and no index at all;
+   - 11c, cluster health and the common `_cat` endpoints;
+   - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
+     interop gate with the official clients, by hand.
+2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
+   `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
+   0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
+   -DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`. Dannan 0.14.2, the pin, is older
+   than `../dannan`: read its headers in `/usr/include` on the cluster.
 
 Waiting:
 - Compaction, and keying the documents by incarnation, wait for Dagda 0.9.0 (Decisions).
@@ -65,6 +66,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Forwarding writes** (this session, 2026-12-15; Tom has not ruled on it; design 9.4): the
+  whole request goes to the owner, not the store's call, because the owner must also grow the
+  mapping, check conditions and wait for the refresh, and all of that is already one call
+  there. A request is forwarded once only, so two nodes that each think the other owns an
+  index cannot pass it back and forth.
 
 - **A token's groups in the Lugh plugin** (this session, 2026-12-15; Tom has not ruled on it):
   when they cannot be read within two seconds the token is accepted without them, not answered

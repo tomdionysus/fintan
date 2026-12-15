@@ -25,8 +25,8 @@ Next, in order, each part red then green:
    - done (COMPLETED, part 5): `plugins/auth_lugh/` (design 9.3) takes bearer tokens. Built
      with `-DFINTAN_BUILD_AUTH_LUGH=ON`; on corvus-jupiter `lugh-dev` 0.8.0 is unpacked, not
      installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
-   - next: HTTP basic by LDAPS bind (the plugin refuses it until then). Open: how a user
-     name is told to be a person's or a service's (design 9.3). Then groups;
+   - next: HTTP basic by LDAPS bind (the plugin refuses it until then), with its own small
+     BER and LDAP client; then groups;
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
@@ -67,6 +67,8 @@ Owed to siblings (their trees, not edited from here):
 - **The Lugh plugin refuses a token bound to a key or certificate, and checks basic with no
   credential of its own** (this session, 2026-12-15; design 9.3, not ruled on by Tom): it
   cannot see a binding's proof, and a bound caller can read their own groups over LDAP.
+- **For HTTP basic, a plain name is a person and `service/NAME` a service** (Tom,
+  2026-12-15): trying both would make Lugh count and audit a failed bind.
 - **A token is "unavailable" only while its claimed issuer's first keys have not come, and
   the plugin refuses a setting it does not know** (this session, 2026-12-15): a good token
   must not read as a bad one while Lugh is down, junk is still refused, and a misspelt

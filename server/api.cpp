@@ -813,7 +813,7 @@ json::object Api::search_index(const std::string& index, const json::value& body
   const auto results = _indexes.search(index, search.request);
   if (!results) throw index_missing(index);
   return search_reply(
-      index, search, *results, [&](std::string_view id) { return _documents.get(index, id); },
+      index, search, *results, [&](std::string_view id) { return _documents.get(index, id); }, _highlighters,
       ReplyOptions{.shards = status->shards.size(), .typed_keys = typed_keys, .total_as_int = total_as_int});
 }
 

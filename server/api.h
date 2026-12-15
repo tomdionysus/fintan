@@ -20,6 +20,7 @@
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
 #include "server/document_store.h"
+#include "server/highlight.h"
 #include "server/index_mappings.h"
 
 // fintand's Elasticsearch API, its index, document and search APIs (design 9, steps 9c and 10), apart from HTTP: a request is its
@@ -66,8 +67,14 @@ class Api {
   // A new document's id, for POST /{index}/_doc: the root's, from its randomness.
   using NewId = std::function<std::string()>;
 
-  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, NewId new_id, ApiOptions options = {})
-      : _indexes(indexes), _documents(documents), _mappings(mappings), _new_id(std::move(new_id)), _options(std::move(options)) {}
+  // `highlighters` names the engines a search may highlight with; each outlives the API.
+  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Highlighters highlighters, NewId new_id, ApiOptions options = {})
+      : _indexes(indexes),
+        _documents(documents),
+        _mappings(mappings),
+        _highlighters(std::move(highlighters)),
+        _new_id(std::move(new_id)),
+        _options(std::move(options)) {}
 
   // Answers the request through `respond`, now or at a later tick.
   void handle(const ApiRequest& request, Respond respond);
@@ -131,6 +138,7 @@ class Api {
   index::Indexes& _indexes;
   DocumentStore& _documents;
   IndexMappings& _mappings;
+  Highlighters _highlighters;
   NewId _new_id;
   ApiOptions _options;
   std::vector<Wait> _waits;

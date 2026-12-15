@@ -18,6 +18,7 @@
 #include "server/index_mappings.h"
 #include "server/mapping.h"
 #include "server/owner_leases.h"
+#include "server/plain_highlighter.h"
 
 // One node of fintand for the API's tests, wired as the root wires it over the fake store: its documents space (with
 // the owners' leases and the kept mappings) and its indexes space; new ids are "id-1", "id-2" and so on.
@@ -35,7 +36,9 @@ struct ApiNode {
             [this](std::string_view index, std::string_view source) { return server::read_source(source, mappings.get(index).value_or(server::Mapping{})); },
             [this](std::string_view index) { indexes.changed(index); }),
         indexes(space, space, leases, store),
-        api(indexes, store, mappings, [this] { return "id-" + std::to_string(++ids); }, std::move(options)) {}
+        api(
+            indexes, store, mappings, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
+            [this] { return "id-" + std::to_string(++ids); }, std::move(options)) {}
 
   FakeNode docs;
   FakeNode space;
@@ -43,6 +46,7 @@ struct ApiNode {
   server::OwnerLeases leases;
   server::DocumentStore store;
   index::Indexes indexes;
+  server::PlainHighlighter plain;
   int ids = 0;
   server::Api api;
 };

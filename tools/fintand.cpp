@@ -59,6 +59,7 @@
 #include "server/index_mappings.h"
 #include "server/mapping.h"
 #include "server/owner_leases.h"
+#include "server/plain_highlighter.h"
 #include "server/settings.h"
 
 int main(int argc, char** argv) {
@@ -109,6 +110,8 @@ int main(int argc, char** argv) {
   std::unique_ptr<server::IndexMappings> mappings;
   std::unique_ptr<server::DocumentStore> documents;
   std::unique_ptr<index::Indexes> indexes;
+  // The engines a search may highlight with, by the type that names them; another is added here.
+  const server::PlainHighlighter plain;
   std::unique_ptr<server::Api> api;
   std::unique_ptr<server::HttpApi> http_api;
   std::unique_ptr<dannan::listen::StreamListener> listener;
@@ -174,7 +177,7 @@ int main(int argc, char** argv) {
     indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
-    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, new_id);
+    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id);
 
     // The tick, every index.tick_ms on the worker; what it could not do is logged, and tried again at the next.
     timer.emplace(work);

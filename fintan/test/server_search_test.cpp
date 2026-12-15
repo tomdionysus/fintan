@@ -17,7 +17,9 @@
 
 #include "fintan/query/query.h"
 #include "fintan/query/search.h"
+#include "server/highlight.h"
 #include "server/mapping.h"
+#include "server/plain_highlighter.h"
 #include "server/search.h"
 
 // A search body in Elasticsearch's words, read under the index's mapping into the library's request: the Query DSL by
@@ -316,7 +318,7 @@ TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {
   EXPECT_EQ(search_of(R"({"sort": ["tag"], "search_after": ["a", "x"], "from": 1})"), "illegal_argument_exception");
   EXPECT_EQ(search_of(R"({"sort": ["_doc"]})"), "illegal_argument_exception");
   EXPECT_EQ(search_of(R"({"sort": [{"tag": "sideways"}]})"), "illegal_argument_exception");
-  EXPECT_EQ(search_of(R"({"highlight": {"fields": {"title": {}}}})"), "illegal_argument_exception");
+  EXPECT_EQ(search_of(R"({"post_filter": {"match_all": {}}})"), "illegal_argument_exception");
   EXPECT_EQ(search_of(R"({"querry": {}})"), "parsing_exception");
 }
 
@@ -383,7 +385,7 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
     return fintan::server::Stored{
         .source = R"({"title": "t", "secret": 1, "user": {"name": "n", "password": "p"}})", .seq_no = 4, .primary_term = 2, .version = 3};
   };
-  const auto reply = fintan::server::search_reply("idx", search, results, fetch, {.shards = 2, .typed_keys = false, .total_as_int = false});
+  const auto reply = fintan::server::search_reply("idx", search, results, fetch, {}, {.shards = 2, .typed_keys = false, .total_as_int = false});
   EXPECT_EQ(json::value(reply), parsed(R"({
     "took": 0, "timed_out": false, "_shards": {"total": 2, "successful": 2, "skipped": 0, "failed": 0},
     "hits": {"total": {"value": 3, "relation": "eq"}, "max_score": null, "hits": [
@@ -397,7 +399,7 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
       "none": {"value": null}}})"));
 
   // typed_keys names each aggregation by its type, as the Java client asks; rest_total_hits_as_int gives the total bare.
-  const auto typed = fintan::server::search_reply("idx", search, results, fetch, {.shards = 1, .typed_keys = true, .total_as_int = true});
+  const auto typed = fintan::server::search_reply("idx", search, results, fetch, {}, {.shards = 1, .typed_keys = true, .total_as_int = true});
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("sterms#tags"));
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("date_histogram#days"));
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("lterms#flags"));
@@ -417,4 +419,119 @@ TEST(ServerSearch, FiltersTheSourceByDottedPatterns) {
   EXPECT_EQ(filtered(R"({"_source": {"excludes": ["*b"]}})"), parsed(R"({"a": 1, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}})"));
   EXPECT_EQ(fintan::server::format_date(-1), "1969-12-31T23:59:59.999Z");
   EXPECT_EQ(fintan::server::format_date(951782400000), "2000-02-29T00:00:00.000Z");
+}
+
+namespace {
+
+// The "highlight" of the one hit `source` is, under a search body; null when it has none.
+json::value highlighted(std::string_view body, std::string_view source) {
+  const auto fields = parse_mapping(parsed(R"({"properties": {
+    "title": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 20}, "en": {"type": "text", "analyzer": "english"}}},
+    "tag": {"type": "keyword", "normalizer": "lowercase"},
+    "user": {"properties": {"name": {"type": "text"}}},
+    "count": {"type": "long"}
+  }})"));
+  const fintan::server::PlainHighlighter plain;
+  query::Results results;
+  results.total = 1;
+  results.hits = {query::Hit{.id = "a", .score = 1, .sort = {}}};
+  const auto fetch = [&](std::string_view) -> std::optional<fintan::server::Stored> {
+    return fintan::server::Stored{.source = std::string(source), .seq_no = 0, .primary_term = 1, .version = 1};
+  };
+  const auto reply =
+      fintan::server::search_reply("idx", parse_search(parsed(body), fields), results, fetch, {.engines = {{"plain", &plain}}, .fallback = "plain"}, {});
+  const auto& hit = reply.at("hits").at("hits").as_array().at(0).as_object();
+  return hit.contains("highlight") ? hit.at("highlight") : json::value(nullptr);
+}
+
+// The title's fragments for one query, with options; the query and the options as JSON.
+json::value titled(const std::string& query, const std::string& options, const std::string& title) {
+  const auto out = highlighted(R"({"query": )" + query + R"(, "highlight": {"fields": {"title": )" + options + "}}}", R"({"title": )" + title + "}");
+  return out.is_null() ? out : out.at("title");
+}
+
+}  // namespace
+
+TEST(ServerSearch, HighlightsWhatEachQueryMatches) {
+  const std::string text = R"("The Quick brown fox, quick")";
+  EXPECT_EQ(titled(R"({"match": {"title": "QUICK"}})", "{}", text), parsed(R"(["The <em>Quick</em> brown fox, <em>quick</em>"])"));
+  EXPECT_EQ(titled(R"({"match_phrase": {"title": "quick brown"}})", "{}", text), parsed(R"(["The <em>Quick</em> <em>brown</em> fox, quick"])"));
+  EXPECT_EQ(titled(R"({"match_phrase": {"title": "quick fox"}})", "{}", text), json::value(nullptr));
+  EXPECT_EQ(titled(R"({"match_phrase_prefix": {"title": "brown fo"}})", "{}", text), parsed(R"(["The Quick <em>brown</em> <em>fox</em>, quick"])"));
+  EXPECT_EQ(titled(R"({"prefix": {"title": "bro"}})", "{}", text), parsed(R"(["The Quick <em>brown</em> fox, quick"])"));
+  EXPECT_EQ(titled(R"({"wildcard": {"title": "f?x"}})", "{}", text), parsed(R"(["The Quick brown <em>fox</em>, quick"])"));
+  EXPECT_EQ(titled(R"({"regexp": {"title": "b.*n"}})", "{}", text), parsed(R"(["The Quick <em>brown</em> fox, quick"])"));
+  EXPECT_EQ(titled(R"({"fuzzy": {"title": "fix"}})", "{}", text), parsed(R"(["The Quick brown <em>fox</em>, quick"])"));
+  EXPECT_EQ(titled(R"({"query_string": {"query": "title:fox"}})", "{}", text), parsed(R"(["The Quick brown <em>fox</em>, quick"])"));
+  EXPECT_EQ(titled(R"({"match_all": {}})", "{}", text), json::value(nullptr));
+  // A filter's terms are marked and a must_not's are not.
+  EXPECT_EQ(titled(R"({"bool": {"filter": [{"term": {"title": "fox"}}], "must_not": [{"term": {"title": "brown"}}]}})", "{}", text),
+            parsed(R"(["The Quick brown <em>fox</em>, quick"])"));
+}
+
+TEST(ServerSearch, HighlightsTheFieldsAskedFromTheSource) {
+  const std::string source = R"({"title": ["Red foxes", "none", "a fox"], "tag": "Fox", "user.name": "fox", "user": {"name": ["x", "fox y"]}, "count": 3})";
+  // Each matching value; a multi-field reads its parent's values with its own analyser.
+  EXPECT_EQ(highlighted(R"({"query": {"match": {"title.en": "fox"}}, "highlight": {"fields": {"title.en": {}, "title": {}}}})", source),
+            parsed(R"({"title.en": ["Red <em>foxes</em>", "a <em>fox</em>"]})"));
+  EXPECT_EQ(highlighted(R"({"query": {"term": {"title.keyword": "a fox"}}, "highlight": {"fields": {"title*": {}}}})", source),
+            parsed(R"({"title.keyword": ["<em>a fox</em>"]})"));
+  EXPECT_EQ(highlighted(R"({"query": {"match": {"user.name": "fox"}}, "highlight": {"fields": {"user.name": {}}}})", source),
+            parsed(R"({"user.name": ["<em>fox</em>", "<em>fox</em> y"]})"));
+  // The normalised keyword; without require_field_match, every field's terms in each field.
+  EXPECT_EQ(highlighted(R"({"query": {"term": {"tag": "FOX"}}, "highlight": {"fields": [{"tag": {}}, {"title": {}}]}})", source),
+            parsed(R"({"tag": ["<em>Fox</em>"]})"));
+  EXPECT_EQ(highlighted(R"({"query": {"term": {"tag": "FOX"}}, "highlight": {"require_field_match": false, "fields": {"tag": {}, "title": {}}}})", source),
+            parsed(R"({"tag": ["<em>Fox</em>"], "title": ["a <em>fox</em>"]})"));
+  // A number, or a field the mapping lacks, gives nothing; nor does a value past ignore_above.
+  EXPECT_EQ(highlighted(R"({"query": {"term": {"count": 3}}, "highlight": {"fields": {"count": {}, "absent": {}}}})", source), json::value(nullptr));
+  EXPECT_EQ(highlighted(R"({"query": {"prefix": {"title.keyword": "a"}}, "highlight": {"fields": {"title.keyword": {}}}})",
+                        R"({"title": "a value of more than twenty"})"),
+            json::value(nullptr));
+}
+
+TEST(ServerSearch, CutsHighlightsIntoFragmentsAsThePlainHighlighterDoes) {
+  const std::string text = R"("one fox two three fox four five six")";
+  const std::string fox = R"({"match": {"title": "fox"}})";
+  const std::string both = R"({"match": {"title": "fox four"}})";
+  // Best first, the earlier first of equals; the span fragmenter leaves no short tail, the simple one cuts it.
+  EXPECT_EQ(titled(fox, R"({"fragment_size": 10})", text), parsed(R"(["one <em>fox</em>", " <em>fox</em> four five six"])"));
+  EXPECT_EQ(titled(both, R"({"fragment_size": 10})", text), parsed(R"([" <em>fox</em> <em>four</em> five six", "one <em>fox</em>"])"));
+  EXPECT_EQ(titled(both, R"({"fragment_size": 10, "number_of_fragments": 1})", text), parsed(R"([" <em>fox</em> <em>four</em> five six"])"));
+  EXPECT_EQ(titled(fox, R"({"fragment_size": 10, "fragmenter": "simple"})", text), parsed(R"(["one <em>fox</em>", " <em>fox</em> four"])"));
+  EXPECT_EQ(titled(fox, R"({"fragment_size": 10, "number_of_fragments": 0})", text), parsed(R"(["one <em>fox</em> two three <em>fox</em> four five six"])"));
+  // No cut falls inside a phrase.
+  EXPECT_EQ(titled(R"({"match_phrase": {"title": "two three fox"}})", R"({"fragment_size": 10})", text),
+            parsed(R"([" <em>two</em> <em>three</em> <em>fox</em>"])"));
+  // Sizes count UTF-16 units: the clef is two.
+  EXPECT_EQ(titled(fox, R"({"fragment_size": 8})", R"("\uD834\uDD1E a fox bb cc")"), parsed(R"([" <em>fox</em> bb cc"])"));
+  // Values in order, or by score across them.
+  const std::string many = R"(["a fox", "fox four"])";
+  EXPECT_EQ(titled(both, "{}", many), parsed(R"(["a <em>fox</em>", "<em>fox</em> <em>four</em>"])"));
+  EXPECT_EQ(titled(both, R"({"order": "score"})", many), parsed(R"(["<em>fox</em> <em>four</em>", "a <em>fox</em>"])"));
+  // What is given when nothing matches: whole words of the first value.
+  EXPECT_EQ(titled(R"({"match": {"title": "absent"}})", R"({"no_match_size": 8})", text), parsed(R"(["one fox"])"));
+  EXPECT_EQ(titled(R"({"match": {"title": "absent"}})", R"({"no_match_size": 2})", text), json::value(nullptr));
+  // A field's options over the body's; the text escaped and the tags not.
+  EXPECT_EQ(highlighted(R"({"query": {"match": {"title": "fox"}}, "highlight": {"encoder": "html", "pre_tags": ["<x>"], "post_tags": ["</x>"],
+                            "fields": {"title": {"pre_tags": "<b>", "post_tags": "</b>"}}}})",
+                        R"({"title": "a <i> fox & 'x'/"})"),
+            parsed(R"({"title": ["a &lt;i&gt; <b>fox</b> &amp; &#x27;x&#x27;&#x2F;"]})"));
+}
+
+TEST(ServerSearch, RefusesAHighlightItCannotGive) {
+  const auto highlight = [](const std::string& options) {
+    return refusal([&] { highlighted(R"({"highlight": {"fields": {"title": )" + options + "}}}", R"({"title": "a"})"); });
+  };
+  EXPECT_EQ(highlight(R"({"type": "plain"})"), "none");
+  EXPECT_EQ(highlight(R"({"type": "unified"})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"highlight_query": {"match_all": {}}})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"boundary_scanner": "word"})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"fragmenter": "other"})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"pre_tags": ["<b>"]})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"fragment_size": -1})"), "illegal_argument_exception");
+  EXPECT_EQ(highlight(R"({"nonsense": 1})"), "parsing_exception");
+  EXPECT_EQ(highlight("3"), "parsing_exception");
+  EXPECT_EQ(refusal([] { highlighted(R"({"highlight": {"fields": {"title": {}}}})", R"({"title": ")" + std::string(1000001, 'a') + R"("})"); }),
+            "illegal_argument_exception");
 }

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "fintan/analysis/analyser.h"
+#include "fintan/unicode/utf8.h"
 
 namespace fintan::server {
 
@@ -83,9 +84,9 @@ constexpr std::string_view kNotYet[] = {"match_bool_prefix",
                                         "type"};
 
 // The search body's keys Elasticsearch has that fintand does not take yet.
-constexpr std::string_view kBodyNotYet[] = {"highlight", "post_filter", "script_fields", "docvalue_fields", "stored_fields", "fields",           "suggest",
-                                            "collapse",  "rescore",     "min_score",     "indices_boost",   "pit",           "runtime_mappings", "knn",
-                                            "rank",      "slice",       "stats",         "terminate_after", "ext",           "retriever"};
+constexpr std::string_view kBodyNotYet[] = {"post_filter", "script_fields", "docvalue_fields", "stored_fields", "fields",           "suggest", "collapse",
+                                            "rescore",     "min_score",     "indices_boost",   "pit",           "runtime_mappings", "knn",     "rank",
+                                            "slice",       "stats",         "terminate_after", "ext",           "retriever"};
 
 bool among(std::string_view name, std::initializer_list<std::string_view> names) { return std::find(names.begin(), names.end(), name) != names.end(); }
 
@@ -1595,6 +1596,110 @@ query::SortValue cursor_value(const json::value& value) {
   throw unsupported("search_after value [" + text_of(value) + "]: a number, a string or null");
 }
 
+// A highlight option's whole number, within Elasticsearch's int.
+std::size_t highlight_size(const json::value& value, std::string_view name) {
+  const auto out = count(value, name);
+  if (out > 0x7FFFFFFFU) throw unsupported("[" + std::string(name) + "] is too large: [" + std::to_string(out) + "]");
+  return static_cast<std::size_t>(out);
+}
+
+// The first of a list of tags, or the one given bare.
+std::string first_tag(const json::value& value, std::string_view name) {
+  if (!value.is_array()) return string_of(value, name);
+  if (value.as_array().empty()) throw unsupported("[" + std::string(name) + "] must give a tag");
+  for (const auto& tag : value.as_array()) string_of(tag, name);
+  return std::string(value.as_array().front().as_string());
+}
+
+struct HighlightSettings {
+  HighlightOptions options;
+  std::string type;
+  bool require_field_match = true;
+};
+
+// The options of a highlight body, or of one of its fields, over those it starts from.
+HighlightSettings highlight_settings(const json::object& body, HighlightSettings out, bool field) {
+  auto pre = false;
+  auto post = false;
+  for (const auto& [key, value] : body) {
+    if (key == "fields" && !field) {
+    } else if (key == "pre_tags") {
+      out.options.pre_tag = first_tag(value, key);
+      pre = true;
+    } else if (key == "post_tags") {
+      out.options.post_tag = first_tag(value, key);
+      post = true;
+    } else if (key == "fragment_size") {
+      out.options.fragment_size = highlight_size(value, key);
+    } else if (key == "number_of_fragments") {
+      out.options.number_of_fragments = highlight_size(value, key);
+    } else if (key == "no_match_size") {
+      out.options.no_match_size = highlight_size(value, key);
+    } else if (key == "require_field_match") {
+      out.require_field_match = flag(value, key);
+    } else if (key == "type") {
+      out.type = string_of(value, key);
+    } else if (key == "order") {
+      const auto order = string_of(value, key);
+      if (order != "score" && order != "none") throw unsupported("[order] must be score or none, not [" + order + "]");
+      out.options.by_score = order == "score";
+    } else if (key == "encoder" && !field) {
+      const auto encoder = string_of(value, key);
+      if (encoder != "html" && encoder != "default") throw unsupported("[encoder] must be default or html, not [" + encoder + "]");
+      out.options.html = encoder == "html";
+    } else if (key == "fragmenter") {
+      const auto fragmenter = string_of(value, key);
+      if (fragmenter != "span" && fragmenter != "simple") throw unsupported("unknown fragmenter option [" + fragmenter + "]");
+      out.options.fragmenter = fragmenter == "simple" ? Fragmenter::kSimple : Fragmenter::kSpan;
+    } else if (among(key, {"highlight_query", "matched_fields", "phrase_limit", "force_source", "boundary_scanner", "boundary_scanner_locale", "boundary_chars",
+                           "boundary_max_scan", "fragment_offset", "tags_schema", "max_analyzed_offset"})) {
+      throw unsupported("highlight's [" + std::string(key) + "] is not supported by fintand yet");
+    } else {
+      throw parsing("[highlight] unknown field [" + std::string(key) + "]");
+    }
+  }
+  if (pre != post) throw unsupported(pre ? "pre_tags are set but post_tags are not set" : "post_tags are set but pre_tags are not set");
+  return out;
+}
+
+bool glob(std::string_view pattern, std::string_view text, bool prefix);
+
+std::vector<HighlightField> highlights_of(const json::value& value, const query::Query& query, const Mapping& mapping) {
+  const auto& body = object_of(value, "highlight");
+  const auto shared = highlight_settings(body, {}, false);
+  std::vector<HighlightField> out;
+  const auto add = [&](std::string_view name, const json::value& options) {
+    const auto settings = highlight_settings(object_of(options, name), shared, true);
+    const auto pattern = name.find('*') != std::string_view::npos;
+    for (const auto& mapped : mapping.fields) {
+      if (pattern ? !glob(name, mapped.name, false) : mapped.name != name) continue;
+      const auto kind = kind_of(mapping, mapped.name);
+      if (kind != Kind::kText && kind != Kind::kKeyword) continue;
+      out.push_back(
+          HighlightField{.name = mapped.name,
+                         .source = mapped.parent.empty() ? mapped.name : mapped.parent,
+                         .type = settings.type,
+                         .field = field_of(mapped),
+                         .ignore_above = mapped.ignore_above,
+                         .options = settings.options,
+                         .marks = highlight_marks(query, mapping, settings.require_field_match ? std::optional<std::string_view>(mapped.name) : std::nullopt)});
+    }
+  };
+  for (const auto& [key, fields] : body) {
+    if (key != "fields") continue;
+    if (fields.is_array()) {
+      for (const auto& entry : fields.as_array()) {
+        const auto& one = object_of(entry, "fields");
+        if (one.size() != 1) throw parsing("[highlight] [fields] given as an array must hold objects of one field each");
+        for (const auto& [name, options] : one) add(name, options);
+      }
+    } else {
+      for (const auto& [name, options] : object_of(fields, "fields")) add(name, options);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 query::Query parse_query(const dannan::json::value& query, const Mapping& mapping) { return QueryReader(mapping).read(query); }
@@ -1606,6 +1711,7 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
   const auto& object = object_of(body, "search");
   QueryReader queries(mapping);
   const json::value* after = nullptr;
+  const json::value* highlight = nullptr;
   auto aggregations_given = false;
   for (const auto& [key, value] : object) {
     if (key == "query") {
@@ -1622,6 +1728,8 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
         add_sort(value, out.request.sort);
     } else if (key == "search_after") {
       after = &value;
+    } else if (key == "highlight") {
+      highlight = &value;
     } else if (key == "aggs" || key == "aggregations") {
       if (aggregations_given) throw parsing("Found two aggregation definitions: aggs and aggregations");
       aggregations_given = true;
@@ -1644,6 +1752,7 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
                     " in [" + std::string(key) + "].");
     }
   }
+  if (highlight != nullptr) out.highlights = highlights_of(*highlight, out.request.query, mapping);
   const auto window = out.request.from + out.request.size;
   if (out.request.from > query::kMaxResultWindow || out.request.size > query::kMaxResultWindow || window > query::kMaxResultWindow)
     throw unsupported("Result window is too large, from + size must be less than or equal to: [" + std::to_string(query::kMaxResultWindow) + "] but was [" +
@@ -1739,6 +1848,42 @@ json::object filter_object(const json::object& from, const std::string& prefix, 
       auto kept = filter_value(value, path, false, filter);
       if ((kept.is_object() && !kept.as_object().empty()) || (kept.is_array() && !kept.as_array().empty())) out[key] = std::move(kept);
     }
+  }
+  return out;
+}
+
+// The values at a dotted path as text, arrays flattened: each key may itself hold dots, as a source may give them.
+void values_at(const json::value& value, std::string_view path, std::vector<std::string>& into) {
+  if (value.is_array()) {
+    for (const auto& entry : value.as_array()) values_at(entry, path, into);
+  } else if (value.is_object()) {
+    for (const auto& [key, inner] : value.as_object()) {
+      const std::string_view name = key;
+      if (path == name)
+        values_at(inner, "", into);
+      else if (!name.empty() && path.size() > name.size() && path.starts_with(name) && path[name.size()] == '.')
+        values_at(inner, path.substr(name.size() + 1), into);
+    }
+  } else if (path.empty() && !value.is_null()) {
+    into.push_back(value.is_string() ? std::string(value.as_string()) : text_of(value));
+  }
+}
+
+json::object highlight_json(const json::value& source, const std::vector<HighlightField>& fields, const Highlighters& highlighters) {
+  json::object out;
+  for (const auto& field : fields) {
+    std::vector<std::string> values;
+    values_at(source, field.source, values);
+    if (field.ignore_above) std::erase_if(values, [&](const std::string& value) { return unicode::decode_utf8(value).size() > *field.ignore_above; });
+    for (const auto& value : values)
+      if (const auto length = utf16_length(value); length > kMaxAnalyzedOffset)
+        throw unsupported("The length [" + std::to_string(length) + "] of field [" + field.name +
+                          "] exceeds the [index.highlight.max_analyzed_offset] limit [" + std::to_string(kMaxAnalyzedOffset) + "].");
+    const auto fragments = highlighter(highlighters, field.type, field.name).fragments(values, field);
+    if (fragments.empty()) continue;
+    json::array list;
+    for (const auto& fragment : fragments) list.push_back(json::value(fragment));
+    out[field.name] = std::move(list);
   }
   return out;
 }
@@ -1864,7 +2009,8 @@ dannan::json::object filter_source(const dannan::json::object& source, const Sou
 }
 
 dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch,
-                                  const ReplyOptions& options) {
+                                  const Highlighters& highlighters, const ReplyOptions& options) {
+  for (const auto& field : search.highlights) highlighter(highlighters, field.type, field.name);
   const auto scored =
       !search.sorted || std::any_of(search.request.sort.begin(), search.request.sort.end(), [](const query::SortKey& key) { return key.field.empty(); });
   const auto filtered = !search.source.includes.empty() || !search.source.excludes.empty();
@@ -1881,9 +2027,11 @@ dannan::json::object search_reply(std::string_view index, const Search& search, 
     }
     entry["_score"] = scored ? json::value(hit.score) : json::value(nullptr);
     if (scored) best = std::max(best.value_or(hit.score), hit.score);
-    if (search.source.enabled) {
-      if (auto source = json::parse(stored->source); source && source->is_object())
-        entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
+    if (search.source.enabled || !search.highlights.empty()) {
+      if (auto source = json::parse(stored->source); source && source->is_object()) {
+        if (auto highlight = highlight_json(*source, search.highlights, highlighters); !highlight.empty()) entry["highlight"] = std::move(highlight);
+        if (search.source.enabled) entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
+      }
     }
     if (search.sorted) {
       json::array sort;

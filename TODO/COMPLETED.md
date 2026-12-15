@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10c (iii), highlighting
+
+- `server/highlight.{h,cpp}`: the `Highlighter` interface, the engines by name with a
+  default (`Highlighters`, built in `tools/fintand.cpp`), and what a query marks in a field
+  (`highlight_marks`: every clause but must_not, phrases only where they stand together,
+  any field's terms when require_field_match is false).
+- `server/plain_highlighter.{h,cpp}`: the one engine, after Lucene's Highlighter: the stored
+  value analysed again, the span and simple fragmenters, sizes in UTF-16 units, a fragment
+  scored by its different marked terms, no_match_size. It never cuts inside a phrase.
+- `server/search.cpp`: "highlight" read with its options, body and field, `*` in field names,
+  the html encoder; each hit's "highlight" in the answer. A type not built, and the options
+  `server/search.h` lists, are refused; so is a value past 1,000,000 UTF-16 units.
+- Gate: 265 of 265 on corvus-neptune (2 disabled); the red run, the engine stubbed to find
+  nothing, failed the 4 tests that need its fragments.
+
 ## 2026-12-15: step 10, part 10c, date round-up
 
 - `parse_date(text, round_up)`: rounded up, a missing month or day is 1 and a missing hour,

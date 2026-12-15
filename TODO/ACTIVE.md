@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 10 of the order of work, search over the Elasticsearch API; 10a and 10b are done. Steps 1 to 9 are
+Step 10 of the order of work, search over the Elasticsearch API, is done (10a to 10c). Steps 1 to 9 are
 done (COMPLETED): the library and its measurements, `fintand`'s document store, change log
 and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
@@ -23,14 +23,9 @@ Next, in order, each part red then green:
      the `_source` filter and the hit flags (`Search`).
    - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
      `_count` and `_msearch` on one index each.
-   - 10c, in progress, one commit each. Done (COMPLETED): (i) match_phrase_prefix and
-     match_all scoring 1; (ii) query_string, simple_query_string and the URL's q; date
-     round-up. Now: highlighting (iii), engines behind one interface (Decisions). Order:
-     `server/highlight.h` (interface, options, terms) and the plain engine; `parse_search`
-     resolves "highlight" (it leaves kBodyNotYet) into a plan; `tools/fintand.cpp` builds
-     the engines and hands them to the API and `search_reply`; then LLMS.yaml and
-     `server/search.h`'s comment stop calling highlighting unsupported.
-2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
+   - 10c, done (COMPLETED): match_phrase_prefix, match_all scoring 1, the query strings
+     and the URL's q, date round-up, and highlighting by the plain engine.
+2. Next: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 
 Waiting:

@@ -19,6 +19,7 @@
 #include "fintan/query/query.h"
 #include "fintan/query/search.h"
 #include "server/document_store.h"
+#include "server/highlight.h"
 #include "server/mapping.h"
 
 // A search body in Elasticsearch's words (design 9, step 10), read under the index's mapping into the library's
@@ -40,8 +41,15 @@
 // Elasticsearch's (an unknown query or key, two queries in one object); illegal_argument_exception for what fintand
 // cannot answer exactly yet: a boost other than 1, match's operator and, minimum_should_match as a percentage, date
 // math (now), a range's format or time_zone, a query string's slop, field patterns, analyzer and ranges over text or
-// keyword fields, highlighting, sorting by _doc, sub-aggregations, calendar intervals past a day, and anything past the library's bounds (the result
-// window, kMaxBuckets).
+// keyword fields, sorting by _doc, sub-aggregations, calendar intervals past a day, and anything past the library's
+// bounds (the result window, kMaxBuckets).
+//
+// "highlight" is read into the fields to highlight, each with its own options over the body's: pre_tags and post_tags
+// (the first of each), fragment_size, number_of_fragments, no_match_size, order, encoder, fragmenter, type and
+// require_field_match. A field named with * stands for the text and keyword fields it matches; a field the mapping
+// lacks gives nothing. The default type is the one the root chose, not Elasticsearch's unified. Refused:
+// highlight_query, matched_fields, tags_schema, phrase_limit, fragment_offset, force_source, max_analyzed_offset and
+// the boundary options.
 
 namespace fintan::server {
 
@@ -66,9 +74,10 @@ struct Search {
   query::Request request;
   std::vector<AggregationShape> shapes;  // one for each of request.aggregations, in its order
   SourceFilter source;
-  bool sorted = false;               // a sort was given: each hit gives its sort values, then its id, for search_after
-  bool version = false;              // each hit gives its _version
-  bool seq_no_primary_term = false;  // each hit gives its _seq_no and _primary_term
+  std::vector<HighlightField> highlights;  // the fields each hit highlights
+  bool sorted = false;                     // a sort was given: each hit gives its sort values, then its id, for search_after
+  bool version = false;                    // each hit gives its _version
+  bool seq_no_primary_term = false;        // each hit gives its _seq_no and _primary_term
 };
 
 // One query of the Query DSL. Throws EsError as above.
@@ -91,8 +100,12 @@ struct ReplyOptions {
 // their _source filtered (none when disabled), their sort values then their id when sorted (their score null unless
 // the score is a sort key), and _version, _seq_no and _primary_term when asked. A terms aggregation's buckets are
 // cut to the size asked, sum_other_doc_count counting the documents in the rest; a date's keys and values are also
-// given as strings (format_date), and a boolean's keys as 1 or 0 with "true" or "false".
-dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch, const ReplyOptions& options);
+// given as strings (format_date), and a boolean's keys as 1 or 0 with "true" or "false". A hit's "highlight" gives each
+// field its engine found fragments for, from the whole source, whatever _source leaves out. Throws EsError
+// (illegal_argument_exception) for a highlighter type not among `highlighters`, hits or none, and for a value past
+// kMaxAnalyzedOffset.
+dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch,
+                                  const Highlighters& highlighters, const ReplyOptions& options);
 
 // The source less what the filter leaves out: a field is kept when an include pattern matches its dotted path or an
 // enclosing object's, and no exclude pattern matches it; an object partly included keeps what its fields keep.

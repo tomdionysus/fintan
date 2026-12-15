@@ -425,6 +425,14 @@ TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/absent/_search")), "index_not_found_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m,n/_search")), "illegal_argument_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_search")), "illegal_argument_exception");
+  // A hit's highlight, from its stored source; an engine not built is refused, hits or none.
+  const auto lit =
+      call(a.api, Verb::post, "/m/_search", R"({"query": {"match": {"title": "lazy"}}, "_source": false, "highlight": {"fields": {"title": {}}}})");
+  ASSERT_TRUE(lit && lit->body);
+  EXPECT_EQ(lit->body->at("hits").at("hits").as_array().at(0).at("highlight"), parsed(R"({"title": ["a <em>lazy</em> dog"]})"));
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search",
+                             R"({"query": {"match": {"title": "nowhere"}}, "highlight": {"type": "unified", "fields": {"title": {}}}})")),
+            "illegal_argument_exception");
   // The URL's q is a query_string query, and replaces the body's query.
   const auto q = call(a.api, Verb::get, "/m/_search?q=fox", R"({"query": {"term": {"tag": "y"}}})");
   ASSERT_TRUE(q && q->body);

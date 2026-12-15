@@ -25,8 +25,16 @@ Next, in order, each part red then green:
    - done (COMPLETED, part 5): `plugins/auth_lugh/` (design 9.3) takes bearer tokens. Built
      with `-DFINTAN_BUILD_AUTH_LUGH=ON`; on corvus-jupiter `lugh-dev` 0.8.0 is unpacked, not
      installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
-   - next: HTTP basic by LDAPS bind (the plugin refuses it until then), with its own small
-     BER and LDAP client; then groups;
+   - next: HTTP basic by LDAPS bind (the plugin refuses it until then). Settled, no code
+     yet, in `plugins/auth_lugh/`: `ldap.{h,cpp}`, the pure codec (bind, a base search, unbind,
+     reading answers, DN escaping, a group's name from its DN); `directory.h`, a port with one
+     call (DN, password and deadline to subject and groups), its adapter `ldaps_directory`
+     over Dannan's `StreamConnector`, and a fake; `basic_check`, names to DNs, the cache, and
+     one lookup for callers who ask the same at once. Tests: the codec, the check over the
+     fake, the adapter against a scripted LDAPS listener on loopback (the certificate maker in
+     `server_http_api_test.cpp` moves to a shared header), and the built plugin. Dannan 0.14.2,
+     the pin, is older than `../dannan`: read its headers in `/usr/include` on the cluster;
+   - then a token's groups, through Lugh's API;
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 

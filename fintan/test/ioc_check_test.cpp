@@ -24,7 +24,7 @@
 // Inversion of control, enforced. Outside the composition root and the adapters, nothing names a clock, the
 // environment, a thread, a process or a file write, a concrete adapter or sink, or a lock that is not Dannan's. As
 // Anghammarad's, from Lugh's node_ioc_check_test.cpp, itself from T.O.M.S's ioc-acceptance; a rule from the first
-// commit, so any hit fails. The library and the server (server/, tools/) are checked; the tests and fuzz targets are not the service.
+// commit, so any hit fails. The library and the server (server/, tools/) and its plugins are checked; the tests and fuzz targets are not the service.
 
 using fintan::test::strip_comments;
 
@@ -106,6 +106,7 @@ const std::set<std::string> kAdapters = {
     "tools/fintand.cpp",             // the server's composition root
     "fintan/store/dagda_store.h",    // the store's ports over Dagda
     "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
+    "plugins/auth_lugh/plugin.cpp",  // the Lugh plugin's root: its thread, over the host's clocks
     "server/http_api.h",             // the Elasticsearch API over Dannan's HTTP server
     "server/http_api.cpp",           // the Elasticsearch API over Dannan's HTTP server
     "server/plugin_library.cpp",     // the authenticator plugin's shared library, over dlopen
@@ -144,7 +145,7 @@ TEST(IocCheck, CommentsAreNotSearched) {
 
 TEST(IocCheck, NothingOutsideTheCompositionRootAndTheAdapters) {
   const std::filesystem::path root(FINTAN_SOURCE_DIR);
-  const auto sources = fintan::test::service_sources(root, {"fintan", "server", "tools"});
+  const auto sources = fintan::test::service_sources(root, {"fintan", "server", "tools", "plugins"});
   // The tree is young: the version source and the root. Raise this as it grows, so a moved tree is noticed.
   ASSERT_GE(sources.size(), 2u) << "the source tree was not found at " << root;
   for (const auto& adapter : kAdapters) EXPECT_TRUE(std::filesystem::exists(root / adapter)) << adapter << " is listed as an adapter and does not exist";

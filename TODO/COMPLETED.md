@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 5, the Lugh plugin's bearer tokens
+
+- `plugins/auth_lugh/` (design 9.3): `settings`, `token_check` and `plugin.cpp`, its root,
+  with one thread for fetching keys. `FINTAN_BUILD_AUTH_LUGH`, off by default, builds it as
+  `fintand_auth_lugh.so`, installed in `lib/fintand/`. HTTP basic is refused; no groups yet.
+- The IoC check now covers `plugins/` and lists the plugin's root.
+- Gate: 308 of 308 on corvus-jupiter (2 disabled). The red run, the settings and the token
+  check stubbed, failed all 8 new tests. The library exports its entry alone, and `fintand`
+  does not need Lugh: with the option off, and no Lugh in reach, it configures and builds.
+- Valgrind over the 8 tests: no memory error; 8 bytes lost per load of the library, a static
+  set up once in Lugh's `HttpsClient` constructor or what it inlines. `fintand` loads it once.
+- Not run: TSan, a real Lugh, or the real `fintand` with this plugin. A good token is tested
+  over a fake HTTPS; through the built library, only refusals and an unreachable issuer.
+
 ## 2026-12-15: authentication, part 4, the settings and the root's wiring
 
 - `server/settings.{h,cpp}`: `auth.plugin.path`, `auth.plugin.settings`, `auth.deadline_ms`

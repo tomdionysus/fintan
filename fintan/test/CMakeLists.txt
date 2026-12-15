@@ -73,5 +73,12 @@ endforeach()
 add_dependencies(fintan_tests fintan_test_authenticator_plugin fintan_test_not_a_plugin)
 target_compile_definitions(fintan_tests PRIVATE FINTAN_TEST_PLUGIN="$<TARGET_FILE:fintan_test_authenticator_plugin>"
                                                 FINTAN_TEST_NOT_A_PLUGIN="$<TARGET_FILE:fintan_test_not_a_plugin>")
+# The Lugh plugin's, when it is built: its parts linked, and the library loaded as fintand loads it.
+if(FINTAN_BUILD_AUTH_LUGH)
+  target_sources(fintan_tests PRIVATE auth_lugh_test.cpp)
+  target_link_libraries(fintan_tests PRIVATE fintan_auth_lugh_parts)
+  add_dependencies(fintan_tests fintan_auth_lugh)
+  target_compile_definitions(fintan_tests PRIVATE FINTAN_LUGH_PLUGIN="$<TARGET_FILE:fintan_auth_lugh>")
+endif()
 # Tests write only inside the build tree.
 target_compile_definitions(fintan_tests PRIVATE DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")

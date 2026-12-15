@@ -151,14 +151,14 @@ interfaces:
       the URL's q, and the terms, histogram, date_histogram and metric
       aggregations, and highlighting by the plain highlighter), and the
       _security/role routes, whose roles say what each caller may do once an
-      authenticator plugin is configured. Other highlighters, searches across
-      indexes and the Lugh authenticator plugin are planned.
+      authenticator plugin is configured. Other highlighters and searches
+      across indexes are planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]
     authentication: >-
-      Through an authenticator plugin (auth.plugin.path); the planned Lugh
-      plugin checks HTTP basic and bearer credentials against Lugh. With none
+      Through an authenticator plugin (auth.plugin.path); the Lugh plugin
+      checks bearer tokens against Lugh's keys, and HTTP basic is planned. With none
       configured, fintand listens on loopback only; off loopback it needs one
       and TLS.
     specification:
@@ -172,7 +172,8 @@ interfaces:
     description: >-
       A C ABI for a shared library that says who a bearer token, or a user and
       password, names: the subject, its scopes and its groups. fintand loads
-      the one auth.plugin.path names. No plugin is shipped yet.
+      the one auth.plugin.path names. The Lugh plugin, plugins/auth_lugh/, is
+      built with -DFINTAN_BUILD_AUTH_LUGH=ON.
     availability: unreleased
     versions: ["1"]
     specification:

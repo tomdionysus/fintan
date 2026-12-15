@@ -1,0 +1,7 @@
+/* The plugin's one export; everything linked into it, Lugh's client included, stays its own. */
+{
+  global:
+    fintand_authenticator_plugin_v1;
+  local:
+    *;
+};

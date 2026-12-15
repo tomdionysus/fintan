@@ -22,6 +22,7 @@ endif()
 
 option(FINTAN_BUILD_TESTING "Build fintan_tests (GoogleTest)" OFF)
 option(FINTAN_BUILD_SERVER "Build fintand, the server" ON)
+option(FINTAN_BUILD_AUTH_LUGH "Build the Lugh authenticator plugin (needs lugh-dev)" OFF)
 option(FINTAN_BUILD_FUZZING "Build each fuzz target as its own binary" OFF)
 option(FINTAN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
@@ -69,6 +70,9 @@ if(FINTAN_BUILD_SERVER)
   add_subdirectory(tools)
   # The authenticator plugin's C header, which plugins are built against.
   install(DIRECTORY server/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+endif()
+if(FINTAN_BUILD_AUTH_LUGH)
+  add_subdirectory(plugins/auth_lugh)
 endif()
 
 if(FINTAN_BUILD_TESTING)

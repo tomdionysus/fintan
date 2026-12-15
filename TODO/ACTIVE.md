@@ -22,13 +22,11 @@ Next, in order, each part red then green:
      `_security/role`; the plugin's C ABI and loader; the `auth.*` settings and the root's
      wiring. With `auth.plugin.path` set, callers are checked, and `fintand` may listen off
      loopback over TLS;
-   - in progress: `plugins/auth_lugh/` (design 9.3), built with
-     `-DFINTAN_BUILD_AUTH_LUGH=ON`. Bearer tokens are written with their tests
-     (`fintan/test/auth_lugh_test.cpp`) and not yet built or run: red against stubs, then
-     green on corvus-jupiter, where `lugh-dev` 0.8.0 is not installed but unpacked in
-     `/root/fintan-work/lugh-deb/root`, whose `usr` goes on `CMAKE_PREFIX_PATH`. Then the
-     README, `LLMS.yaml`, CONTRIBUTING's options and COMPLETED, and commit;
-   - then HTTP basic by LDAPS bind (until then the plugin refuses it), then groups;
+   - done (COMPLETED, part 5): `plugins/auth_lugh/` (design 9.3) takes bearer tokens. Built
+     with `-DFINTAN_BUILD_AUTH_LUGH=ON`; on corvus-jupiter `lugh-dev` 0.8.0 is unpacked, not
+     installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
+   - next: HTTP basic by LDAPS bind (the plugin refuses it until then). Open: how a user
+     name is told to be a person's or a service's (design 9.3). Then groups;
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 

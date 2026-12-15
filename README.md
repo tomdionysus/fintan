@@ -20,7 +20,8 @@ Fintan is a full-text index in two parts:
 
 Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
 
-**Status:** version 0.1.0, the scaffold. Nothing indexes yet. The design is
+**Status:** version 0.1.0, unreleased. The library indexes and searches; `fintand` serves the
+document, bulk and search APIs on one index each, and the rest is planned. The design is
 [`TODO/2026-12-14-design.md`](TODO/2026-12-14-design.md) and the plan is
 [`TODO/ACTIVE.md`](TODO/ACTIVE.md).
 
@@ -45,6 +46,22 @@ A host uses the installed library with `find_package(fintan 0.1.0 CONFIG REQUIRE
 library alone. [`docs/host-guide.md`](docs/host-guide.md) is the host's guide: wiring the
 ports, the document source, ticking, acknowledging, searching and status.
 [`docs/formats.md`](docs/formats.md) maps what Fintan keeps in the store.
+
+### The Lugh plugin
+
+With `lugh-dev` 0.8.0 as well, `-DFINTAN_BUILD_AUTH_LUGH=ON` builds `fintand_auth_lugh.so`,
+installed in `lib/fintand/`. It takes bearer tokens, checked against the keys each Lugh
+publishes; HTTP basic and groups are not built yet, so it refuses a user and password.
+
+```yaml
+auth:
+  plugin:
+    path: /usr/lib/fintand/fintand_auth_lugh.so
+    settings:
+      issuers: [https://lugh.example]  # each Lugh whose tokens are taken
+      audience: fintan                 # what a token must be for
+      ca: /etc/fintan/lugh-ca.pem      # the roots they chain to; left out, the system's
+```
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
 [`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part

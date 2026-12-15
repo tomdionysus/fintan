@@ -25,8 +25,8 @@ retry or recovery cites them.
 - `fintand`, the server, a host of the library like any other. `-DFINTAN_BUILD_SERVER=OFF`
   builds the library alone.
 - `plugins/auth_lugh/`, the Lugh authentication plugin: a shared library loaded by `fintand`
-  at run time behind a C ABI, built only when Lugh's package is found and installed on its
-  own. `fintand` never links Lugh; only the loader calls `dlopen`, and the dependency check
+  at run time behind a C ABI, built only with `-DFINTAN_BUILD_AUTH_LUGH=ON`, as it alone
+  needs `lugh-dev`. Its root is its `plugin.cpp`. `fintand` never links Lugh; only the loader calls `dlopen`, and the dependency check
   keeps Lugh's headers inside the plugin.
 
 ## Branches
@@ -108,7 +108,8 @@ The stack's one layout. For Fintan:
 
 ```
 CMakeLists.txt                 the project; options FINTAN_BUILD_TESTING, FINTAN_BUILD_SERVER,
-                               FINTAN_BUILD_FUZZING, FINTAN_WARNINGS_AS_ERRORS
+                               FINTAN_BUILD_FUZZING, FINTAN_BUILD_AUTH_LUGH,
+                               FINTAN_WARNINGS_AS_ERRORS
 cmake/fintanConfig.cmake.in    the installed package's config
 fintan/CMakeLists.txt          the library target fintan::fintan, installed and exported
 fintan/include/fintan/         version.h.in

@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: design step 8 (section 9), `fintand`'s document store, change log and root; done but compaction, which waits for Dagda 0.9.0. Next is step 9, the API. Steps 1
+Now: design step 9, the Elasticsearch API, part 9c(3), its HTTP adapter. Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
@@ -41,28 +41,10 @@ Step 9, the document and index APIs (design 9), next, in parts, each red then gr
   1. `DocumentStore::claim(index)` (take the owner's lease, NotOwner otherwise) and
      `clear(index)` (remove every register under `{index}/`, batches of `kClearBatch`
      1000, the log starting again at 1): done (COMPLETED).
-  2. In progress: stubs and tests written (`ServerIndexMappings.*`, `ServerApi.*`), red
-     on corvus-venus; implementing.
-     `server/index_mappings.h` `IndexMappings(store::Registers& documents)`: `get(index)`
-     (the greatest key `{index}/mapping/{20-digit schema version}`, cached by key and
-     bytes) and `put(index, version, mapping)` (removing earlier versions' keys).
-     `server/api.h` `Api(Indexes&, DocumentStore&, IndexMappings&, new_id function,
-     ApiOptions)`: `handle(Request{method, decoded segments, query, body}, respond)` and
-     `tick(now_ms)` answering refresh waits (every shard's committed cursor numeric and
-     at or past the write's `_seq_no`; a walk cursor is not; past `refresh_wait_ms`
-     answered anyway). Endpoints: `GET`/`HEAD /`; `PUT`/`GET`/`HEAD`/`DELETE /{index}`
-     (settings `number_of_shards`, `number_of_replicas` ignored, others refused; create
-     = claim, `clear`, `Indexes::create`, mapping put; drop = claim, `Indexes::drop`,
-     `clear`); `GET /_mapping`, `GET`/`PUT /{index}/_mapping` (merge, `evolve`, put);
-     `PUT`/`POST /{index}/_doc/{id}`, `POST /{index}/_doc`, `/{index}/_create/{id}`,
-     `GET`/`HEAD`/`DELETE /{index}/_doc/{id}`, `GET /{index}/_source/{id}`, `POST
-     /{index}/_update/{id}` (doc merge, detect_noop, doc_as_upsert, upsert; no
-     scripts), `_bulk` (index, create, delete, update; per-item errors), `_refresh`. A
-     write to a missing index creates it (dynamic mapping). Errors in Elasticsearch's
-     shape: EsError 400, VersionConflict 409, NotOwner and store::Unavailable 503
-     (forwarding comes later), invalid_argument 400, unknown route 400 "no handler
-     found". The root's decoder becomes `read_source(source, mappings.get(index))`.
-  3. The HTTP adapter on Dannan's router (segments split from the raw target and
+  2. `IndexMappings` and `Api`, the index and document APIs apart from HTTP, and the root's
+     decoder over the kept mappings: done (COMPLETED), with the library fix it found (a
+     shard commits a cursor moved past other shards' changes).
+  3. Next: the HTTP adapter on Dannan's router (segments split from the raw target and
      percent-decoded, body read whole up to a bound, the work posted to the worker,
      `X-Elastic-Product: Elasticsearch` on every answer) and the root's wiring; may go
      with 9d.

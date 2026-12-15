@@ -1,0 +1,397 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fintan/index/indexes.h"
+#include "fintan/test/fake_store.h"
+#include "server/api.h"
+#include "server/document_store.h"
+#include "server/index_mappings.h"
+#include "server/owner_leases.h"
+
+// fintand's index and document APIs, apart from HTTP: each request as Elasticsearch's documentation shows it, and the
+// answer in Elasticsearch's shapes, over the fake store with the decoder wired as the root wires it.
+
+using dannan::http::Status;
+using dannan::http::Verb;
+using fintan::server::Api;
+using fintan::server::ApiOptions;
+using fintan::server::ApiReply;
+using fintan::server::ApiRequest;
+using fintan::test::FakeCluster;
+using fintan::test::FakeNode;
+namespace json = dannan::json;
+namespace server = fintan::server;
+
+namespace {
+
+// One node of fintand: its documents space (with the owners' leases) and its indexes space.
+struct Node {
+  Node(FakeCluster& documents, FakeCluster& index_space, const std::string& id, ApiOptions options = {})
+      : docs(documents, id),
+        space(index_space, id),
+        mappings(docs),
+        leases(docs),
+        store(
+            docs, docs, docs,
+            [this](std::string_view index, std::string_view source) { return server::read_source(source, mappings.get(index).value_or(server::Mapping{})); },
+            [this](std::string_view index) { indexes.changed(index); }),
+        indexes(space, space, leases, store),
+        api(indexes, store, mappings, [this] { return "id-" + std::to_string(++ids); }, std::move(options)) {}
+
+  FakeNode docs;
+  FakeNode space;
+  server::IndexMappings mappings;
+  server::OwnerLeases leases;
+  server::DocumentStore store;
+  fintan::index::Indexes indexes;
+  int ids = 0;
+  Api api;
+};
+
+std::vector<std::string> split(std::string_view path) {
+  std::vector<std::string> out;
+  std::size_t at = 0;
+  while (at < path.size()) {
+    const auto slash = path.find('/', at);
+    const auto end = slash == std::string_view::npos ? path.size() : slash;
+    if (end > at) out.emplace_back(path.substr(at, end - at));
+    at = end + 1;
+  }
+  return out;
+}
+
+ApiRequest request(Verb method, std::string_view target, std::string body = "") {
+  ApiRequest out;
+  out.method = method;
+  const auto question = target.find('?');
+  out.segments = split(target.substr(0, question));
+  if (question != std::string_view::npos) {
+    std::string_view rest = target.substr(question + 1);
+    while (!rest.empty()) {
+      const auto amp = rest.find('&');
+      const auto item = rest.substr(0, amp);
+      const auto eq = item.find('=');
+      out.query.emplace(std::string(item.substr(0, eq)), eq == std::string_view::npos ? "" : std::string(item.substr(eq + 1)));
+      rest = amp == std::string_view::npos ? std::string_view() : rest.substr(amp + 1);
+    }
+  }
+  out.body = std::move(body);
+  return out;
+}
+
+// The answer given within handle(); none when it waits.
+std::optional<ApiReply> call(Api& api, Verb method, std::string_view target, std::string body = "") {
+  std::optional<ApiReply> out;
+  api.handle(request(method, target, std::move(body)), [&](ApiReply reply) {
+    EXPECT_FALSE(out) << "answered twice";
+    out = std::move(reply);
+  });
+  return out;
+}
+
+json::value parsed(std::string_view text) {
+  auto value = json::parse(text);
+  EXPECT_TRUE(value) << text;
+  return value ? *value : json::value();
+}
+
+std::string error_type(const ApiReply& reply) {
+  if (!reply.body || !reply.body->is_object()) return "<no body>";
+  const auto* error = reply.body->as_object().if_contains("error");
+  if (error == nullptr) return "<no error>";
+  if (error->is_string()) return std::string(error->as_string());
+  return std::string(error->at("type").as_string());
+}
+
+std::string text(const json::value& value, std::string_view key) { return std::string(value.at(key).as_string()); }
+
+std::int64_t number(const json::value& value, std::string_view key) { return value.at(key).to_number<std::int64_t>(); }
+
+}  // namespace
+
+TEST(ServerApi, TheRootAnswersAsElasticsearch) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a",
+         ApiOptions{.node_name = "n1", .cluster_name = "c1", .cluster_uuid = "u1", .shards = 1, .bulk_items = 10, .refresh_wait_ms = 100});
+  const auto root = call(a.api, Verb::get, "/");
+  ASSERT_TRUE(root && root->body);
+  EXPECT_EQ(root->status, Status::ok);
+  EXPECT_EQ(text(*root->body, "name"), "n1");
+  EXPECT_EQ(text(*root->body, "cluster_name"), "c1");
+  EXPECT_EQ(text(*root->body, "cluster_uuid"), "u1");
+  EXPECT_EQ(text(root->body->at("version"), "number"), "8.15.0");
+  EXPECT_EQ(text(root->body->at("version"), "build_flavor"), "default");
+  const auto head = call(a.api, Verb::head, "/");
+  ASSERT_TRUE(head);
+  EXPECT_EQ(head->status, Status::ok);
+  EXPECT_FALSE(head->body);
+
+  const auto unknown = call(a.api, Verb::get, "/_nodes/stats");
+  ASSERT_TRUE(unknown);
+  EXPECT_EQ(unknown->status, Status::bad_request);
+  EXPECT_EQ(error_type(*unknown), "no handler found for uri [/_nodes/stats] and method [GET]");
+}
+
+TEST(ServerApi, CreatesShowsAndDropsAnIndex) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  const auto created = call(a.api, Verb::put, "/mail", R"({"settings": {"number_of_shards": 2, "number_of_replicas": 1},
+    "mappings": {"properties": {"subject": {"type": "text"}, "from": {"type": "keyword"}}}})");
+  ASSERT_TRUE(created && created->body);
+  EXPECT_EQ(created->status, Status::ok);
+  EXPECT_EQ(*created->body, parsed(R"({"acknowledged": true, "shards_acknowledged": true, "index": "mail"})"));
+  EXPECT_EQ(a.indexes.status("mail")->shards.size(), 2u);
+
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail")), "resource_already_exists_exception");
+  EXPECT_EQ(call(a.api, Verb::put, "/mail")->status, Status::bad_request);
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/Mail")), "invalid_index_name_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/other", R"({"settings": {"analysis": {}}})")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/other", R"({"mappings": {"properties": {"x": {"type": "geo_point"}}}})")), "mapper_parsing_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/other", R"({"aliases": {"x": {}}})")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/other", "{not json")), "x_content_parse_exception");
+  EXPECT_FALSE(a.indexes.schema("other"));
+
+  const auto shown = call(a.api, Verb::get, "/mail");
+  ASSERT_TRUE(shown && shown->body);
+  EXPECT_EQ(shown->body->at("mail").at("mappings"), parsed(R"({"properties": {"from": {"type": "keyword"}, "subject": {"type": "text"}}})"));
+  EXPECT_EQ(text(shown->body->at("mail").at("settings").at("index"), "number_of_shards"), "2");
+  EXPECT_EQ(call(a.api, Verb::head, "/mail")->status, Status::ok);
+  EXPECT_EQ(call(a.api, Verb::head, "/none")->status, Status::not_found);
+  const auto missing = call(a.api, Verb::get, "/none");
+  EXPECT_EQ(missing->status, Status::not_found);
+  EXPECT_EQ(error_type(*missing), "index_not_found_exception");
+
+  a.api.handle(request(Verb::put, "/mail/_doc/1", R"({"subject": "hello"})"), [](ApiReply) {});
+  const auto dropped = call(a.api, Verb::delete_, "/mail");
+  EXPECT_EQ(*dropped->body, parsed(R"({"acknowledged": true})"));
+  EXPECT_EQ(error_type(*call(a.api, Verb::delete_, "/mail")), "index_not_found_exception");
+  EXPECT_EQ(call(a.api, Verb::get, "/mail")->status, Status::not_found);
+
+  // Created again, it holds none of the earlier index's documents, and its log starts again.
+  const auto again = call(a.api, Verb::put, "/mail/_doc/2", R"({"n": 1})");
+  EXPECT_EQ(number(*again->body, "_seq_no"), 1);
+  EXPECT_EQ(call(a.api, Verb::get, "/mail/_doc/1")->status, Status::not_found);
+}
+
+TEST(ServerApi, AMappingGrowsAndRefusesAChange) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mail", R"({"mappings": {"properties": {"subject": {"type": "text"}}}})");
+  const auto put = call(a.api, Verb::put, "/mail/_mapping", R"({"properties": {"n": {"type": "long"}}})");
+  EXPECT_EQ(*put->body, parsed(R"({"acknowledged": true})"));
+  const auto shown = call(a.api, Verb::get, "/mail/_mapping");
+  EXPECT_EQ(*shown->body, parsed(R"({"mail": {"mappings": {"properties": {"n": {"type": "long"}, "subject": {"type": "text"}}}}})"));
+  EXPECT_TRUE(a.indexes.schema("mail")->find("n"));
+
+  const auto changed = call(a.api, Verb::put, "/mail/_mapping", R"({"properties": {"n": {"type": "keyword"}}})");
+  EXPECT_EQ(changed->status, Status::bad_request);
+  EXPECT_EQ(error_type(*changed), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/none/_mapping", R"({"properties": {}})")), "index_not_found_exception");
+
+  call(a.api, Verb::put, "/news");
+  const auto all = call(a.api, Verb::get, "/_mapping");
+  EXPECT_EQ(*all->body, parsed(R"({"mail": {"mappings": {"properties": {"n": {"type": "long"}, "subject": {"type": "text"}}}},
+                                   "news": {"mappings": {"properties": {}}}})"));
+}
+
+TEST(ServerApi, IndexesGetsAndDeletesADocument) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  const auto created = call(a.api, Verb::put, "/mail/_doc/1", R"({"title": "hi"})");  // the index made on the way
+  ASSERT_TRUE(created && created->body);
+  EXPECT_EQ(created->status, Status::created);
+  EXPECT_EQ(*created->body, parsed(R"({"_index": "mail", "_id": "1", "_version": 1, "result": "created",
+    "_shards": {"total": 1, "successful": 1, "failed": 0}, "_seq_no": 1, "_primary_term": 1})"));
+  EXPECT_EQ(call(a.api, Verb::get, "/mail/_mapping")->body->at("mail").at("mappings"),
+            parsed(R"({"properties": {"title": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}}})"));
+
+  const auto updated = call(a.api, Verb::post, "/mail/_doc/1", R"({"title": "hi again"})");
+  EXPECT_EQ(updated->status, Status::ok);
+  EXPECT_EQ(text(*updated->body, "result"), "updated");
+  EXPECT_EQ(number(*updated->body, "_version"), 2);
+
+  const auto got = call(a.api, Verb::get, "/mail/_doc/1");
+  EXPECT_EQ(*got->body, parsed(R"({"_index": "mail", "_id": "1", "_version": 2, "_seq_no": 2, "_primary_term": 1, "found": true,
+    "_source": {"title": "hi again"}})"));
+  EXPECT_EQ(*call(a.api, Verb::get, "/mail/_doc/1?_source=false")->body,
+            parsed(R"({"_index": "mail", "_id": "1", "_version": 2, "_seq_no": 2, "_primary_term": 1, "found": true})"));
+  EXPECT_EQ(*call(a.api, Verb::get, "/mail/_source/1")->body, parsed(R"({"title": "hi again"})"));
+  EXPECT_EQ(call(a.api, Verb::head, "/mail/_doc/1")->status, Status::ok);
+  const auto none = call(a.api, Verb::get, "/mail/_doc/2");
+  EXPECT_EQ(none->status, Status::not_found);
+  EXPECT_EQ(*none->body, parsed(R"({"_index": "mail", "_id": "2", "found": false})"));
+  EXPECT_EQ(call(a.api, Verb::head, "/mail/_doc/2")->status, Status::not_found);
+  EXPECT_EQ(error_type(*call(a.api, Verb::get, "/none/_doc/1")), "index_not_found_exception");
+
+  // Conditions.
+  EXPECT_EQ(call(a.api, Verb::put, "/mail/_doc/1?op_type=create", "{}")->status, Status::conflict);
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_create/1", "{}")), "version_conflict_engine_exception");
+  EXPECT_EQ(call(a.api, Verb::put, "/mail/_doc/1?if_seq_no=1&if_primary_term=1", "{}")->status, Status::conflict);
+  EXPECT_EQ(call(a.api, Verb::put, "/mail/_doc/1?if_seq_no=2&if_primary_term=1", R"({"title": "third"})")->status, Status::ok);
+  EXPECT_EQ(call(a.api, Verb::post, "/mail/_create/9", R"({"title": "new"})")->status, Status::created);
+
+  // Refused requests.
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1?version=3", "{}")), "action_request_validation_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1?bogus=1", "{}")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1", "[1]")), "document_parsing_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1", "{")), "x_content_parse_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1", R"({"_id": "x"})")), "document_parsing_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/mail/_doc/1?if_seq_no=x&if_primary_term=1", "{}")), "illegal_argument_exception");
+
+  // A generated id.
+  const auto generated = call(a.api, Verb::post, "/mail/_doc", R"({"title": "anonymous"})");
+  EXPECT_EQ(generated->status, Status::created);
+  EXPECT_EQ(text(*generated->body, "_id"), "id-1");
+
+  const auto deleted = call(a.api, Verb::delete_, "/mail/_doc/1");
+  EXPECT_EQ(deleted->status, Status::ok);
+  EXPECT_EQ(text(*deleted->body, "result"), "deleted");
+  EXPECT_EQ(number(*deleted->body, "_version"), 4);
+  const auto gone = call(a.api, Verb::delete_, "/mail/_doc/1");
+  EXPECT_EQ(gone->status, Status::not_found);
+  EXPECT_EQ(text(*gone->body, "result"), "not_found");
+  EXPECT_EQ(error_type(*call(a.api, Verb::delete_, "/none/_doc/1")), "index_not_found_exception");
+}
+
+TEST(ServerApi, AStrictMappingRefusesAnUnmappedField) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/s", R"({"mappings": {"dynamic": "strict", "properties": {"a": {"type": "keyword"}}}})");
+  const auto refused = call(a.api, Verb::put, "/s/_doc/1", R"({"b": 1})");
+  EXPECT_EQ(refused->status, Status::bad_request);
+  EXPECT_EQ(error_type(*refused), "strict_dynamic_mapping_exception");
+  EXPECT_EQ(call(a.api, Verb::put, "/s/_doc/1", R"({"a": "x"})")->status, Status::created);
+}
+
+TEST(ServerApi, UpdatesAPartialDocument) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/m/_doc/1", R"({"a": 1, "o": {"x": 1, "y": 2}})");
+  const auto updated = call(a.api, Verb::post, "/m/_update/1", R"({"doc": {"o": {"y": 3}, "b": "new"}})");
+  EXPECT_EQ(updated->status, Status::ok);
+  EXPECT_EQ(*updated->body, parsed(R"({"_index": "m", "_id": "1", "_version": 2, "result": "updated",
+    "_shards": {"total": 1, "successful": 1, "failed": 0}, "_seq_no": 2, "_primary_term": 1})"));
+  EXPECT_EQ(*call(a.api, Verb::get, "/m/_source/1")->body, parsed(R"({"a": 1, "o": {"x": 1, "y": 3}, "b": "new"})"));
+
+  const auto noop = call(a.api, Verb::post, "/m/_update/1", R"({"doc": {"b": "new"}})");
+  EXPECT_EQ(text(*noop->body, "result"), "noop");
+  EXPECT_EQ(number(*noop->body, "_version"), 2);
+  EXPECT_EQ(number(*call(a.api, Verb::post, "/m/_update/1", R"({"doc": {"b": "new"}, "detect_noop": false})")->body, "_version"), 3);
+
+  const auto missing = call(a.api, Verb::post, "/m/_update/2", R"({"doc": {"a": 1}})");
+  EXPECT_EQ(missing->status, Status::not_found);
+  EXPECT_EQ(error_type(*missing), "document_missing_exception");
+  const auto upserted = call(a.api, Verb::post, "/m/_update/2", R"({"doc": {"a": 1}, "doc_as_upsert": true})");
+  EXPECT_EQ(upserted->status, Status::created);
+  EXPECT_EQ(*call(a.api, Verb::get, "/m/_source/2")->body, parsed(R"({"a": 1})"));
+  call(a.api, Verb::post, "/m/_update/3", R"({"doc": {"a": 1}, "upsert": {"u": 1}})");
+  EXPECT_EQ(*call(a.api, Verb::get, "/m/_source/3")->body, parsed(R"({"u": 1})"));
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_update/1", R"({"script": {"source": "x"}})")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_update/1?if_seq_no=1&if_primary_term=1", R"({"doc": {"c": 1}})")), "version_conflict_engine_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/none/_update/1", R"({"doc": {"a": 1}})")), "index_not_found_exception");
+}
+
+TEST(ServerApi, ABulkDoesEachActionAndSaysWhichFailed) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 1, .bulk_items = 6, .refresh_wait_ms = 100});
+  const auto bulk = call(a.api, Verb::post, "/b/_bulk",
+                         R"({"index": {"_index": "b", "_id": "1"}}
+{"f": "one"}
+{"create": {"_id": "1"}}
+{"f": "dup"}
+{"create": {"_id": "2"}}
+{"f": "two"}
+{"update": {"_id": "2"}}
+{"doc": {"g": "x"}}
+{"delete": {"_id": "3"}}
+{"index": {}}
+{"f": "gen"}
+)");
+  ASSERT_TRUE(bulk && bulk->body);
+  EXPECT_EQ(bulk->status, Status::ok);
+  EXPECT_TRUE(bulk->body->at("errors").as_bool());
+  const auto& items = bulk->body->at("items").as_array();
+  ASSERT_EQ(items.size(), 6u);
+  const auto item = [&](std::size_t i, std::string_view action) { return items[i].at(action); };
+  EXPECT_EQ(number(item(0, "index"), "status"), 201);
+  EXPECT_EQ(text(item(0, "index"), "result"), "created");
+  EXPECT_EQ(number(item(1, "create"), "status"), 409);
+  EXPECT_EQ(text(item(1, "create").at("error"), "type"), "version_conflict_engine_exception");
+  EXPECT_EQ(number(item(2, "create"), "status"), 201);
+  EXPECT_EQ(number(item(3, "update"), "status"), 200);
+  EXPECT_EQ(text(item(3, "update"), "result"), "updated");
+  EXPECT_EQ(number(item(4, "delete"), "status"), 404);
+  EXPECT_EQ(text(item(4, "delete"), "result"), "not_found");
+  EXPECT_EQ(text(item(5, "index"), "_id"), "id-1");
+  EXPECT_EQ(text(item(5, "index"), "_index"), "b");
+  EXPECT_EQ(*call(a.api, Verb::get, "/b/_source/2")->body, parsed(R"({"f": "two", "g": "x"})"));
+
+  const auto clean = call(a.api, Verb::post, "/_bulk", "{\"delete\": {\"_index\": \"b\", \"_id\": \"1\"}}\n");
+  EXPECT_FALSE(clean->body->at("errors").as_bool());
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_bulk", "{\"upsert\": {\"_index\": \"b\"}}\n{}\n")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_bulk", "{\"index\": {\"_index\": \"b\"}}\n")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_bulk", "not json\n")), "x_content_parse_exception");
+  const auto no_index = call(a.api, Verb::post, "/_bulk", "{\"index\": {}}\n{}\n");
+  EXPECT_EQ(number(no_index->body->at("items").at(0).at("index"), "status"), 400);
+  std::string many;
+  for (int i = 0; i < 7; ++i) many += "{\"delete\": {\"_index\": \"b\", \"_id\": \"x\"}}\n";
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_bulk", many)), "illegal_argument_exception");
+}
+
+TEST(ServerApi, ARefreshWaitsForEveryShard) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 2, .bulk_items = 10, .refresh_wait_ms = 5000});
+  EXPECT_FALSE(call(a.api, Verb::put, "/r/_doc/1?refresh=wait_for", R"({"t": "one"})"));
+  EXPECT_EQ(a.api.waiting(), 1u);
+  a.indexes.tick(0);
+  a.api.tick(0);
+  EXPECT_EQ(a.api.waiting(), 1u);  // pulled, not flushed
+
+  std::optional<ApiReply> answer;
+  a.api.handle(request(Verb::post, "/r/_refresh"), [&](ApiReply reply) { answer = std::move(reply); });
+  EXPECT_FALSE(answer);
+  a.indexes.tick(2000);  // past the flush's age
+  a.api.tick(2000);
+  EXPECT_EQ(a.api.waiting(), 0u);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(*answer->body, parsed(R"({"_shards": {"total": 2, "successful": 2, "failed": 0}})"));
+  EXPECT_EQ(a.indexes.status("r")->documents, 1u);  // decoded under the index's mapping
+  EXPECT_TRUE(a.indexes.schema("r")->find("t.keyword"));
+
+  // Nothing written since: answered at once.
+  EXPECT_TRUE(call(a.api, Verb::get, "/r/_refresh"));
+  EXPECT_TRUE(call(a.api, Verb::post, "/_refresh"));
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/none/_refresh")), "index_not_found_exception");
+
+  // refresh=true says it forced one; a refresh never committed is answered once its wait has passed.
+  EXPECT_FALSE(call(a.api, Verb::put, "/r/_doc/2?refresh=true", R"({"t": "two"})"));
+  a.api.tick(3000);
+  a.api.tick(7999);
+  EXPECT_EQ(a.api.waiting(), 1u);
+  a.api.tick(8000);
+  EXPECT_EQ(a.api.waiting(), 0u);
+  EXPECT_EQ(call(a.api, Verb::put, "/r/_doc/3?refresh=false", "{}")->status, Status::created);
+  EXPECT_EQ(error_type(*call(a.api, Verb::put, "/r/_doc/3?refresh=soon", "{}")), "illegal_argument_exception");
+}
+
+TEST(ServerApi, AnotherNodeReadsAndDoesNotWrite) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a"), b(documents, space, "b");
+  call(a.api, Verb::put, "/x/_doc/1", R"({"v": 1})");
+  EXPECT_EQ(*call(b.api, Verb::get, "/x/_source/1")->body, parsed(R"({"v": 1})"));
+  const auto refused = call(b.api, Verb::put, "/x/_doc/2", R"({"v": 2})");
+  EXPECT_EQ(refused->status, Status::service_unavailable);
+  EXPECT_EQ(error_type(*refused), "unavailable_shards_exception");
+  EXPECT_EQ(call(b.api, Verb::delete_, "/x")->status, Status::service_unavailable);
+}

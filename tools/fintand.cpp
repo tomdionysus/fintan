@@ -15,8 +15,8 @@
 // manifests) and fintand.documents (design 9.1), and the indexes and the document store are built over them, with the
 // owners' leases in the scope "fintand". Every call to them runs on one thread of fintand's own, the worker, one at a
 // time, as the library asks (docs/host-guide.md) and as Dagda's blocking forms need (no io thread); the tick runs there
-// every index.tick_ms. Nothing is served yet: the Elasticsearch API is design step 9, and until it reads JSON a
-// document's source cannot be decoded, so a pull says the source is unavailable and is tried again.
+// every index.tick_ms. A document's source is read under its index's mapping as it stands (server/index_mappings.h), kept
+// in fintand.documents beside the documents. Nothing is served over HTTP yet: the API's adapter is step 9c's next part.
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
@@ -44,6 +44,8 @@
 #include "fintan/store/store.h"
 #include "fintan/version.h"
 #include "server/document_store.h"
+#include "server/index_mappings.h"
+#include "server/mapping.h"
 #include "server/owner_leases.h"
 #include "server/settings.h"
 
@@ -82,13 +84,14 @@ int main(int argc, char** argv) {
   std::unique_ptr<store::DagdaRegisters> document_registers;
   std::unique_ptr<store::DagdaLeases> owners;
   std::unique_ptr<server::OwnerLeases> leases;
+  std::unique_ptr<server::IndexMappings> mappings;
   std::unique_ptr<server::DocumentStore> documents;
   std::unique_ptr<index::Indexes> indexes;
 
   const auto serve = [&](dannan::supervise::Program& program) {
     auto log = program.logger("fintand");
     // In reverse order of making, before the node stops: the worker (a tick under way finishes), then the indexes, the
-    // document store, the leases, the register spaces' adapters and the objects', then the store.
+    // document store, the mappings, the leases, the register spaces' adapters and the objects', then the store.
     program.on_stop([&] {
       work.stop();
       if (worker.joinable()) worker.join();
@@ -96,6 +99,7 @@ int main(int argc, char** argv) {
       keep.reset();
       indexes.reset();
       documents.reset();
+      mappings.reset();
       leases.reset();
       owners.reset();
       document_registers.reset();
@@ -124,9 +128,10 @@ int main(int argc, char** argv) {
     document_registers = std::make_unique<store::DagdaRegisters>(dagda, document_space, settings.deadline, work.get_executor());
     owners = std::make_unique<store::DagdaLeases>(dagda, "fintand", settings.deadline);
     leases = std::make_unique<server::OwnerLeases>(*owners);
-    // Until the API reads JSON (design step 9), no source can be decoded: the pull is tried again at the next tick.
-    const auto decode = [](std::string_view index, std::string_view) -> schema::Document {
-      throw store::Unavailable("fintand reads no document sources until its API reads JSON (design step 9), for the index " + std::string(index));
+    mappings = std::make_unique<server::IndexMappings>(*document_registers);
+    // A source is read under its index's mapping as it stands; an index with none kept reads under the empty mapping.
+    const auto decode = [&](std::string_view index, std::string_view source) -> schema::Document {
+      return server::read_source(source, mappings->get(index).value_or(server::Mapping{}));
     };
     // A write is told to the indexes on the worker, where it was made.
     const auto changed = [&](std::string_view index) { indexes->changed(index); };

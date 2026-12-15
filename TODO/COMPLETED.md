@@ -2,6 +2,28 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9c(2), the index and document APIs apart from HTTP
+
+- `server/index_mappings.h`, `IndexMappings`: each index's mapping kept in the documents
+  space at `{index}/mapping/{20-digit schema version}`, the greatest version's read (a stale
+  owner's late put passed over), cached by key and bytes; a put removes earlier versions'.
+- `server/api.h`, `Api`: a request as method, decoded segments, query and body, answered
+  in Elasticsearch's shapes. `GET`/`HEAD /`; `PUT`/`GET`/`HEAD`/`DELETE /{index}` (settings
+  `number_of_shards` 1 to 1024, `number_of_replicas` read and passed, others refused; a
+  create claims, clears, creates and keeps the mapping; a drop claims, drops and clears);
+  `GET /_mapping`, `GET`/`PUT`/`POST /{index}/_mapping`; `_doc` (PUT, POST with a new id),
+  `_create`, `GET`/`HEAD`/`DELETE` a document, `_source`, `_update` (doc merge,
+  detect_noop, doc_as_upsert, upsert; no scripts), `_bulk` (per-item errors), `_refresh`.
+  A write to a missing index creates it; dynamic mapping grows the mapping and the schema
+  first. `refresh=wait_for`/`true` answers at a later `tick` once every shard's committed
+  cursor is past the write, or after `refresh_wait_ms`. Errors: EsError 400, conflicts
+  409, NotOwner and store unavailable 503, others as Elasticsearch names them; an unknown
+  route 400 "no handler found"; unknown query parameters refused.
+- The root reads a source under its index's kept mapping (`read_source` over
+  `IndexMappings`), so the indexes are written from what the API stores.
+- Tests: `ServerIndexMappings.*` (2) and `ServerApi.*` (9), red against stubs on
+  corvus-venus, then green; full suite 242 of 242 on corvus-venus.
+
 ## 2026-12-15: a shard commits a cursor moved past other shards' changes
 
 - Found by `ServerApi.ARefreshWaitsForEveryShard`: a shard flushed only with documents

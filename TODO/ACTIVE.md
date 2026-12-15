@@ -29,13 +29,10 @@ Next, in order, each part red then green:
      2. In progress, in `server/`, in four slices, each red then green, then committed:
         a. Done (COMPLETED): the port `server/shard_nodes.h` (both rounds'
            questions and answers, and how a node fails) and their codec `server/shard_codec`.
-        b. Next: the rounds, `server/scatter`: rendezvous choice of node, this node's own group
-           searched here, one deadline by an injected `TimeSource`, and the two answering
-           functions over `Indexes`, which the message handler calls too. A shard in
-           `missing` or a node gone is tried again from round one within the deadline.
-           `kRefused` is thrown as the caller's mistake; `kCrowded` has the index searched
-           whole here. Tests: a fake `ShardNodes` through the codec.
-        c. The adapter over Dannan's messages, `server/node_shards`, after `node_owners`
+        b. Done (COMPLETED): the rounds, `server/scatter`, and the two answering functions the
+           message handler is to call. Nothing calls `Scatter` yet. Its fake of the port is
+           `fintan/test/fake_shard_nodes.h`.
+        c. Next: the adapter over Dannan's messages, `server/node_shards`, after `node_owners`
            (message types clear of 1024; in the IoC check; registered by the root's prepare).
         d. The API: `search`, `count` and `msearch` (`server/api.cpp`) answer through a
            callback, as a scattered index answers later; an `_msearch` runs its searches one
@@ -101,6 +98,10 @@ Owed to siblings (their trees, not edited from here):
     the bit. One description of each type writes and reads it, so the two cannot differ.
   - A share of more than `kMaxBuckets` terms is not sent, and the index is then searched whole
     here, as before 11d: exact and slower, rather than cut, refused or in part.
+  - A search is begun at most three times, and not with under an eighth of its deadline left;
+    each round waits half of what is left, so one silent node leaves time to go round it. A
+    node that failed is avoided for the rest of that search; a shard that was only written
+    between the rounds does not count against its node.
   - An `_msearch`'s searches run one after another: each node searches on one worker, so
     sending them together would mostly use up their deadlines in its queue.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two

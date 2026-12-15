@@ -2,6 +2,23 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11d, part 2b, the scattered search's rounds
+
+- `server/scatter`: which index is scattered, each shard's node by rendezvous hashing, the two
+  rounds under one deadline, beginning again round a node that failed or a shard written
+  between the rounds, the shards that failed at the last named, and an index whose share is
+  too large to send searched here. Nothing in the API calls it yet.
+- Gate: 401 of 401 on corvus-jupiter (2 disabled), 10 of them new, one of them 240 generated
+  requests and their next pages over three nodes against the reference index.
+- Valgrind over the 10: no error and no leak.
+- The red run (every index searched here, the first node always chosen, no share too large)
+  failed all 10, but the stub also fails the fixture's check that every node holds a shard, so
+  for most it shows no more than that. The run before that check was added failed 7, one of
+  them (`NamesTheShardsThatFailedAtTheLast`) on the nodes' spread too. Not shown red by
+  themselves: that one, `GoesRoundANodeThatFails`, `RefusesWhatOneNodesSearchRefuses` and
+  `SearchesHereWhatIsNotLargeOrHasNoOtherNode`.
+- Not run: TSan; real messages between nodes, which come with the adapter.
+
 ## 2026-12-15: step 11d, part 2a, the scattered search's messages
 
 - The port to other nodes as searchers of shards (`server/shard_nodes.h`) and its codec

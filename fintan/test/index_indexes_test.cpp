@@ -24,6 +24,7 @@
 #include "fintan/reference/reference_index.h"
 #include "fintan/segment/encoding.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_source.h"
 #include "fintan/test/fake_store.h"
 
 // The indexes in one register space over the fake store: created, listed, dropped with every register under them, their
@@ -43,6 +44,7 @@ using fintan::schema::Field;
 using fintan::schema::FieldType;
 using fintan::test::FakeCluster;
 using fintan::test::FakeNode;
+using fintan::test::FakeSource;
 namespace query = fintan::query;
 
 namespace {
@@ -56,33 +58,6 @@ IndexesBounds within_bounds(std::size_t readers, std::size_t batch = 1000, std::
   out.pulls = pulls;
   return out;
 }
-
-// The host's changes per index, in order; a cursor is the count of changes given before it, in decimal.
-class FakeSource final : public fintan::index::DocumentSource {
- public:
-  Changes changes_since(std::string_view index, std::string_view cursor, std::size_t limit) override {
-    if (refusals > 0) {
-      --refusals;
-      throw fintan::store::Unavailable("fake source: refused");
-    }
-    asked.emplace_back(std::string(index), std::string(cursor));
-    const auto& all = changes[std::string(index)];
-    const std::size_t from = cursor.empty() ? 0 : std::stoul(std::string(cursor));
-    Changes out;
-    for (std::size_t i = from; i < all.size() && out.changes.size() < limit; ++i) out.changes.push_back(all[i]);
-    out.next = std::to_string(from + out.changes.size());
-    return out;
-  }
-
-  void put(const std::string& index, const std::string& id, std::uint64_t version = 1, const std::string& field = "body") {
-    changes[index].push_back(Change{id, version, Document{id, version, {{field, std::string("red fox")}}}});
-  }
-  void remove(const std::string& index, const std::string& id, std::uint64_t version) { changes[index].push_back(Change{id, version, std::nullopt}); }
-
-  std::map<std::string, std::vector<Change>> changes;
-  std::vector<std::pair<std::string, std::string>> asked;  // index and cursor
-  std::size_t refusals = 0;                                // the next calls throw Unavailable
-};
 
 // Writes documents to the index's shard 0 under a lease of its own, flushed with the cursor.
 void write(FakeNode& node, const std::string& index, const std::vector<std::string>& ids, const std::string& cursor) {

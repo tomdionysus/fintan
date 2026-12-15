@@ -26,13 +26,21 @@ Next, in order, each part red then green:
         `segment::share` and `segment::merge` (`fintan/segment/searcher.h`), and
         `Indexes::gather` and `Indexes::share` over named shards (`fintan/index/indexes.h`).
         Not measured: whether one node's search, now made of these steps, is as fast as before.
-     2. Next, in `server/`: a port for the two rounds and its adapter over Dannan's messages
-        (the pattern is `node_owners`; list it in the IoC check), their codec, one deadline,
-        `scatter_documents`, the rendezvous choice of node, `_shards` failures and
-        `allow_partial_search_results`. To settle there: a shard whose manifest moved between
-        the rounds is in `missing`, which under steady indexing would be common, so the whole
-        search is better tried again within the deadline before it is called failed; and a
-        share's aggregation counts are uncut, so the codec needs the `kMaxBuckets` bound.
+     2. In progress, in `server/`, in four slices, each red then green, then committed:
+        a. Done (COMPLETED): the port `server/shard_nodes.h` (both rounds'
+           questions and answers, and how a node fails) and their codec `server/shard_codec`.
+        b. Next: the rounds, `server/scatter`: rendezvous choice of node, this node's own group
+           searched here, one deadline by an injected `TimeSource`, and the two answering
+           functions over `Indexes`, which the message handler calls too. A shard in
+           `missing` or a node gone is tried again from round one within the deadline.
+           `kRefused` is thrown as the caller's mistake; `kCrowded` has the index searched
+           whole here. Tests: a fake `ShardNodes` through the codec.
+        c. The adapter over Dannan's messages, `server/node_shards`, after `node_owners`
+           (message types clear of 1024; in the IoC check; registered by the root's prepare).
+        d. The API: `search`, `count` and `msearch` (`server/api.cpp`) answer through a
+           callback, as a scattered index answers later; an `_msearch` runs its searches one
+           after another, by a loop and not by recursion. `_shards` failures,
+           `allow_partial_search_results`, the `scatter_documents` setting, the root's wiring.
      3. The interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
@@ -87,6 +95,14 @@ Owed to siblings (their trees, not edited from here):
     them. Cutting them would give a term live in another shard too low a frequency.
   - A share's aggregation counts are uncut, as a cut before the merge would lose counts; the
     server bounds what crosses the wire.
+- **Scattering in the server** (this session, 2026-12-15; Tom has not ruled on it):
+  - The parsed request is sent, not the JSON body: a body would be read under whatever
+    mapping each node has by then. Its bytes are binary, as a score or cursor must arrive to
+    the bit. One description of each type writes and reads it, so the two cannot differ.
+  - A share of more than `kMaxBuckets` terms is not sent, and the index is then searched whole
+    here, as before 11d: exact and slower, rather than cut, refused or in part.
+  - An `_msearch`'s searches run one after another: each node searches on one worker, so
+    sending them together would mostly use up their deadlines in its queue.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

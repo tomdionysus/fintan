@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11d, part 2a, the scattered search's messages
+
+- The port to other nodes as searchers of shards (`server/shard_nodes.h`) and its codec
+  (`server/shard_codec`): the parsed request, the statistics and the shares as versioned
+  bytes, numbers to the bit. Nothing calls them yet.
+- Gate: 391 of 391 on corvus-jupiter (2 disabled), 3 of them new. The red run, with the
+  codec's refusals taken out, failed all 3. Each message is also cut at every length and
+  changed at every byte.
+- Valgrind over the 3: no error and no leak.
+- Not run: TSan, or a fuzz target for the codec, which there is none of yet.
+
 ## 2026-12-15: step 11d, part 1, scattering in the library
 
 - Some shards' statistics for a query as a value, their sum, a share of the answer by given

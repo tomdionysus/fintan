@@ -48,6 +48,7 @@ add_executable(fintan_tests
   server_search_test.cpp
   server_settings_test.cpp
   server_several_indexes_test.cpp
+  server_shard_codec_test.cpp
   server_worker_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp

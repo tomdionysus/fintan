@@ -22,7 +22,7 @@
 #include "server/document_store.h"
 #include "server/index_mappings.h"
 
-// fintand's Elasticsearch API, its index and document APIs (design 9, step 9c), apart from HTTP: a request is its
+// fintand's Elasticsearch API, its index, document and search APIs (design 9, steps 9c and 10), apart from HTTP: a request is its
 // method, its path's segments decoded, its query and its body, and it is answered through `respond`, once, in
 // Elasticsearch's shapes, errors included. The HTTP adapter puts it on Dannan's router.
 //
@@ -110,6 +110,10 @@ class Api {
   void put_mapping(const ApiRequest& request, const Respond& respond);
   void refresh(const std::vector<std::string>& names, const Respond& respond);
   ApiReply bulk(const ApiRequest& request, const std::string& default_index, Writes& writes);
+  // One index's search or count, the body read under its mapping. Throws as handle() catches.
+  json::object search_index(const std::string& index, const json::value& body, bool typed_keys, bool total_as_int);
+  json::object count_index(const std::string& index, const json::value& body);
+  void msearch(const ApiRequest& request, const std::string& default_index, const Respond& respond);
 
   // Claims and clears the name, creates the index and keeps its mapping. Throws Refusal-shaped errors (api.cpp).
   void create_index(const std::string& name, const Mapping& mapping, std::size_t shards);

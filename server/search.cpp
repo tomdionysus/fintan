@@ -11,11 +11,13 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace fintan::server {
@@ -759,6 +761,256 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
     for (std::size_t at = 0; at + 1 < values.size(); ++at) cursor.values.push_back(cursor_value(values[at]));
     cursor.id = std::string(values.back().as_string());
     out.request.search_after = std::move(cursor);
+  }
+  return out;
+}
+
+namespace {
+
+// A whole number within a double's exact range as an integer, as Elasticsearch writes a long; any other as a double.
+json::value number_json(double value) {
+  if (std::isfinite(value) && value == std::floor(value) && std::fabs(value) < 9007199254740992.0) return static_cast<std::int64_t>(value);
+  return value;
+}
+
+json::value count_json(std::uint64_t value) { return static_cast<std::int64_t>(value); }
+
+bool is_date(const std::string& type) { return type == "date" || type == "date_nanos"; }
+
+std::string date_text(double milliseconds) { return format_date(static_cast<std::int64_t>(std::llround(milliseconds))); }
+
+// Whether the pattern matches the text, '*' standing for any run of characters (dots included); with `prefix`, whether
+// it matches some text that begins with this one.
+bool glob(std::string_view pattern, std::string_view text, bool prefix) {
+  std::size_t p = 0;
+  std::size_t t = 0;
+  std::size_t star = std::string_view::npos;
+  std::size_t mark = 0;
+  while (t < text.size()) {
+    if (p < pattern.size() && pattern[p] == '*') {
+      star = p++;
+      mark = t;
+    } else if (p < pattern.size() && pattern[p] == text[t]) {
+      ++p;
+      ++t;
+    } else if (star != std::string_view::npos) {
+      p = star + 1;
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  if (prefix) return true;
+  while (p < pattern.size() && pattern[p] == '*') ++p;
+  return p == pattern.size();
+}
+
+bool any_match(const std::vector<std::string>& patterns, std::string_view path, bool prefix) {
+  return std::any_of(patterns.begin(), patterns.end(), [&](const std::string& pattern) { return glob(pattern, path, prefix); });
+}
+
+json::object filter_object(const json::object& from, const std::string& prefix, bool whole, const SourceFilter& filter);
+
+// A value under `path` as the filter keeps it: whole when included (excludes still apply within), else only what its
+// objects' fields keep.
+json::value filter_value(const json::value& value, const std::string& path, bool whole, const SourceFilter& filter) {
+  if (value.is_object()) return filter_object(value.as_object(), path + ".", whole, filter);
+  if (value.is_array()) {
+    json::array out;
+    for (const auto& entry : value.as_array()) {
+      if (entry.is_object()) {
+        auto kept = filter_object(entry.as_object(), path + ".", whole, filter);
+        if (whole || !kept.empty()) out.push_back(std::move(kept));
+      } else if (whole) {
+        out.push_back(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+json::object filter_object(const json::object& from, const std::string& prefix, bool whole, const SourceFilter& filter) {
+  json::object out;
+  for (const auto& [key, value] : from) {
+    const auto path = prefix + std::string(key);
+    if (any_match(filter.excludes, path, false)) continue;
+    if (whole || any_match(filter.includes, path, false)) {
+      out[key] = filter_value(value, path, true, filter);
+    } else if (any_match(filter.includes, path + ".", true)) {
+      auto kept = filter_value(value, path, false, filter);
+      if ((kept.is_object() && !kept.as_object().empty()) || (kept.is_array() && !kept.as_array().empty())) out[key] = std::move(kept);
+    }
+  }
+  return out;
+}
+
+json::value sort_json(const query::SortValue& value) {
+  if (const auto* number = std::get_if<double>(&value)) return number_json(*number);
+  if (const auto* term = std::get_if<std::string>(&value)) return json::value(*term);
+  return nullptr;
+}
+
+// A bucket's key: a boolean's as 1 or 0 with its term as key_as_string, a date's as milliseconds with the date.
+void put_key(json::object& bucket, const query::SortValue& key, const std::string& field_type) {
+  if (const auto* term = std::get_if<std::string>(&key)) {
+    if (field_type == "boolean") {
+      bucket["key"] = *term == "true" ? 1 : 0;
+      bucket["key_as_string"] = *term;
+    } else {
+      bucket["key"] = *term;
+    }
+  } else if (const auto* number = std::get_if<double>(&key)) {
+    if (is_date(field_type)) bucket["key_as_string"] = date_text(*number);
+    bucket["key"] = number_json(*number);
+  } else {
+    bucket["key"] = nullptr;
+  }
+}
+
+std::string_view terms_type(const std::string& field_type) {
+  if (field_type == "boolean" || field_type == "long" || field_type == "integer" || field_type == "short" || field_type == "byte" ||
+      field_type == "unsigned_long" || is_date(field_type))
+    return "lterms";
+  if (field_type == "double" || field_type == "float" || field_type == "half_float") return "dterms";
+  return "sterms";
+}
+
+// One aggregation's answer, and the type typed_keys names it by.
+std::pair<std::string, json::object> aggregation_json(const AggregationShape& shape, const query::AggregationResult& result) {
+  json::object out;
+  if (const auto* buckets = std::get_if<std::vector<query::Bucket>>(&result.value)) {
+    json::array list;
+    std::uint64_t other = 0;
+    for (std::size_t at = 0; at < buckets->size(); ++at) {
+      const auto& bucket = (*buckets)[at];
+      if (shape.kind == AggregationKind::kTerms && at >= shape.size) {
+        other += bucket.count;
+        continue;
+      }
+      json::object entry;
+      put_key(entry, bucket.key, shape.field_type);
+      entry["doc_count"] = count_json(bucket.count);
+      list.push_back(std::move(entry));
+    }
+    if (shape.kind == AggregationKind::kTerms) {
+      out["doc_count_error_upper_bound"] = 0;
+      out["sum_other_doc_count"] = count_json(other);
+    }
+    out["buckets"] = std::move(list);
+    if (shape.kind == AggregationKind::kTerms) return {std::string(terms_type(shape.field_type)), std::move(out)};
+    return {shape.kind == AggregationKind::kHistogram ? "histogram" : "date_histogram", std::move(out)};
+  }
+  const auto stats = std::get_if<query::Stats>(&result.value) != nullptr ? std::get<query::Stats>(result.value) : query::Stats{};
+  const auto empty = stats.count == 0;
+  const auto date = is_date(shape.field_type);
+  // A value null when no value was seen (a sum is then 0), and its date beside it on a date field.
+  const auto put = [&](std::string_view name, double value, bool nullable) {
+    out[name] = empty && nullable ? json::value(nullptr) : number_json(value);
+    if (date && !empty) out[std::string(name) + "_as_string"] = date_text(value);
+  };
+  switch (shape.kind) {
+    case AggregationKind::kStats:
+      out["count"] = count_json(stats.count);
+      put("min", stats.min, true);
+      put("max", stats.max, true);
+      put("avg", stats.avg, true);
+      put("sum", stats.sum, false);
+      return {"stats", std::move(out)};
+    case AggregationKind::kMin:
+      put("value", stats.min, true);
+      return {"min", std::move(out)};
+    case AggregationKind::kMax:
+      put("value", stats.max, true);
+      return {"max", std::move(out)};
+    case AggregationKind::kSum:
+      put("value", stats.sum, false);
+      return {"sum", std::move(out)};
+    case AggregationKind::kAvg:
+      put("value", stats.avg, true);
+      return {"avg", std::move(out)};
+    default:
+      out["value"] = count_json(stats.count);
+      return {"value_count", std::move(out)};
+  }
+}
+
+}  // namespace
+
+std::string format_date(std::int64_t milliseconds) {
+  auto days = milliseconds / 86400000;
+  auto rest = milliseconds % 86400000;
+  if (rest < 0) {
+    rest += 86400000;
+    --days;
+  }
+  // Howard Hinnant's civil_from_days.
+  days += 719468;
+  const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+  const auto day_of_era = days - era * 146097;
+  const auto year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+  const auto day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+  const auto shifted = (5 * day_of_year + 2) / 153;
+  const auto day = day_of_year - (153 * shifted + 2) / 5 + 1;
+  const auto month = shifted < 10 ? shifted + 3 : shifted - 9;
+  const auto year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+  char out[48];
+  std::snprintf(out, sizeof out, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", static_cast<long long>(year), static_cast<long long>(month),
+                static_cast<long long>(day), static_cast<long long>(rest / 3600000), static_cast<long long>(rest / 60000 % 60),
+                static_cast<long long>(rest / 1000 % 60), static_cast<long long>(rest % 1000));
+  return out;
+}
+
+dannan::json::object filter_source(const dannan::json::object& source, const SourceFilter& filter) {
+  return filter_object(source, "", filter.includes.empty(), filter);
+}
+
+dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch,
+                                  const ReplyOptions& options) {
+  const auto scored =
+      !search.sorted || std::any_of(search.request.sort.begin(), search.request.sort.end(), [](const query::SortKey& key) { return key.field.empty(); });
+  const auto filtered = !search.source.includes.empty() || !search.source.excludes.empty();
+  json::array hits;
+  std::optional<double> best;
+  for (const auto& hit : results.hits) {
+    const auto stored = fetch(hit.id);
+    if (!stored) continue;
+    json::object entry{{"_index", index}, {"_id", hit.id}};
+    if (search.version) entry["_version"] = count_json(stored->version);
+    if (search.seq_no_primary_term) {
+      entry["_seq_no"] = count_json(stored->seq_no);
+      entry["_primary_term"] = count_json(stored->primary_term);
+    }
+    entry["_score"] = scored ? json::value(hit.score) : json::value(nullptr);
+    if (scored) best = std::max(best.value_or(hit.score), hit.score);
+    if (search.source.enabled) {
+      if (auto source = json::parse(stored->source); source && source->is_object())
+        entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
+    }
+    if (search.sorted) {
+      json::array sort;
+      for (const auto& value : hit.sort) sort.push_back(sort_json(value));
+      sort.push_back(json::value(hit.id));
+      entry["sort"] = std::move(sort);
+    }
+    hits.push_back(std::move(entry));
+  }
+  const auto shards = count_json(options.shards);
+  json::object out{{"took", 0},
+                   {"timed_out", false},
+                   {"_shards", json::object{{"total", shards}, {"successful", shards}, {"skipped", 0}, {"failed", 0}}},
+                   {"hits", json::object{{"total", options.total_as_int ? count_json(results.total)
+                                                                        : json::value(json::object{{"value", count_json(results.total)}, {"relation", "eq"}})},
+                                         {"max_score", best ? json::value(*best) : json::value(nullptr)},
+                                         {"hits", std::move(hits)}}}};
+  if (!search.shapes.empty()) {
+    json::object aggregations;
+    for (std::size_t at = 0; at < search.shapes.size() && at < results.aggregations.size(); ++at) {
+      const auto& result = results.aggregations[at];
+      auto [type, body] = aggregation_json(search.shapes[at], result);
+      aggregations[options.typed_keys ? type + "#" + result.name : result.name] = std::move(body);
+    }
+    out["aggregations"] = std::move(aggregations);
   }
   return out;
 }

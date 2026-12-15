@@ -8,12 +8,17 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dannan/json/json.h"
 #include "fintan/query/query.h"
 #include "fintan/query/search.h"
+#include "server/document_store.h"
 #include "server/mapping.h"
 
 // A search body in Elasticsearch's words (design 9, step 10), read under the index's mapping into the library's
@@ -69,5 +74,28 @@ query::Query parse_query(const dannan::json::value& query, const Mapping& mappin
 // A search body; a null body is every document, best first, ten at a time. search_after takes the values a hit's
 // "sort" gives: its value for each sort key, then its id. Throws EsError as above.
 Search parse_search(const dannan::json::value& body, const Mapping& mapping);
+
+// A hit's stored document; none when it has gone since the search, and the hit is then left out.
+using Fetch = std::function<std::optional<Stored>(std::string_view id)>;
+
+struct ReplyOptions {
+  std::size_t shards = 1;     // the index's shards, all of which answered
+  bool typed_keys = false;    // each aggregation named "{type}#{name}", as the Java client asks
+  bool total_as_int = false;  // hits.total a bare number (rest_total_hits_as_int)
+};
+
+// The search's answer in Elasticsearch's shape. took is 0: fintand does not time a search yet. Hits are given with
+// their _source filtered (none when disabled), their sort values then their id when sorted (their score null unless
+// the score is a sort key), and _version, _seq_no and _primary_term when asked. A terms aggregation's buckets are
+// cut to the size asked, sum_other_doc_count counting the documents in the rest; a date's keys and values are also
+// given as strings (format_date), and a boolean's keys as 1 or 0 with "true" or "false".
+dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch, const ReplyOptions& options);
+
+// The source less what the filter leaves out: a field is kept when an include pattern matches its dotted path or an
+// enclosing object's, and no exclude pattern matches it; an object partly included keeps what its fields keep.
+dannan::json::object filter_source(const dannan::json::object& source, const SourceFilter& filter);
+
+// Milliseconds since the Unix epoch as Elasticsearch writes a date: yyyy-MM-ddTHH:mm:ss.SSSZ, in UTC.
+std::string format_date(std::int64_t milliseconds);
 
 }  // namespace fintan::server

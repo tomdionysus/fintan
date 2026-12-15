@@ -261,3 +261,57 @@ TEST(ServerSearch, ReadsTheAggregationsAndTheSourceFilter) {
   EXPECT_EQ(search_of(R"({"aggs": {"x": {"terms": {"field": "tag", "size": 70000}}}})"), "illegal_argument_exception");
   EXPECT_EQ(search_of(R"({"aggs": {"x": {}}})"), "parsing_exception");
 }
+
+TEST(ServerSearch, AnswersInElasticsearchsShape) {
+  auto search = parse_search(parsed(R"({"sort": [{"count": "desc"}], "_source": {"excludes": ["secret", "user.pass*"]}, "seq_no_primary_term": true,
+    "aggs": {"tags": {"terms": {"field": "tag", "size": 1}}, "days": {"date_histogram": {"field": "at", "fixed_interval": "1d"}},
+             "flags": {"terms": {"field": "flag"}}, "prices": {"stats": {"field": "price"}}, "none": {"max": {"field": "price"}}}})"),
+                             mapping());
+  query::Results results;
+  results.total = 3;
+  results.hits = {query::Hit{.id = "a", .score = 0, .sort = {query::SortValue{7.0}}}, query::Hit{.id = "gone", .score = 0, .sort = {query::SortValue{}}}};
+  results.aggregations = {query::AggregationResult{.name = "tags", .value = std::vector<query::Bucket>{{std::string("red"), 2}, {std::string("blue"), 1}}},
+                          query::AggregationResult{.name = "days", .value = std::vector<query::Bucket>{{1704067200000.0, 2}, {1704153600000.0, 0}}},
+                          query::AggregationResult{.name = "flags", .value = std::vector<query::Bucket>{{std::string("true"), 3}}},
+                          query::AggregationResult{.name = "prices", .value = query::Stats{.count = 2, .min = 1, .max = 2.5, .sum = 3.5, .avg = 1.75}},
+                          query::AggregationResult{.name = "none", .value = query::Stats{}}};
+  const auto fetch = [](std::string_view id) -> std::optional<fintan::server::Stored> {
+    if (id != "a") return std::nullopt;
+    return fintan::server::Stored{
+        .source = R"({"title": "t", "secret": 1, "user": {"name": "n", "password": "p"}})", .seq_no = 4, .primary_term = 2, .version = 3};
+  };
+  const auto reply = fintan::server::search_reply("idx", search, results, fetch, {.shards = 2, .typed_keys = false, .total_as_int = false});
+  EXPECT_EQ(json::value(reply), parsed(R"({
+    "took": 0, "timed_out": false, "_shards": {"total": 2, "successful": 2, "skipped": 0, "failed": 0},
+    "hits": {"total": {"value": 3, "relation": "eq"}, "max_score": null, "hits": [
+      {"_index": "idx", "_id": "a", "_score": null, "_seq_no": 4, "_primary_term": 2, "_source": {"title": "t", "user": {"name": "n"}}, "sort": [7, "a"]}]},
+    "aggregations": {
+      "tags": {"doc_count_error_upper_bound": 0, "sum_other_doc_count": 1, "buckets": [{"key": "red", "doc_count": 2}]},
+      "days": {"buckets": [{"key_as_string": "2024-01-01T00:00:00.000Z", "key": 1704067200000, "doc_count": 2},
+                           {"key_as_string": "2024-01-02T00:00:00.000Z", "key": 1704153600000, "doc_count": 0}]},
+      "flags": {"doc_count_error_upper_bound": 0, "sum_other_doc_count": 0, "buckets": [{"key": 1, "key_as_string": "true", "doc_count": 3}]},
+      "prices": {"count": 2, "min": 1, "max": 2.5, "avg": 1.75, "sum": 3.5},
+      "none": {"value": null}}})"));
+
+  // typed_keys names each aggregation by its type, as the Java client asks; rest_total_hits_as_int gives the total bare.
+  const auto typed = fintan::server::search_reply("idx", search, results, fetch, {.shards = 1, .typed_keys = true, .total_as_int = true});
+  EXPECT_TRUE(typed.at("aggregations").as_object().contains("sterms#tags"));
+  EXPECT_TRUE(typed.at("aggregations").as_object().contains("date_histogram#days"));
+  EXPECT_TRUE(typed.at("aggregations").as_object().contains("lterms#flags"));
+  EXPECT_TRUE(typed.at("aggregations").as_object().contains("max#none"));
+  EXPECT_EQ(typed.at("hits").at("total"), json::value(3));
+}
+
+TEST(ServerSearch, FiltersTheSourceByDottedPatterns) {
+  const auto source = parsed(R"({"a": 1, "ab": 2, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}, "b": [1, 2]})").as_object();
+  const auto filtered = [&](std::string_view body) { return json::value(fintan::server::filter_source(source, parse_search(parsed(body), mapping()).source)); };
+  EXPECT_EQ(filtered(R"({"_source": "a"})"), parsed(R"({"a": 1})"));
+  EXPECT_EQ(filtered(R"({"_source": ["a*"]})"), parsed(R"({"a": 1, "ab": 2})"));
+  EXPECT_EQ(filtered(R"({"_source": "user.name"})"), parsed(R"({"user": {"name": "n"}})"));
+  EXPECT_EQ(filtered(R"({"_source": "user"})"), parsed(R"({"user": {"name": "n", "pass": "p", "deep": {"x": 1}}})"));
+  EXPECT_EQ(filtered(R"({"_source": "user.*"})"), parsed(R"({"user": {"name": "n", "pass": "p", "deep": {"x": 1}}})"));
+  EXPECT_EQ(filtered(R"({"_source": {"includes": ["user"], "excludes": ["user.deep.x", "user.pass"]}})"), parsed(R"({"user": {"name": "n", "deep": {}}})"));
+  EXPECT_EQ(filtered(R"({"_source": {"excludes": ["*b"]}})"), parsed(R"({"a": 1, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}})"));
+  EXPECT_EQ(fintan::server::format_date(-1), "1969-12-31T23:59:59.999Z");
+  EXPECT_EQ(fintan::server::format_date(951782400000), "2000-02-29T00:00:00.000Z");
+}

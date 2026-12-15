@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 10 of the order of work, search over the Elasticsearch API. Steps 1 to 9 are
+Now: step 10 of the order of work, search over the Elasticsearch API; 10a and 10b are done. Steps 1 to 9 are
 done (COMPLETED): the library and its measurements, `fintand`'s document store, change log
 and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
@@ -21,18 +21,10 @@ Next, in order, each part red then green:
    - 10a, done (COMPLETED): `server/search.h`, `parse_search` and `parse_query`, the body
      read under the mapping into `query::Request`, with each aggregation's answer shape,
      the `_source` filter and the hit flags (`Search`).
-   - 10b, next: the answer and the routes. `search_reply` in `server/search.h`: took,
-     timed_out, `_shards`, hits.total `{value, relation: eq}`, max_score (null when
-     sorted), each hit `_index`, `_id`, `_score`, `_source` (filtered, fetched from
-     `DocumentStore::get`), `sort` (values then id) when sorted, `_version` and
-     `_seq_no`/`_primary_term` when asked; aggregations shaped by `AggregationShape`
-     (terms buckets cut to the asked size with sum_other_doc_count, key_as_string for
-     date and boolean keys, date_histogram key_as_string ISO in UTC, stats with nulls
-     at count 0, single values `{value}`). In `Api::route`: GET and POST
-     `/{index}/_search` and `/{index}/_count` (one index; a list or pattern refused
-     until step 11), URL `size`, `from`, `sort`, `q` refused until 10c; `/_msearch`
-     and `/{index}/_msearch` (NDJSON pairs, each answered or its error in place).
-   - 10c: highlighting, query_string and simple_query_string, match_phrase_prefix.
+   - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
+     `_count` and `_msearch` on one index each.
+   - 10c, next: highlighting, query_string and simple_query_string (and the URL's `q`),
+     match_phrase_prefix.
 2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 

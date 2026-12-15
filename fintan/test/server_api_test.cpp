@@ -370,3 +370,61 @@ TEST(ServerApi, AnotherNodeReadsAndDoesNotWrite) {
   EXPECT_EQ(error_type(*refused), "unavailable_shards_exception");
   EXPECT_EQ(call(b.api, Verb::delete_, "/x")->status, Status::service_unavailable);
 }
+
+TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 1, .bulk_items = 10, .refresh_wait_ms = 5000});
+  ASSERT_TRUE(call(a.api, Verb::put, "/m", R"({"mappings": {"properties": {"title": {"type": "text"}, "n": {"type": "long"}, "tag": {"type": "keyword"}}}})"));
+  EXPECT_FALSE(call(a.api, Verb::post, "/m/_bulk?refresh=wait_for",
+                    "{\"index\": {\"_id\": \"1\"}}\n{\"title\": \"the quick fox\", \"n\": 1, \"tag\": \"x\"}\n"
+                    "{\"index\": {\"_id\": \"2\"}}\n{\"title\": \"a lazy dog\", \"n\": 2, \"tag\": \"y\"}\n"
+                    "{\"index\": {\"_id\": \"3\"}}\n{\"title\": \"the fox again\", \"n\": 3, \"tag\": \"x\"}\n"));
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+
+  const auto found =
+      call(a.api, Verb::post, "/m/_search", R"({"query": {"match": {"title": "fox"}}, "sort": [{"n": "desc"}], "aggs": {"t": {"terms": {"field": "tag"}}}})");
+  ASSERT_TRUE(found && found->body);
+  EXPECT_EQ(found->status, Status::ok);
+  EXPECT_EQ(found->body->at("hits").at("total"), parsed(R"({"value": 2, "relation": "eq"})"));
+  const auto& hits = found->body->at("hits").at("hits").as_array();
+  ASSERT_EQ(hits.size(), 2u);
+  EXPECT_EQ(text(hits[0], "_id"), "3");
+  EXPECT_EQ(hits[0].at("_source"), parsed(R"({"title": "the fox again", "n": 3, "tag": "x"})"));
+  EXPECT_EQ(hits[0].at("sort"), parsed(R"([3, "3"])"));
+  EXPECT_EQ(found->body->at("aggregations").at("t").at("buckets"), parsed(R"([{"key": "x", "doc_count": 2}])"));
+
+  // The next page, after the first hit; URL parameters as well as the body.
+  const auto after =
+      call(a.api, Verb::get, "/m/_search?size=1&_source=false", R"({"query": {"match": {"title": "fox"}}, "sort": [{"n": "desc"}], "search_after": [3, "3"]})");
+  ASSERT_TRUE(after && after->body);
+  ASSERT_EQ(after->body->at("hits").at("hits").as_array().size(), 1u);
+  EXPECT_EQ(text(after->body->at("hits").at("hits").as_array()[0], "_id"), "1");
+  EXPECT_FALSE(after->body->at("hits").at("hits").as_array()[0].as_object().contains("_source"));
+
+  const auto counted = call(a.api, Verb::get, "/m/_count", R"({"query": {"term": {"tag": "x"}}})");
+  ASSERT_TRUE(counted && counted->body);
+  EXPECT_EQ(*counted->body, parsed(R"({"count": 2, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0}})"));
+  EXPECT_EQ(number(*call(a.api, Verb::post, "/m/_count")->body, "count"), 3);
+
+  const auto many =
+      call(a.api, Verb::post, "/_msearch",
+           "{\"index\": \"m\"}\n{\"query\": {\"term\": {\"n\": 2}}}\n{\"index\": \"absent\"}\n{}\n{\"index\": \"m\"}\n{\"query\": {\"nonsense\": {}}}\n");
+  ASSERT_TRUE(many && many->body);
+  const auto& responses = many->body->at("responses").as_array();
+  ASSERT_EQ(responses.size(), 3u);
+  EXPECT_EQ(number(responses[0], "status"), 200);
+  EXPECT_EQ(text(responses[0].at("hits").at("hits").as_array()[0], "_id"), "2");
+  EXPECT_EQ(number(responses[1], "status"), 404);
+  EXPECT_EQ(text(responses[1].at("error"), "type"), "index_not_found_exception");
+  EXPECT_EQ(number(responses[2], "status"), 400);
+  EXPECT_EQ(text(responses[2].at("error"), "type"), "parsing_exception");
+
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/absent/_search")), "index_not_found_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m,n/_search")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_search")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search?q=fox")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search", R"({"query": {"term": {"title": {"value": "a", "boost": 3}}}})")), "illegal_argument_exception");
+}

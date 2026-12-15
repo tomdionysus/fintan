@@ -8,6 +8,29 @@ The record, newest first.
   listener defaults to 1.2). Test: `ServerHttpApi.AClientOfferingOnlyTls12IsTurnedAway`,
   seen red against the 1.2 default, then green.
 
+## 2026-12-15: step 10, part 10b, the search answer and its routes
+
+- `server/search.h`: `search_reply`, a search's answer in Elasticsearch's shape (took 0,
+  `_shards`, hits.total `{value, relation: eq}` or bare under rest_total_hits_as_int,
+  max_score, each hit's `_index`, `_id`, `_score` (null when sorted unless by `_score`),
+  `_source` fetched and filtered, `sort` as its values then its id, `_version`, `_seq_no`
+  and `_primary_term` when asked; a hit whose document has gone is left out). Aggregations:
+  terms cut to the size asked with sum_other_doc_count; a boolean's keys 1 or 0 with
+  key_as_string, a date's keys and values with their date; stats and single values null at
+  count 0 (a sum 0); typed_keys names (sterms, lterms, dterms, histogram, date_histogram,
+  stats, min, max, sum, avg, value_count). `filter_source` (dotted paths, `*` globs; an
+  include takes the whole object under it, excludes apply within) and `format_date`.
+- `Api`: GET and POST `/{index}/_search`, `/{index}/_count`, `/_msearch` and
+  `/{index}/_msearch`. URL `size`, `from`, `sort`, `_source`, `_source_includes`,
+  `_source_excludes`, `version`, `seq_no_primary_term`, `typed_keys` and
+  `rest_total_hits_as_int` stand for the body's. Refused: `/_search` over every index, a
+  list or pattern of indexes (step 11), and `q` (10c). Each _msearch search is answered, or
+  its error put in its place with its status.
+- Tests: `ServerSearch.AnswersInElasticsearchsShape`, `FiltersTheSourceByDottedPatterns`
+  and `ServerApi.SearchesCountsAndMultiSearchesAnIndex`, seen red against stubs, then
+  green. Full suite 257 of 257 on corvus-venus. Smoke: fintand on corvus-venus answered a
+  match search with a date_histogram, and _count, over HTTP.
+
 ## 2026-12-15: step 10, part 10a, the search body read under the mapping
 
 - `server/search.h`: `parse_query` and `parse_search`, a search body in Elasticsearch's words

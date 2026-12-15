@@ -16,6 +16,7 @@
 
 #include "fintan/schema/schema.h"
 #include "fintan/version.h"
+#include "server/search.h"
 
 namespace fintan::server {
 
@@ -241,6 +242,74 @@ void add_write(std::vector<std::pair<std::string, std::uint64_t>>& writes, const
   writes.emplace_back(index, seq);
 }
 
+// A query parameter that is true when given bare or as "true".
+bool switch_of(const ApiRequest& request, const std::string& name) {
+  const auto value = param(request, name);
+  if (!value || *value == "false") return false;
+  if (value->empty() || *value == "true") return true;
+  throw std::invalid_argument("Failed to parse value [" + *value + "] as only [true] or [false] are allowed.");
+}
+
+void refuse_q(const ApiRequest& request) {
+  if (param(request, "q")) throw std::invalid_argument("[q], a query in Lucene's syntax, is not supported by fintand yet: give a query in the body");
+}
+
+json::array list_of(std::string_view text) {
+  json::array out;
+  while (!text.empty()) {
+    const auto comma = text.find(',');
+    if (const auto item = text.substr(0, comma); !item.empty()) out.push_back(json::value(item));
+    text = comma == std::string_view::npos ? std::string_view() : text.substr(comma + 1);
+  }
+  return out;
+}
+
+// A search's body with its URL parameters put in, as Elasticsearch lets them stand for the body's.
+json::value search_body(const ApiRequest& request) {
+  refuse_q(request);
+  auto body = request.body.empty() ? json::value() : parse_body(request.body);
+  const auto with = [&]() -> json::object& {
+    if (body.is_null()) body = json::object{};
+    object_of(body, "search");
+    return body.as_object();
+  };
+  for (const auto* name : {"size", "from"})
+    if (const auto value = param(request, name)) {
+      const auto number = digits(*value);
+      if (!number) throw std::invalid_argument("Failed to parse value [" + *value + "] of [" + name + "]");
+      with()[name] = num(*number);
+    }
+  if (const auto value = param(request, "sort")) {
+    json::array keys;
+    for (const auto& item : list_of(*value)) {
+      const std::string_view text = item.as_string();
+      const auto colon = text.rfind(':');
+      if (colon == std::string_view::npos)
+        keys.push_back(item);
+      else
+        keys.push_back(json::object{{text.substr(0, colon), text.substr(colon + 1)}});
+    }
+    with()["sort"] = std::move(keys);
+  }
+  for (const auto* name : {"seq_no_primary_term", "version"})
+    if (param(request, name)) with()[name] = switch_of(request, name);
+  const auto source = param(request, "_source");
+  const auto includes = param(request, "_source_includes");
+  const auto excludes = param(request, "_source_excludes");
+  if (includes || excludes) {
+    json::object filter;
+    if (includes)
+      filter["includes"] = list_of(*includes);
+    else if (source && *source != "true" && *source != "false")
+      filter["includes"] = list_of(*source);
+    if (excludes) filter["excludes"] = list_of(*excludes);
+    with()["_source"] = std::move(filter);
+  } else if (source) {
+    with()["_source"] = *source == "true" || *source == "false" ? json::value(*source == "true") : json::value(list_of(*source));
+  }
+  return body;
+}
+
 }  // namespace
 
 void Api::handle(const ApiRequest& request, Respond respond) {
@@ -315,6 +384,13 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
       finish(std::move(reply), !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), respond);
       return;
     }
+  } else if (segments.size() == 1 && segments[0] == "_msearch") {
+    if (method == Verb::get || method == Verb::post) {
+      msearch(request, "", respond);
+      return;
+    }
+  } else if (segments.size() == 1 && (segments[0] == "_search" || segments[0] == "_count")) {
+    if (method == Verb::get || method == Verb::post) throw std::invalid_argument("searching every index is not supported by fintand yet: name one index");
   } else if (segments.size() == 1 && segments[0] == "_refresh") {
     if (method == Verb::get || method == Verb::post) {
       allow(request, {});
@@ -409,6 +485,42 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
       auto reply = bulk(request, index, writes);
       const auto mode = param(request, "refresh");
       finish(std::move(reply), !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), respond);
+      return true;
+    }
+    if (kind == "_search" && (method == Verb::get || method == Verb::post)) {
+      allow(request, {"size",
+                      "from",
+                      "sort",
+                      "_source",
+                      "_source_includes",
+                      "_source_excludes",
+                      "q",
+                      "typed_keys",
+                      "rest_total_hits_as_int",
+                      "track_total_hits",
+                      "timeout",
+                      "ignore_unavailable",
+                      "allow_no_indices",
+                      "expand_wildcards",
+                      "preference",
+                      "search_type",
+                      "request_cache",
+                      "ccs_minimize_roundtrips",
+                      "batched_reduce_size",
+                      "allow_partial_search_results",
+                      "seq_no_primary_term",
+                      "version"});
+      respond(answer(Status::ok, search_index(index, search_body(request), switch_of(request, "typed_keys"), switch_of(request, "rest_total_hits_as_int"))));
+      return true;
+    }
+    if (kind == "_count" && (method == Verb::get || method == Verb::post)) {
+      allow(request, {"q", "ignore_unavailable", "allow_no_indices", "expand_wildcards", "preference"});
+      refuse_q(request);
+      respond(answer(Status::ok, count_index(index, request.body.empty() ? json::value() : parse_body(request.body))));
+      return true;
+    }
+    if (kind == "_msearch" && (method == Verb::get || method == Verb::post)) {
+      msearch(request, index, respond);
       return true;
     }
     return false;
@@ -661,6 +773,93 @@ void Api::drop_index(const std::string& name) {
   _indexes.drop(name);
   _documents.clear(name);
   _last.erase(name);
+}
+
+namespace {
+
+// One index named: a list or a pattern waits for scatter-gather (design 8, step 11).
+void check_one_index(const std::string& name) {
+  if (name == "_all" || name.find_first_of(",*") != std::string::npos)
+    throw std::invalid_argument("searching [" + name + "]: more than one index, or a pattern, is not supported by fintand yet");
+}
+
+}  // namespace
+
+json::object Api::search_index(const std::string& index, const json::value& body, bool typed_keys, bool total_as_int) {
+  check_one_index(index);
+  const auto status = _indexes.status(index);
+  if (!status) throw index_missing(index);
+  const auto search = parse_search(body, _mappings.get(index).value_or(Mapping{}));
+  const auto results = _indexes.search(index, search.request);
+  if (!results) throw index_missing(index);
+  return search_reply(
+      index, search, *results, [&](std::string_view id) { return _documents.get(index, id); },
+      ReplyOptions{.shards = status->shards.size(), .typed_keys = typed_keys, .total_as_int = total_as_int});
+}
+
+json::object Api::count_index(const std::string& index, const json::value& body) {
+  check_one_index(index);
+  const auto status = _indexes.status(index);
+  if (!status) throw index_missing(index);
+  query::Request request;
+  request.query = query::Query{query::Bool{}};
+  request.size = 0;
+  if (!body.is_null()) {
+    for (const auto& [key, value] : object_of(body, "count")) {
+      if (key != "query") throw EsError("parsing_exception", "request does not support [" + std::string(key) + "]");
+      request.query = parse_query(value, _mappings.get(index).value_or(Mapping{}));
+    }
+  }
+  const auto results = _indexes.search(index, request);
+  if (!results) throw index_missing(index);
+  const auto shards = num(status->shards.size());
+  return json::object{{"count", num(results->total)}, {"_shards", json::object{{"total", shards}, {"successful", shards}, {"skipped", 0}, {"failed", 0}}}};
+}
+
+void Api::msearch(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+  allow(request,
+        {"typed_keys", "rest_total_hits_as_int", "max_concurrent_searches", "max_concurrent_shard_requests", "search_type", "ccs_minimize_roundtrips"});
+  const auto typed_keys = switch_of(request, "typed_keys");
+  const auto total_as_int = switch_of(request, "rest_total_hits_as_int");
+  std::vector<std::string_view> lines;
+  std::string_view rest = request.body;
+  while (!rest.empty()) {
+    const auto end = rest.find('\n');
+    lines.push_back(rest.substr(0, end));
+    rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+  }
+  if (lines.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: no requests added;");
+  if (lines.size() % 2 != 0) throw std::invalid_argument("the _msearch body ends with a header and no search: each header is followed by its search");
+  const auto blank = [](std::string_view line) { return line.find_first_not_of(" \t\r") == std::string_view::npos; };
+  json::array responses;
+  for (std::size_t at = 0; at < lines.size(); at += 2) {
+    try {
+      auto index = default_index;
+      if (!blank(lines[at])) {
+        const auto header = parse_body(lines[at]);
+        for (const auto& [key, value] : object_of(header, "_msearch header")) {
+          if (key == "index") {
+            if (value.is_string())
+              index = std::string(value.as_string());
+            else if (value.is_array() && value.as_array().size() == 1 && value.as_array()[0].is_string())
+              index = std::string(value.as_array()[0].as_string());
+            else
+              throw std::invalid_argument("searching more than one index is not supported by fintand yet: name one index");
+          } else if (key != "preference" && key != "request_cache" && key != "search_type" && key != "expand_wildcards" && key != "ignore_unavailable" &&
+                     key != "allow_no_indices" && key != "ccs_minimize_roundtrips") {
+            throw std::invalid_argument("[" + std::string(key) + "] in an _msearch header is not supported by fintand yet");
+          }
+        }
+      }
+      if (index.empty()) throw std::invalid_argument("searching every index is not supported by fintand yet: name one index");
+      auto reply = search_index(index, blank(lines[at + 1]) ? json::value() : parse_body(lines[at + 1]), typed_keys, total_as_int);
+      reply["status"] = 200;
+      responses.push_back(std::move(reply));
+    } catch (const std::exception&) {
+      responses.push_back(std::move(*failure_reply(classify()).body));
+    }
+  }
+  respond(answer(Status::ok, json::object{{"took", 0}, {"responses", std::move(responses)}}));
 }
 
 json::object Api::mapping_json(const std::string& name) {

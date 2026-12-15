@@ -20,12 +20,16 @@ Next, in order, each part red then green:
 1. Step 11, through the server (design 9.4), in parts:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, searches over several indexes, is done (COMPLETED);
-   - 11c, next: cluster health and the common `_cat` endpoints. The design is written (9.4); no
-     code or test exists yet. The pieces: `server/cat.*` (the pure table), `nodes()` on
-     `server/owners.h` and its adapter and fake, a text body in `ApiReply` and `Accept` in
-     `server/http_api.cpp`, a wall clock for the API (`tools/fintand.cpp` and
-     `fintan/test/api_node.h` construct it), and the routes and the health waits in
-     `server/api.cpp`, where `resolve` checks read and these need sight (`require_sight`);
+   - 11c, in progress: cluster health and the common `_cat` endpoints (design 9.4). The code is
+     written in the working tree, and neither compiled, run nor committed: `server/cat.*` and
+     `fintan/test/server_cat_test.cpp`; `nodes()` on `server/owners.h`, its adapter and its fake;
+     `ApiReply::text`, `ApiRequest::wants_json` and `wants_json()` in `server/http_api.cpp`; the
+     wall clock handed to the API; `health_request`, `health`, `look`, `cat_request` and
+     `cat_rows` in `server/api.cpp`, where `resolve` now shares `expanded`. Still to do, in order:
+     `fintan/test/server_health_test.cpp` (health, its waits, every `_cat` endpoint, access, an
+     unreadable index), the Accept and text cases in `server_http_api_test.cpp`, `nodes()` in
+     `server_node_owners_dagda_test.cpp`; red against stubs, green, the whole suite, Valgrind;
+     `LLMS.yaml` and its checker, `README.md`, 9.4's heading, COMPLETED;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real

@@ -80,5 +80,17 @@ TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   EXPECT_THROW((void)server_settings(read(with({"--store-deadline-ms", "99"}))), config::ConfigError);
 }
 
+TEST(ServerSettings, HttpIsServedOnLoopbackOnly) {
+  const auto defaults = server_settings(read(with({})));
+  EXPECT_EQ(defaults.http_host, "127.0.0.1");
+  EXPECT_EQ(defaults.http_port, 9200);
+  const auto given = server_settings(read(with({"--http-host", "::1", "--http-port", "0"})));
+  EXPECT_EQ(given.http_host, "::1");
+  EXPECT_EQ(given.http_port, 0);
+  EXPECT_THROW((void)server_settings(read(with({"--http-host", "0.0.0.0"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--http-host", "10.0.0.1"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--http-port", "65536"}))), config::ConfigError);
+}
+
 }  // namespace
 }  // namespace fintan::server

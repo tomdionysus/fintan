@@ -12,12 +12,9 @@
 #include <string_view>
 #include <vector>
 
-#include "fintan/index/indexes.h"
+#include "fintan/test/api_node.h"
 #include "fintan/test/fake_store.h"
 #include "server/api.h"
-#include "server/document_store.h"
-#include "server/index_mappings.h"
-#include "server/owner_leases.h"
 
 // fintand's index and document APIs, apart from HTTP: each request as Elasticsearch's documentation shows it, and the
 // answer in Elasticsearch's shapes, over the fake store with the decoder wired as the root wires it.
@@ -35,29 +32,7 @@ namespace server = fintan::server;
 
 namespace {
 
-// One node of fintand: its documents space (with the owners' leases) and its indexes space.
-struct Node {
-  Node(FakeCluster& documents, FakeCluster& index_space, const std::string& id, ApiOptions options = {})
-      : docs(documents, id),
-        space(index_space, id),
-        mappings(docs),
-        leases(docs),
-        store(
-            docs, docs, docs,
-            [this](std::string_view index, std::string_view source) { return server::read_source(source, mappings.get(index).value_or(server::Mapping{})); },
-            [this](std::string_view index) { indexes.changed(index); }),
-        indexes(space, space, leases, store),
-        api(indexes, store, mappings, [this] { return "id-" + std::to_string(++ids); }, std::move(options)) {}
-
-  FakeNode docs;
-  FakeNode space;
-  server::IndexMappings mappings;
-  server::OwnerLeases leases;
-  server::DocumentStore store;
-  fintan::index::Indexes indexes;
-  int ids = 0;
-  Api api;
-};
+using Node = fintan::test::ApiNode;
 
 std::vector<std::string> split(std::string_view path) {
   std::vector<std::string> out;

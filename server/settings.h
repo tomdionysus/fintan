@@ -15,12 +15,16 @@
 //     required.
 //   index.tick_ms: how often the indexes are ticked (pulled, flushed, merged, split), 10 to 10000, default 200.
 //   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
+//   http.host, http.port: where the Elasticsearch API is served over plain HTTP, default 127.0.0.1:9200 (port 0 for
+//     any). The host must be a loopback address: HTTP carries no authentication, so it is served to this machine only.
 //
 // The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.
 // Every refusal is a dannan::config::ConfigError naming the key, so a setting that cannot be used stops the start
 // (exit 2).
 
 #include <chrono>
+#include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "dagda/node.h"
@@ -38,6 +42,8 @@ inline constexpr const char* default_config = "/etc/fintand/config.yaml";
 struct ServerSettings {
   std::chrono::milliseconds tick{200};
   std::chrono::milliseconds deadline{10000};
+  std::string http_host = "127.0.0.1";
+  std::uint16_t http_port = 9200;
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.

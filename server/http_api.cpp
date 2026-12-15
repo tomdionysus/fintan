@@ -1,0 +1,111 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#include "server/http_api.h"
+
+#include <utility>
+
+namespace fintan::server {
+
+namespace {
+
+using dannan::http::Response;
+using dannan::http::Status;
+using dannan::http::Verb;
+
+std::optional<int> hex_digit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return std::nullopt;
+}
+
+std::optional<std::string> percent_decoded(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t at = 0; at < text.size(); ++at) {
+    if (text[at] != '%') {
+      out.push_back(text[at]);
+      continue;
+    }
+    if (at + 2 >= text.size()) return std::nullopt;
+    const auto high = hex_digit(text[at + 1]);
+    const auto low = hex_digit(text[at + 2]);
+    if (!high || !low) return std::nullopt;
+    out.push_back(static_cast<char>(*high * 16 + *low));
+    at += 2;
+  }
+  return out;
+}
+
+Response json_response(Status status, const std::optional<json::value>& body) {
+  Response out;
+  out.status = status;
+  out.headers.set(boost::beast::http::field::content_type, "application/json");
+  out.headers.set(kProductHeader, kProduct);
+  if (body) {
+    const auto bytes = json::to_bytes(*body);
+    out.body.assign(bytes.begin(), bytes.end());
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<std::vector<std::string>> target_segments(std::string_view target) {
+  const auto path = target.substr(0, target.find_first_of("?#"));
+  if (path.empty() || path.front() != '/') return std::nullopt;
+  std::vector<std::string> out;
+  std::size_t at = 1;
+  while (at <= path.size()) {
+    const auto slash = path.find('/', at);
+    const auto end = slash == std::string_view::npos ? path.size() : slash;
+    if (end > at) {
+      auto segment = percent_decoded(path.substr(at, end - at));
+      if (!segment) return std::nullopt;
+      out.push_back(std::move(*segment));
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
+Response http_response(const ApiReply& reply, bool head) { return json_response(reply.status, head ? std::nullopt : reply.body); }
+
+Response core_error(Status status, const std::string& reason) {
+  const auto code = static_cast<std::int64_t>(static_cast<unsigned>(status));
+  const json::object cause{{"type", "http_exception"}, {"reason", reason}};
+  json::object error{{"root_cause", json::array{cause}}, {"type", "http_exception"}, {"reason", reason}};
+  return json_response(status, json::value(json::object{{"error", std::move(error)}, {"status", code}}));
+}
+
+void HttpApi::add_routes(dannan::http::Router& router) {
+  const dannan::http::RouteOptions options{.body_limit = _options.body_limit, .idle = _options.idle, .total = std::nullopt};
+  for (const auto method : {Verb::get, Verb::head, Verb::put, Verb::post, Verb::delete_}) {
+    for (const auto* pattern : {"/", "/{path...}"})
+      router.add(method, pattern, [this](std::shared_ptr<dannan::http::Exchange> exchange) { serve(exchange); }, options);
+  }
+}
+
+void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
+  const auto head = exchange->head().method() == Verb::head;
+  auto segments = target_segments(exchange->head().target());
+  if (!segments) {
+    exchange->respond(core_error(Status::bad_request, "the request's path holds a malformed escape"));
+    return;
+  }
+  ApiRequest request{.method = exchange->head().method(), .segments = std::move(*segments), .query = exchange->query(), .body = {}};
+  exchange->read_whole(_options.body_limit, [this, exchange, head, request = std::move(request)](std::optional<std::string> body, std::string) mutable {
+    if (!body) return;  // past the bound the core has answered 413; otherwise the connection is gone
+    request.body = std::move(*body);
+    _post([this, exchange, head, request = std::move(request)] {
+      _api.handle(request, [exchange, head](ApiReply reply) { exchange->respond(http_response(reply, head)); });
+    });
+  });
+}
+
+}  // namespace fintan::server

@@ -12,7 +12,7 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: design step 9, the Elasticsearch API, part 9c(3), its HTTP adapter. Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
+Now: design step 9, the Elasticsearch API, part 9d, the HTTPS listener (9c, the index and document APIs over loopback HTTP, is done). Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
 to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
 
 Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
@@ -37,33 +37,15 @@ Step 9, the document and index APIs (design 9), next, in parts, each red then gr
   later schema at their next tick (`ShardWriter::evolve`).
 - Done (COMPLETED), 9b: `server/mapping.h`, mappings in Elasticsearch's words, the schema
   derived from them, and sources decoded under them (dynamic mapping included).
-- 9c, in progress, three commits:
+- 9c, done, three commits:
   1. `DocumentStore::claim(index)` (take the owner's lease, NotOwner otherwise) and
      `clear(index)` (remove every register under `{index}/`, batches of `kClearBatch`
      1000, the log starting again at 1): done (COMPLETED).
   2. `IndexMappings` and `Api`, the index and document APIs apart from HTTP, and the root's
      decoder over the kept mappings: done (COMPLETED), with the library fix it found (a
      shard commits a cursor moved past other shards' changes).
-  3. Next, in progress (nothing written yet): `server/http_api.h`, the adapter. Shape found
-     in Dannan 0.14.2 (read from venus's `/usr/include/dannan`; the local checkout is past it):
-     - `target_segments(raw target)`: split `head().target()` on '/', empties dropped, each
-       percent-decoded (an id with `%2F` stays one segment); none for a bad escape.
-     - `http_response(ApiReply, head)`: `dannan::http::Response{status, headers, body}`,
-       `Content-Type: application/json`, `X-Elastic-Product: Elasticsearch`; no body for
-       HEAD. `core_error(status, reason)` for `ServerOptions::error_body`, ES-shaped.
-     - `HttpApi(Api&, Post post, HttpApiOptions{body_limit 100 MiB, idle})`,
-       `add_routes(Router&)`: `/` and `/{path...}` for get, head, put, post, delete;
-       `read_whole(body_limit)` then `post` to the worker, which calls `Api::handle`;
-       `Exchange::respond` may be called from any thread.
-     - Test: `fintan/test/server_http_api_test.cpp` drives it with Beast over
-       `StreamListener::inject` (an in-memory connection; `Carrier` is asio-style),
-       `post` running on the test's io_context. Move the API test's `Node` to a shared
-       test header. Add the adapter to `kAdapters` in `ioc_check_test.cpp`.
-     - Root: a plain HTTP listener, loopback only until 9d (settings `http.host`,
-       `http.port` 9200, in `server/settings.h`); `Api::tick` after the indexes' tick;
-       `new_id` from a randomness port (none in Fintan yet: add a real adapter and a fake);
-       `ServerOptions::default_headers` with `X-Elastic-Product`; stop order: server,
-       listener, then the rest. `LLMS.yaml`: the API becomes available (loopback, HTTP).
+  3. `HttpApi`, the Elasticsearch API over plain HTTP on loopback, the `http.*` settings and
+     the root's wiring: done (COMPLETED).
 - 9d, the root: the HTTPS listener (ECDSA or Ed25519 only), settings `https.*` as
   Anghammarad's; with no authenticator, loopback only (the Lugh plugin is later). Forwarding writes to the owner may wait for step 9
   or 11; until then a write is made on the owner.
@@ -96,6 +78,11 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- Plain HTTP is served on loopback only (2026-12-15): `http.host` refuses any other address
+  until 9d brings TLS and an authenticator, so nothing unauthenticated or unencrypted
+  leaves the machine. A node needs key custody to keep Dagda's ledgers: the operator gives
+  `cluster.custody.*` and runs `--init-custody` once (found by the first smoke test).
 
 - **An index's documents go with it** (2026-12-15). A drop removes every register under
   the index's name in the documents space (`DocumentStore::clear`, on the owner), and a

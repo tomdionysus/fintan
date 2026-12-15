@@ -63,7 +63,10 @@ std::vector<Pattern> patterns() {
        std::regex(
            R"(std::ofstream\b|\bfopen\s*\(|std::filesystem::(?:rename|remove|remove_all|create_directories|create_directory|copy|copy_file|permissions)\b)"),
        "std::filesystem::remove_all(path);"},
-      {"randomness", {"RAND_bytes", "random_device"}, std::regex(R"(\bRAND_bytes\b|std::random_device\b)"), "RAND_bytes(out, 32);"},
+      {"randomness",
+       {"RAND_bytes", "random_device", "random_bytes"},
+       std::regex(R"(\bRAND_bytes\b|std::random_device\b|\brandom_bytes\s*\()"),
+       "const auto drawn = dannan::identity::random_bytes(15);"},
       // A POSIX call on a file, at global scope: ::open, ::write, ::rename and the rest.
       {"POSIX file call",
        {"::open", "::creat", "::write", "::unlink", "::rename", "::link", "::mkdir", "::fsync", "::ftruncate"},
@@ -99,6 +102,8 @@ const std::set<std::string> kAdapters = {
     "tools/fintand.cpp",             // the server's composition root
     "fintan/store/dagda_store.h",    // the store's ports over Dagda
     "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
+    "server/http_api.h",             // the Elasticsearch API over Dannan's HTTP server
+    "server/http_api.cpp",           // the Elasticsearch API over Dannan's HTTP server
     "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
     "tools/fintan_measure.cpp",      // the measurement tool, its own root over the in-memory store
 };

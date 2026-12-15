@@ -2,6 +2,31 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9c(3), the Elasticsearch API over HTTP
+
+- `server/http_api.h`, `HttpApi`: `/` and `/{path...}` for GET, HEAD, PUT, POST and DELETE
+  on Dannan's router; the body read whole up to `body_limit` (100 MiB, Elasticsearch's
+  `http.max_content_length`; past it the core's 413), then posted to the worker, which
+  calls `Api::handle`; the answer goes back through the exchange from the worker.
+  `target_segments` splits the raw target, then percent-decodes each segment, so an id with
+  `%2F` is one segment. Every answer, the core's own included (`core_error` as
+  `ServerOptions::error_body`), carries `X-Elastic-Product: Elasticsearch` and
+  Elasticsearch's error shape.
+- Settings `http.host` (loopback only: 127.0.0.1, ::1 or localhost; others refused, exit 2)
+  and `http.port` (default 9200, 0 for any).
+- The root: the listener and the HTTP server on the helper's io context, `Api::tick` after
+  the indexes' tick, new ids as 20 base64url characters from 15 CSPRNG bytes (the port is
+  `Api::NewId`, a function; the tests' fake counts), stopped in reverse order. The IoC check
+  lists the adapter and now catches `random_bytes(` outside the root.
+- The API's test node moved to `fintan/test/api_node.h`, shared with the HTTP test.
+- Tests: `ServerHttpApi.*` (3, driven by Beast over `StreamListener::inject`) and
+  `ServerSettings.HttpIsServedOnLoopbackOnly`, written before the code but first built
+  with it, so not seen red; full suite 246 of 246 on corvus-venus. Smoke test of the built
+  `fintand` on corvus-venus (one node, custody by passphrase): root, index create, POST with
+  a generated id and `refresh=wait_for`, an ES-shaped 405, and a clean stop.
+- `LLMS.yaml`: the Elasticsearch API is `unreleased`, its built part named (loopback HTTP,
+  the index and document APIs); search, TLS and authentication planned.
+
 ## 2026-12-15: step 9, part 9c(2), the index and document APIs apart from HTTP
 
 - `server/index_mappings.h`, `IndexMappings`: each index's mapping kept in the documents

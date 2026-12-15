@@ -7,6 +7,7 @@
 
 #include "server/http_api.h"
 
+#include <exception>
 #include <utility>
 
 namespace fintan::server {
@@ -53,6 +54,24 @@ Response json_response(Status status, const std::optional<json::value>& body) {
   }
   return out;
 }
+
+// A refusal of the caller, in the shape Elasticsearch's security answers with.
+Response security_error(Status status, const std::string& reason, bool head) {
+  if (head) return json_response(status, std::nullopt);
+  const auto code = static_cast<std::int64_t>(static_cast<unsigned>(status));
+  const json::object cause{{"type", "security_exception"}, {"reason", reason}};
+  json::object error{{"root_cause", json::array{cause}}, {"type", "security_exception"}, {"reason", reason}};
+  return json_response(status, json::value(json::object{{"error", std::move(error)}, {"status", code}}));
+}
+
+Response unauthenticated(const std::string& reason, bool head) {
+  auto out = security_error(Status::unauthorized, reason, head);
+  out.headers.insert(boost::beast::http::field::www_authenticate, "Basic realm=\"fintand\", charset=\"UTF-8\"");
+  out.headers.insert(boost::beast::http::field::www_authenticate, "Bearer realm=\"fintand\"");
+  return out;
+}
+
+Response unavailable(const std::string& reason, bool head) { return security_error(Status::service_unavailable, reason, head); }
 
 }  // namespace
 
@@ -111,11 +130,51 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
     exchange->respond(core_error(Status::bad_request, "the request's path holds a malformed escape"));
     return;
   }
-  ApiRequest request{.method = exchange->head().method(), .segments = std::move(*segments), .query = exchange->query(), .body = {}};
-  exchange->read_whole(_options.body_limit, [this, exchange, head, request = std::move(request)](std::optional<std::string> body, std::string) mutable {
+  ApiRequest request{.method = exchange->head().method(), .segments = std::move(*segments), .query = exchange->query(), .body = {}, .access = {}};
+  if (!_authentication) {
+    take(exchange, std::move(request), std::nullopt);
+    return;
+  }
+  const auto& fields = exchange->head();
+  const auto given = fields.count(boost::beast::http::field::authorization);
+  if (given == 0) {
+    exchange->respond(unauthenticated("missing authentication credentials", head));
+    return;
+  }
+  // Two fields could name two callers, so neither is taken.
+  const auto credentials = given == 1 ? credentials_of(fields[boost::beast::http::field::authorization]) : std::nullopt;
+  if (!credentials) {
+    exchange->respond(unauthenticated("the Authorization field is not one Basic or Bearer credential", head));
+    return;
+  }
+  try {
+    _authentication->authenticator.authenticate(*credentials, [this, exchange, head, request = std::move(request)](Identity identity) mutable {
+      if (identity.verdict == Verdict::refused) {
+        exchange->respond(unauthenticated("unable to authenticate with the credentials given", head));
+      } else if (identity.verdict != Verdict::accepted || identity.principal.subject.empty()) {
+        exchange->respond(unavailable("the authenticator did not answer", head));
+      } else {
+        take(exchange, std::move(request), std::move(identity.principal));
+      }
+    });
+  } catch (const std::exception&) {
+    exchange->respond(unavailable("the authenticator did not answer", head));
+  }
+}
+
+void HttpApi::take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, std::optional<Principal> principal) {
+  const auto head = request.method == Verb::head;
+  exchange->read_whole(_options.body_limit, [this, exchange, head, request = std::move(request), principal = std::move(principal)](
+                                                std::optional<std::string> body, std::string) mutable {
     if (!body) return;  // past the bound the core has answered 413; otherwise the connection is gone
     request.body = std::move(*body);
-    _post([this, exchange, head, request = std::move(request)] {
+    _post([this, exchange, head, request = std::move(request), principal = std::move(principal)]() mutable {
+      try {
+        request.access = principal ? _authentication->access(*principal) : Access::everything();
+      } catch (const std::exception&) {
+        exchange->respond(unavailable("the caller's roles could not be read", head));
+        return;
+      }
       _api.handle(request, [exchange, head](ApiReply reply) { exchange->respond(http_response(reply, head)); });
     });
   });

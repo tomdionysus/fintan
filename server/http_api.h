@@ -19,13 +19,19 @@
 #include "dannan/http/server.h"
 #include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
+#include "server/access.h"
 #include "server/api.h"
+#include "server/authenticator.h"
 
 // fintand's Elasticsearch API over HTTP (design 9, step 9c), the adapter between Dannan's HTTP server and Api: every
 // method Api answers, on every path, read whole up to a bound and handed to the worker, which calls Api::handle; the
 // answer goes back through the exchange, which may be answered from any thread. Every answer, the HTTP core's own
 // errors included when the root sets ServerOptions from here, says `X-Elastic-Product: Elasticsearch`, which
 // Elasticsearch's own clients look for.
+//
+// With an authenticator, a request's credentials are checked before its body is read: none, or refused ones, are 401,
+// and an authenticator or roles that cannot answer are 503, never a pass. What the caller may do is then worked out on
+// the worker, with each request, and goes with it to the API.
 //
 // The path's segments are split from the request's raw target, then each percent-decoded, so a document id holding an
 // encoded '/' is one segment, as Elasticsearch reads it.
@@ -56,21 +62,33 @@ dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t 
 inline constexpr std::string_view kProductHeader = "X-Elastic-Product";
 inline constexpr std::string_view kProduct = "Elasticsearch";
 
+// How callers are known and what they may do.
+struct Authentication {
+  Authenticator& authenticator;
+  // What the principal may do, worked out on the worker; a throw is answered 503.
+  std::function<Access(const Principal&)> access;
+};
+
 class HttpApi {
  public:
   // Runs the work on the worker, the one thread every call to the API, the indexes and the document store runs on.
   using Post = std::function<void(std::function<void()>)>;
 
-  // `api` is called only through `post`. Must outlive the server its routes are given to.
-  HttpApi(Api& api, Post post, HttpApiOptions options = {}) : _api(api), _post(std::move(post)), _options(options) {}
+  // `api` is called only through `post`. No `authentication`: every caller may do everything, so the root must listen
+  // on loopback only. Must outlive the server its routes are given to, and the authenticator's last answer.
+  HttpApi(Api& api, std::optional<Authentication> authentication, Post post, HttpApiOptions options = {})
+      : _api(api), _authentication(std::move(authentication)), _post(std::move(post)), _options(options) {}
 
   // Adds `/` and `/{path...}` for GET, HEAD, PUT, POST and DELETE.
   void add_routes(dannan::http::Router& router);
 
  private:
   void serve(const std::shared_ptr<dannan::http::Exchange>& exchange);
+  // Reads the body and hands the request to the API; `principal` is none without an authenticator.
+  void take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, std::optional<Principal> principal);
 
   Api& _api;
+  std::optional<Authentication> _authentication;
   Post _post;
   HttpApiOptions _options;
 };

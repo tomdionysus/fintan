@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "dannan/test/fixtures/temp_dir.h"
 #include "fintan/test/api_node.h"
 #include "fintan/test/fake_store.h"
+#include "server/authenticator.h"
 #include "server/http_api.h"
 
 // fintand's Elasticsearch API over HTTP: Dannan's server with the adapter's routes, driven in memory through the
@@ -76,9 +78,10 @@ dannan::listen::CertificatePaths certificate(const std::filesystem::path& direct
 }
 
 struct Wire {
-  explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr)
+  explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr,
+                std::optional<fintan::server::Authentication> authentication = std::nullopt)
       : http_api(
-            node.api, [this](std::function<void()> work) { boost::asio::post(io, std::move(work)); },
+            node.api, std::move(authentication), [this](std::function<void()> work) { boost::asio::post(io, std::move(work)); },
             HttpApiOptions{.body_limit = 1024, .idle = std::chrono::milliseconds(30000)}),
         listener(io, fintan::server::http_listener("127.0.0.1", 0, std::move(certificates))) {
     http::Router router;
@@ -97,12 +100,14 @@ struct Wire {
     io.run_for(std::chrono::milliseconds(200));
   }
 
-  beast_http::response<beast_http::string_body> exchange(http::Verb method, const std::string& target, const std::string& body = "") {
+  beast_http::response<beast_http::string_body> exchange(http::Verb method, const std::string& target, const std::string& body = "",
+                                                         const std::vector<std::string>& authorization = {}) {
     auto injected = listener.inject(io.get_executor());
     auto& client = *injected.client;
     beast_http::request<beast_http::string_body> request{method, target, 11};
     request.set(beast_http::field::host, "localhost");
     if (!body.empty()) request.set(beast_http::field::content_type, "application/json");
+    for (const auto& field : authorization) request.insert(beast_http::field::authorization, field);
     request.body() = body;
     request.prepare_payload();
     beast_http::response_parser<beast_http::string_body> parser;
@@ -138,6 +143,19 @@ json::value body_of(const beast_http::response<beast_http::string_body>& respons
   EXPECT_TRUE(value) << response.body();
   return value ? *value : json::value();
 }
+
+// Answers as told, keeping what it was asked.
+struct FakeAuthenticator : fintan::server::Authenticator {
+  void authenticate(const fintan::server::Credentials& credentials, std::function<void(fintan::server::Identity)> done) override {
+    asked.push_back(credentials);
+    if (fails) throw std::runtime_error("no directory");
+    done(answer);
+  }
+
+  std::vector<fintan::server::Credentials> asked;
+  fintan::server::Identity answer;
+  bool fails = false;
+};
 
 }  // namespace
 
@@ -255,4 +273,57 @@ TEST(ServerHttpApi, TheCoresOwnAnswersAreElasticsearchsToo) {
   EXPECT_EQ(patch.result(), http::Status::method_not_allowed);
   EXPECT_EQ(patch[fintan::server::kProductHeader], fintan::server::kProduct);
   EXPECT_EQ(body_of(patch).at("error").at("type"), "http_exception");
+}
+
+TEST(ServerHttpApi, ACallerIsKnownBeforeItsRequestIsTaken) {
+  FakeAuthenticator authenticator;
+  std::vector<std::string> principals;
+  bool roles_answer = true;
+  const auto access = [&](const fintan::server::Principal& principal) {
+    if (!roles_answer) throw std::runtime_error("the roles' space did not answer");
+    principals.push_back(principal.subject);
+    return fintan::server::Access(principal.subject, {{.indices = {"mail"}, .privileges = {fintan::server::Privilege::read}}});
+  };
+  Wire wire(nullptr, fintan::server::Authentication{authenticator, access});
+  const Strings bearer{"Bearer token-1"};
+
+  // None, two, or one that cannot be read: 401, and the authenticator is not asked.
+  for (const auto& fields : {Strings{}, Strings{"Bearer a", "Bearer b"}, Strings{"Basic YTo="}, Strings{"ApiKey x"}}) {
+    const auto refused = wire.exchange(http::Verb::get, "/", "", fields);
+    EXPECT_EQ(refused.result(), http::Status::unauthorized);
+    EXPECT_EQ(body_of(refused).at("error").at("type"), "security_exception");
+    EXPECT_EQ(refused.count(beast_http::field::www_authenticate), 2u);
+    EXPECT_EQ(refused[fintan::server::kProductHeader], fintan::server::kProduct);
+  }
+  EXPECT_TRUE(authenticator.asked.empty());
+
+  authenticator.answer = {.verdict = fintan::server::Verdict::refused, .principal = {}};
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::unauthorized);
+  ASSERT_EQ(authenticator.asked.size(), 1u);
+  EXPECT_EQ(authenticator.asked[0].secret, "token-1");
+  const auto head = wire.exchange(http::Verb::head, "/", "", bearer);
+  EXPECT_EQ(head.result(), http::Status::unauthorized);
+
+  // Refused before its body is read: 401, not the 413 its size would get.
+  EXPECT_EQ(wire.exchange(http::Verb::put, "/mail/_doc/1", R"({"t": ")" + std::string(2000, 'x') + R"("})", bearer).result(), http::Status::unauthorized);
+
+  // No answer, a throw, or an acceptance naming nobody: 503.
+  authenticator.answer = {.verdict = fintan::server::Verdict::unavailable, .principal = {}};
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::service_unavailable);
+  authenticator.answer = {.verdict = fintan::server::Verdict::accepted, .principal = {}};
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::service_unavailable);
+  authenticator.fails = true;
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::service_unavailable);
+  authenticator.fails = false;
+  EXPECT_TRUE(principals.empty());
+
+  // Known, it is served what its roles allow.
+  authenticator.answer = {.verdict = fintan::server::Verdict::accepted, .principal = {.subject = "bob", .scopes = {}, .groups = {}}};
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::ok);
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/mail", "", bearer).result(), http::Status::not_found);
+  EXPECT_EQ(wire.exchange(http::Verb::put, "/mail", "", bearer).result(), http::Status::forbidden);
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/other", "", bearer).result(), http::Status::forbidden);
+  EXPECT_EQ(principals, (Strings{"bob", "bob", "bob", "bob"}));
+  roles_answer = false;
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/mail", "", bearer).result(), http::Status::service_unavailable);
 }

@@ -29,7 +29,9 @@ add_executable(fintan_tests
   segment_searcher_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
+  server_access_test.cpp
   server_api_test.cpp
+  server_authenticator_test.cpp
   server_document_store_test.cpp
   server_http_api_test.cpp
   server_index_mappings_test.cpp

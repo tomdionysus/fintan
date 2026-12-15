@@ -19,6 +19,7 @@
 #include "dannan/http/server.h"
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
+#include "server/access.h"
 #include "server/document_store.h"
 #include "server/highlight.h"
 #include "server/index_mappings.h"
@@ -30,6 +31,11 @@
 // Every call runs on the server's worker, one at a time, as the indexes and the document store need. Most requests
 // are answered within handle(); one asking refresh=wait_for (or true) is answered by a later tick(), once every shard
 // of its index has committed its writes, or when refresh_wait_ms has passed.
+//
+// Each request carries what its caller may do (server/access.h), checked against every index it names, in its path or its
+// body, before anything is said of that index: 403 whether or not it exists. A list of every index holds those the
+// caller may see. Creating an index, by writing to a missing one too, needs manage; a source that adds fields to the
+// mapping needs write only.
 //
 // Writes are made on the index's owner: on another node they are answered 503 until forwarding comes (design 9.1).
 
@@ -54,6 +60,7 @@ struct ApiRequest {
   std::vector<std::string> segments;  // the path's, decoded; none for "/"
   std::multimap<std::string, std::string> query;
   std::string body;
+  Access access;  // the caller's; nothing granted until it is set
 };
 
 struct ApiReply {
@@ -118,8 +125,8 @@ class Api {
   void refresh(const std::vector<std::string>& names, const Respond& respond);
   ApiReply bulk(const ApiRequest& request, const std::string& default_index, Writes& writes);
   // One index's search or count, the body read under its mapping. Throws as handle() catches.
-  json::object search_index(const std::string& index, const json::value& body, bool typed_keys, bool total_as_int);
-  json::object count_index(const std::string& index, const json::value& body);
+  json::object search_index(const Access& access, const std::string& index, const json::value& body, bool typed_keys, bool total_as_int);
+  json::object count_index(const Access& access, const std::string& index, const json::value& body);
   void msearch(const ApiRequest& request, const std::string& default_index, const Respond& respond);
 
   // Claims and clears the name, creates the index and keeps its mapping. Throws Refusal-shaped errors (api.cpp).
@@ -127,8 +134,8 @@ class Api {
   void drop_index(const std::string& name);
   json::object mapping_json(const std::string& name);
   // Writes a source: the index created if missing, its mapping grown by the fields the source adds, then the document.
-  Written write(const std::string& index, const std::string& id, const json::value& source, std::string_view text, const Expect& expect);
-  Outcome update(const std::string& index, const std::string& id, const json::value& body, const Expect& expect);
+  Written write(const Access& access, const std::string& index, const std::string& id, const json::value& source, std::string_view text, const Expect& expect);
+  Outcome update(const Access& access, const std::string& index, const std::string& id, const json::value& body, const Expect& expect);
   // The write as answered, noted for _refresh.
   Outcome wrote(const std::string& index, const std::string& id, const Written& written);
   // Answers now, or once the writes are committed when the refresh asks.

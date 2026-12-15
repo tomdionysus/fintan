@@ -18,8 +18,10 @@ and root, and the index and document APIs over HTTP or TLS on loopback (9bff713)
 
 Next, in order, each part red then green:
 1. Authentication and permissions (design 9 and 9.2), which lift the loopback-only rule:
-   - the authenticator port, the grants and the check on every route, against a fake;
-   - the grants' store and the `_security/role` routes;
+   - done (COMPLETED): the authenticator port, the grants and the check on every route,
+     against a fake. The root passes no authenticator yet, so `fintand` still lets every
+     caller do everything, on loopback only;
+   - next: the grants' store and the `_security/role` routes;
    - the C ABI and its loader, tested with a plugin built for the tests;
    - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
@@ -371,6 +373,14 @@ Owed to siblings (their trees, not edited from here):
   same ones at once. The plugin takes bearer tokens and HTTP basic, so clients that speak
   only basic can connect. A grant names a scope or a group, as Lugh's access tokens carry
   scopes and not groups (design 9.2).
+- What the privileges cover (this session, 2026-12-15; Tom has not ruled on it): read,
+  write and manage, none implying another. Creating an index needs manage, by writing to a
+  missing one too, so a writer cannot fill the cluster with indexes; a source's new fields
+  need write only, as dynamic mapping is Elasticsearch's default. Any privilege on an index
+  shows its mapping and settings; a refresh takes write or manage.
+- An `ApiRequest` carries its caller's `Access`, which grants nothing until set, so a path
+  that forgets it is refused; and an empty basic password is refused before any directory
+  sees it, as an LDAP bind with one succeeds as anonymous (RFC 4513 5.1.2).
 - The first administrator (this session, 2026-12-15; Tom has not ruled on it): a setting
   names the scopes and groups that hold every permission, because stored grants need
   someone to write the first one. It is configuration, so no API can change it.

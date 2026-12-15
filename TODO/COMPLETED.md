@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 1, callers and what they may do
+
+- `server/access.{h,cpp}`: `Principal`, `Role` (its holders' scopes and groups, its grants of
+  read, write and manage on index patterns) and `Access`, what one caller may do, worked out
+  by `access_of`. One made with nothing said grants nothing.
+- `server/authenticator.{h,cpp}`: the authenticator port, and an Authorization field read as
+  Basic or Bearer; an empty user name or password is refused.
+- `server/http_api.cpp`: with an authenticator, credentials are checked before the body is
+  read: 401 with both challenges, 503 when the authenticator or the roles do not answer.
+- `server/api.cpp`: every index a request names is checked, in its path and in `_bulk` and
+  `_msearch` bodies, before anything is said of it; lists hold what the caller may see.
+- Not wired in `tools/fintand.cpp` yet: no plugin loader and no stored roles.
+- Gate: 274 of 274 on corvus-jupiter (2 disabled); the red run, the access and credential
+  functions stubbed, failed 7 of the 9 new tests (the pattern matcher was not stubbed, and
+  refusing malformed credentials passes against a stub that refuses everything).
+
 ## 2026-12-15: step 10, part 10c (iii), highlighting
 
 - `server/highlight.{h,cpp}`: the `Highlighter` interface, the engines by name with a

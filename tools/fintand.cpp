@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
 
     // The Elasticsearch API on the helper's io context, over TLS when given its certificate; every request is handed to
     // the worker.
-    http_api = std::make_unique<server::HttpApi>(*api, [&](std::function<void()> job) { boost::asio::post(work, std::move(job)); });
+    http_api = std::make_unique<server::HttpApi>(*api, std::nullopt, [&](std::function<void()> job) { boost::asio::post(work, std::move(job)); });
     dannan::http::Router router;
     http_api->add_routes(router);
     dannan::http::ServerOptions http_options;

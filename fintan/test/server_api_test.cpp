@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <boost/beast/http/verb.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +16,7 @@
 
 #include "fintan/test/api_node.h"
 #include "fintan/test/fake_store.h"
+#include "server/access.h"
 #include "server/api.h"
 
 // fintand's index and document APIs, apart from HTTP: each request as Elasticsearch's documentation shows it, and the
@@ -62,6 +65,7 @@ ApiRequest request(Verb method, std::string_view target, std::string body = "") 
     }
   }
   out.body = std::move(body);
+  out.access = server::Access::everything();
   return out;
 }
 
@@ -73,6 +77,16 @@ std::optional<ApiReply> call(Api& api, Verb method, std::string_view target, std
     out = std::move(reply);
   });
   return out;
+}
+
+// The same, from a caller with these grants alone; every request here is answered at once.
+ApiReply call_as(const server::Access& access, Api& api, Verb method, std::string_view target, std::string body = "") {
+  auto asked = request(method, target, std::move(body));
+  asked.access = access;
+  std::optional<ApiReply> out;
+  api.handle(asked, [&](ApiReply reply) { out = std::move(reply); });
+  EXPECT_TRUE(out) << target;
+  return out.value_or(ApiReply{});
 }
 
 json::value parsed(std::string_view text) {
@@ -444,4 +458,109 @@ TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
   EXPECT_EQ(error_type(*call(a.api, Verb::get, "/m/_search?q=fox&analyzer=standard")), "illegal_argument_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::get, "/m/_search?q=title:(fox")), "query_shard_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search", R"({"query": {"term": {"title": {"value": "a", "boost": 3}}}})")), "illegal_argument_exception");
+}
+
+TEST(ServerApi, EveryRouteAsksWhatItsCallerMayDo) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mail/_doc/1", R"({"t": "one"})");
+  struct Route {
+    Verb method;
+    std::string path;  // after the index
+    std::string body;
+    std::vector<server::Privilege> any_of;
+  };
+  using enum server::Privilege;
+  const std::vector<Route> routes{
+      {Verb::get, "", "", {read, write, manage}},
+      {Verb::head, "", "", {read, write, manage}},
+      {Verb::get, "/_mapping", "", {read, write, manage}},
+      {Verb::put, "/_mapping", R"({"properties": {"k": {"type": "keyword"}}})", {manage}},
+      {Verb::get, "/_doc/1", "", {read}},
+      {Verb::head, "/_doc/1", "", {read}},
+      {Verb::get, "/_source/1", "", {read}},
+      {Verb::post, "/_search", "", {read}},
+      {Verb::get, "/_count", "", {read}},
+      {Verb::put, "/_doc/1", R"({"t": "two"})", {write}},
+      {Verb::post, "/_doc", R"({"t": "two"})", {write}},
+      {Verb::put, "/_create/9", R"({"t": "two"})", {write}},
+      {Verb::post, "/_update/1", R"({"doc": {"t": "three"}})", {write}},
+      {Verb::delete_, "/_doc/9", "", {write}},
+      {Verb::put, "", "", {manage}},
+      {Verb::delete_, "", "", {manage}},
+  };
+  for (const auto& route : routes) {
+    for (const auto held : {read, write, manage}) {
+      const auto allowed = std::find(route.any_of.begin(), route.any_of.end(), held) != route.any_of.end();
+      // The grant is on mail alone; "none" does not exist, and the answer must not tell.
+      const server::Access access("bob", {{.indices = {"mail"}, .privileges = {held}}});
+      const auto name = std::string(server::privilege_name(held)) + " on " + std::string(boost::beast::http::to_string(route.method)) + " " + route.path;
+      if (!allowed) {
+        const auto refused = call_as(access, a.api, route.method, "/mail" + route.path, route.body);
+        EXPECT_EQ(refused.status, Status::forbidden) << name;
+        if (route.method != Verb::head) EXPECT_EQ(error_type(refused), "security_exception") << name;
+      }
+      EXPECT_EQ(call_as(access, a.api, route.method, "/none" + route.path, route.body).status, Status::forbidden) << name << ", another index";
+      if (allowed) {
+        EXPECT_NE(call_as(access, a.api, route.method, "/mail" + route.path, route.body).status, Status::forbidden) << name;
+        if (!a.indexes.schema("mail")) call(a.api, Verb::put, "/mail/_doc/1", R"({"t": "one"})");
+      }
+    }
+  }
+  // A request nobody gave an access to is refused.
+  EXPECT_EQ(call_as(server::Access(), a.api, Verb::get, "/mail/_doc/1").status, Status::forbidden);
+}
+
+TEST(ServerApi, ABodysIndexesAreEachChecked) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mine/_doc/1", R"({"t": "one"})");
+  call(a.api, Verb::put, "/theirs/_doc/1", R"({"t": "one"})");
+  const server::Access access("bob", {{.indices = {"mine", "new"}, .privileges = {server::Privilege::read, server::Privilege::write}}});
+
+  const auto bulk = call_as(access, a.api, Verb::post, "/mine/_bulk",
+                            "{\"index\": {\"_id\": \"2\"}}\n{\"t\": \"two\"}\n"
+                            "{\"index\": {\"_index\": \"theirs\", \"_id\": \"2\"}}\n{\"t\": \"two\"}\n"
+                            "{\"delete\": {\"_index\": \"theirs\", \"_id\": \"1\"}}\n"
+                            "{\"update\": {\"_index\": \"theirs\", \"_id\": \"1\"}}\n{\"doc\": {\"t\": \"x\"}}\n"
+                            "{\"index\": {\"_index\": \"new\", \"_id\": \"1\"}}\n{\"t\": \"two\"}\n");
+  ASSERT_TRUE(bulk.body);
+  const auto& items = bulk.body->at("items").as_array();
+  ASSERT_EQ(items.size(), 5u);
+  EXPECT_EQ(number(items[0].at("index"), "status"), 201);
+  EXPECT_EQ(number(items[1].at("index"), "status"), 403);
+  EXPECT_EQ(number(items[2].at("delete"), "status"), 403);
+  EXPECT_EQ(number(items[3].at("update"), "status"), 403);
+  EXPECT_EQ(number(items[4].at("index"), "status"), 403);  // writing does not create an index: that is manage
+  EXPECT_FALSE(a.indexes.schema("new"));
+  EXPECT_EQ(call(a.api, Verb::get, "/theirs/_doc/1")->status, Status::ok);
+  EXPECT_EQ(call(a.api, Verb::get, "/theirs/_doc/2")->status, Status::not_found);
+
+  const auto searches = call_as(access, a.api, Verb::post, "/mine/_msearch", "{}\n{}\n{\"index\": \"theirs\"}\n{}\n");
+  ASSERT_TRUE(searches.body);
+  const auto& responses = searches.body->at("responses").as_array();
+  ASSERT_EQ(responses.size(), 2u);
+  EXPECT_EQ(number(responses[0], "status"), 200);
+  EXPECT_EQ(number(responses[1], "status"), 403);
+
+  // A list of every index names only those the caller may see.
+  const auto mappings = call_as(access, a.api, Verb::get, "/_mapping");
+  ASSERT_TRUE(mappings.body);
+  EXPECT_TRUE(mappings.body->as_object().contains("mine"));
+  EXPECT_FALSE(mappings.body->as_object().contains("theirs"));
+}
+
+TEST(ServerApi, ARefreshIsAWritersOrAManagers) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mine", "");
+  call(a.api, Verb::put, "/theirs", "");
+  const server::Access reader("bob", {{.indices = {"*"}, .privileges = {server::Privilege::read}}});
+  const server::Access writer("bob", {{.indices = {"mine"}, .privileges = {server::Privilege::write}}});
+  EXPECT_EQ(call_as(reader, a.api, Verb::post, "/mine/_refresh").status, Status::forbidden);
+  EXPECT_EQ(call_as(writer, a.api, Verb::post, "/theirs/_refresh").status, Status::forbidden);
+  EXPECT_EQ(call_as(writer, a.api, Verb::post, "/mine/_refresh").status, Status::ok);
+  // Every index: those the caller may refresh.
+  EXPECT_EQ(number(call_as(writer, a.api, Verb::post, "/_refresh").body->at("_shards"), "total"), 1);
+  EXPECT_EQ(number(call_as(reader, a.api, Verb::post, "/_refresh").body->at("_shards"), "total"), 0);
 }

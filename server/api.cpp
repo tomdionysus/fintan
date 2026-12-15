@@ -79,6 +79,22 @@ ApiReply failure_reply(const Failure& failure) {
 
 Refusal index_missing(std::string_view name) { return Refusal(Status::not_found, "index_not_found_exception", "no such index [" + std::string(name) + "]"); }
 
+Refusal forbidden(const Access& access, std::string_view needed, std::string_view index) {
+  return Refusal(Status::forbidden, "security_exception",
+                 "[" + std::string(needed) + "] on index [" + std::string(index) + "] is not granted to [" + access.subject() + "]");
+}
+
+void require(const Access& access, Privilege privilege, std::string_view index) {
+  if (!access.may(privilege, index)) throw forbidden(access, privilege_name(privilege), index);
+}
+
+// To see an index's mapping and settings, or that it exists.
+void require_sight(const Access& access, std::string_view index) {
+  if (!access.may_see(index)) throw forbidden(access, "read, write or manage", index);
+}
+
+bool may_refresh(const Access& access, std::string_view index) { return access.may(Privilege::write, index) || access.may(Privilege::manage, index); }
+
 std::string text_of(const json::value& value) {
   const auto bytes = json::to_bytes(value);
   return std::string(bytes.begin(), bytes.end());
@@ -381,7 +397,8 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
     if (method == Verb::get) {
       allow(request, {"master_timeout", "local"});
       json::object out;
-      for (const auto& name : _indexes.list()) out[name] = json::object{{"mappings", mapping_json(name)}};
+      for (const auto& name : _indexes.list())
+        if (request.access.may_see(name)) out[name] = json::object{{"mappings", mapping_json(name)}};
       respond(answer(Status::ok, std::move(out)));
       return;
     }
@@ -404,7 +421,9 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
   } else if (segments.size() == 1 && segments[0] == "_refresh") {
     if (method == Verb::get || method == Verb::post) {
       allow(request, {});
-      refresh(_indexes.list(), respond);
+      auto names = _indexes.list();
+      std::erase_if(names, [&](const std::string& name) { return !may_refresh(request.access, name); });
+      refresh(names, respond);
       return;
     }
   } else if (!segments[0].starts_with('_')) {
@@ -419,6 +438,7 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
   const auto& name = request.segments[0];
   switch (request.method) {
     case Verb::put: {
+      require(request.access, Privilege::manage, name);
       allow(request, {"timeout", "master_timeout", "wait_for_active_shards"});
       auto shards = _options.shards;
       Mapping mapping;
@@ -440,6 +460,7 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
       return true;
     }
     case Verb::get: {
+      require_sight(request.access, name);
       allow(request, {"master_timeout", "local"});
       const auto status = _indexes.status(name);
       if (!status) throw index_missing(name);
@@ -450,10 +471,12 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
       return true;
     }
     case Verb::head:
+      require_sight(request.access, name);
       allow(request, {"master_timeout", "local"});
       respond(ApiReply{.status = _indexes.schema(name) ? Status::ok : Status::not_found, .body = std::nullopt});
       return true;
     case Verb::delete_:
+      require(request.access, Privilege::manage, name);
       allow(request, {"timeout", "master_timeout"});
       drop_index(name);
       respond(answer(Status::ok, json::object{{"acknowledged", true}}));
@@ -474,6 +497,7 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
       return true;
     }
     if (kind == "_mapping" && method == Verb::get) {
+      require_sight(request.access, index);
       allow(request, {"master_timeout", "local"});
       if (!_indexes.schema(index)) throw index_missing(index);
       respond(answer(Status::ok, json::object{{index, json::object{{"mappings", mapping_json(index)}}}}));
@@ -484,6 +508,7 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
       return true;
     }
     if (kind == "_refresh" && (method == Verb::get || method == Verb::post)) {
+      if (!may_refresh(request.access, index)) throw forbidden(request.access, "write or manage", index);
       allow(request, {});
       if (!_indexes.schema(index)) throw index_missing(index);
       refresh({index}, respond);
@@ -524,7 +549,8 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
                       "allow_partial_search_results",
                       "seq_no_primary_term",
                       "version"});
-      respond(answer(Status::ok, search_index(index, search_body(request), switch_of(request, "typed_keys"), switch_of(request, "rest_total_hits_as_int"))));
+      respond(answer(Status::ok, search_index(request.access, index, search_body(request), switch_of(request, "typed_keys"),
+                                              switch_of(request, "rest_total_hits_as_int"))));
       return true;
     }
     if (kind == "_count" && (method == Verb::get || method == Verb::post)) {
@@ -536,7 +562,7 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
         object_of(body, "count");
         body.as_object()["query"] = std::move(*query);
       }
-      respond(answer(Status::ok, count_index(index, body)));
+      respond(answer(Status::ok, count_index(request.access, index, body)));
       return true;
     }
     if (kind == "_msearch" && (method == Verb::get || method == Verb::post)) {
@@ -579,6 +605,7 @@ std::optional<std::string> refresh_param(const ApiRequest& request) {
 }  // namespace
 
 void Api::index_document(const ApiRequest& request, const Respond& respond, const std::string& id, bool create) {
+  require(request.access, Privilege::write, request.segments[0]);
   allow(request, {"refresh", "op_type", "if_seq_no", "if_primary_term", "timeout", "wait_for_active_shards"});
   auto expect = expect_of(request);
   const auto mode = refresh_param(request);
@@ -591,13 +618,14 @@ void Api::index_document(const ApiRequest& request, const Respond& respond, cons
   if (create) expect.create = true;
   const auto& index = request.segments[0];
   const auto source = parse_body(request.body);
-  auto outcome = wrote(index, id, write(index, id, source, request.body, expect));
+  auto outcome = wrote(index, id, write(request.access, index, id, source, request.body, expect));
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
   if (refresh == Refresh::forced) outcome.body["forced_refresh"] = true;
   finish(answer(outcome.status, std::move(outcome.body)), refresh, outcome.seq ? Writes{{index, *outcome.seq}} : Writes{}, respond);
 }
 
 void Api::get_document(const ApiRequest& request, const Respond& respond, const std::string& id, bool source_only) {
+  require(request.access, Privilege::read, request.segments[0]);
   allow(request, {"_source", "realtime", "preference", "refresh"});
   auto with_source = true;
   if (const auto wanted = param(request, "_source")) {
@@ -631,6 +659,7 @@ void Api::get_document(const ApiRequest& request, const Respond& respond, const 
 }
 
 void Api::delete_document(const ApiRequest& request, const Respond& respond, const std::string& id) {
+  require(request.access, Privilege::write, request.segments[0]);
   allow(request, {"refresh", "if_seq_no", "if_primary_term", "timeout", "wait_for_active_shards"});
   const auto expect = expect_of(request);
   const auto mode = refresh_param(request);
@@ -643,17 +672,19 @@ void Api::delete_document(const ApiRequest& request, const Respond& respond, con
 }
 
 void Api::update_document(const ApiRequest& request, const Respond& respond, const std::string& id) {
+  require(request.access, Privilege::write, request.segments[0]);
   allow(request, {"refresh", "if_seq_no", "if_primary_term", "timeout", "wait_for_active_shards", "retry_on_conflict"});
   const auto expect = expect_of(request);
   const auto mode = refresh_param(request);
   const auto& index = request.segments[0];
-  auto outcome = update(index, id, parse_body(request.body), expect);
+  auto outcome = update(request.access, index, id, parse_body(request.body), expect);
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
   if (refresh == Refresh::forced && outcome.seq) outcome.body["forced_refresh"] = true;
   finish(answer(outcome.status, std::move(outcome.body)), refresh, outcome.seq ? Writes{{index, *outcome.seq}} : Writes{}, respond);
 }
 
 void Api::put_mapping(const ApiRequest& request, const Respond& respond) {
+  require(request.access, Privilege::manage, request.segments[0]);
   allow(request, {"timeout", "master_timeout"});
   const auto& index = request.segments[0];
   if (!_indexes.schema(index)) throw index_missing(index);
@@ -743,6 +774,7 @@ ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, 
     json::object item;
     try {
       if (action.index.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: index is missing;");
+      require(request.access, Privilege::write, action.index);
       Outcome outcome;
       if (action.kind == "index" || action.kind == "create") {
         if (!action.id) {
@@ -751,11 +783,11 @@ ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, 
         }
         if (action.kind == "create") action.expect.create = true;
         const auto source = parse_body(action.source);
-        outcome = wrote(action.index, id, write(action.index, id, source, action.source, action.expect));
+        outcome = wrote(action.index, id, write(request.access, action.index, id, source, action.source, action.expect));
       } else {
         if (!action.id) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: id is missing;");
         if (action.kind == "update") {
-          outcome = update(action.index, id, parse_body(action.source), action.expect);
+          outcome = update(request.access, action.index, id, parse_body(action.source), action.expect);
         } else {
           if (!_indexes.schema(action.index)) throw index_missing(action.index);
           outcome = wrote(action.index, id, _documents.remove(action.index, id, action.expect));
@@ -805,7 +837,8 @@ void check_one_index(const std::string& name) {
 
 }  // namespace
 
-json::object Api::search_index(const std::string& index, const json::value& body, bool typed_keys, bool total_as_int) {
+json::object Api::search_index(const Access& access, const std::string& index, const json::value& body, bool typed_keys, bool total_as_int) {
+  require(access, Privilege::read, index);
   check_one_index(index);
   const auto status = _indexes.status(index);
   if (!status) throw index_missing(index);
@@ -817,7 +850,8 @@ json::object Api::search_index(const std::string& index, const json::value& body
       ReplyOptions{.shards = status->shards.size(), .typed_keys = typed_keys, .total_as_int = total_as_int});
 }
 
-json::object Api::count_index(const std::string& index, const json::value& body) {
+json::object Api::count_index(const Access& access, const std::string& index, const json::value& body) {
+  require(access, Privilege::read, index);
   check_one_index(index);
   const auto status = _indexes.status(index);
   if (!status) throw index_missing(index);
@@ -872,7 +906,7 @@ void Api::msearch(const ApiRequest& request, const std::string& default_index, c
         }
       }
       if (index.empty()) throw std::invalid_argument("searching every index is not supported by fintand yet: name one index");
-      auto reply = search_index(index, blank(lines[at + 1]) ? json::value() : parse_body(lines[at + 1]), typed_keys, total_as_int);
+      auto reply = search_index(request.access, index, blank(lines[at + 1]) ? json::value() : parse_body(lines[at + 1]), typed_keys, total_as_int);
       reply["status"] = 200;
       responses.push_back(std::move(reply));
     } catch (const std::exception&) {
@@ -888,8 +922,12 @@ json::object Api::mapping_json(const std::string& name) {
   return out;
 }
 
-Written Api::write(const std::string& index, const std::string& id, const json::value& source, std::string_view text, const Expect& expect) {
-  if (!_indexes.schema(index)) create_index(index, Mapping{}, _options.shards);
+Written Api::write(const Access& access, const std::string& index, const std::string& id, const json::value& source, std::string_view text,
+                   const Expect& expect) {
+  if (!_indexes.schema(index)) {
+    require(access, Privilege::manage, index);
+    create_index(index, Mapping{}, _options.shards);
+  }
   const auto standing = _mappings.get(index).value_or(Mapping{});
   const auto decoded = decode_source(source, standing);
   if (!decoded.added.empty()) {
@@ -902,7 +940,7 @@ Written Api::write(const std::string& index, const std::string& id, const json::
   return _documents.put(index, id, text, expect);
 }
 
-Api::Outcome Api::update(const std::string& index, const std::string& id, const json::value& body, const Expect& expect) {
+Api::Outcome Api::update(const Access& access, const std::string& index, const std::string& id, const json::value& body, const Expect& expect) {
   const json::value* doc = nullptr;
   const json::value* upsert = nullptr;
   auto doc_as_upsert = false, detect_noop = true;
@@ -934,7 +972,7 @@ Api::Outcome Api::update(const std::string& index, const std::string& id, const 
     const auto& source = doc_as_upsert ? *doc : *upsert;
     auto create = expect;
     create.create = true;
-    return wrote(index, id, write(index, id, source, text_of(source), create));
+    return wrote(index, id, write(access, index, id, source, text_of(source), create));
   }
   if (expect.if_seq_no && (*expect.if_seq_no != current->seq_no || *expect.if_primary_term != current->primary_term))
     throw VersionConflict("[" + id + "]: version conflict, required seqNo [" + std::to_string(*expect.if_seq_no) + "], primary term [" +
@@ -954,7 +992,7 @@ Api::Outcome Api::update(const std::string& index, const std::string& id, const 
                                         {"_seq_no", num(current->seq_no)},
                                         {"_primary_term", num(current->primary_term)}},
                    .seq = std::nullopt};
-  return wrote(index, id, write(index, id, merged, text_of(merged), expect));
+  return wrote(index, id, write(access, index, id, merged, text_of(merged), expect));
 }
 
 Api::Outcome Api::wrote(const std::string& index, const std::string& id, const Written& written) {

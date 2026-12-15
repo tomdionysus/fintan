@@ -76,6 +76,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Scattering in the library** (this session, 2026-12-15; Tom has not ruled on it; design
+  9.4, 11d):
+  - A whole search is the scattered steps over one group, so one scorer serves both.
+  - Statistics that lack a field or term the query takes are refused, not read as 0: a 0
+    would give scores that are not numbers, and an order that is not one.
+  - A shard split, dropped or at another generation comes back in `missing`. A later manifest
+    is not searched in its place, because the sums would be another manifest's.
+  - A prefix's gathered terms held only by deleted documents are not bounded; a merge drops
+    them. Cutting them would give a term live in another shard too low a frequency.
+  - A share's aggregation counts are uncut, as a cut before the merge would lose counts; the
+    server bounds what crosses the wire.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

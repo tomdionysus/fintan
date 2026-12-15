@@ -64,8 +64,11 @@ project:
       let go when idle; an index held in many shards by id hash, each with its own writer,
       searched as one, or its shards in groups on several nodes whose shares merge to the
       same answer, and a shard past its bound split in two behind it; each index's
-      status (documents, segments, bytes, merges owed, each shard's cursor). Not yet:
-      fintand.
+      status (documents, segments, bytes, merges owed, each shard's cursor).
+      fintand, on that library: its document store, the index, document and search APIs over
+      HTTP or TLS, authentication by plugin, writes forwarded to an index's owner, searches
+      over several indexes, cluster health and _cat. Not yet: a large index's search spread
+      over the nodes, and a run of the official clients against it.
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

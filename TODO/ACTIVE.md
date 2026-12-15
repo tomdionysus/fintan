@@ -19,13 +19,13 @@ over HTTP or TLS.
 Next, in order, each part red then green:
 1. Step 11, through the server (design 9.4, a draft; no code yet), in parts:
    - 11a, forwarding: a write arriving at a node that does not own its index goes to the owner.
-     The reading is done and the design settled (9.4: the port, the message, the encoding);
-     no code or test exists yet. Next, the tests, red, over `ApiNode` pairs
-     (`fintan/test/api_node.h`) with a fake of the port, the encoding's own, and one over
-     `dagda::test::Cluster`, whose nodes take a message type between `open()` and `start()`.
-     `AnotherNodeReadsAndDoesNotWrite` (`server_api_test.cpp`) becomes the forwarded-once
-     case. With the code go the root's wiring, `kAdapters`, both CMake lists, the comment in
-     `server/api.h` that says writes elsewhere are answered 503, and `LLMS.yaml`;
+     The design is settled (9.4) and the code and tests are drafted, never compiled, and not
+     in the tree: the script `w11a.py` in the session's scratchpad writes them. New:
+     `server/api_request.h` (the request and reply, out of `api.h`), `owners.h` (the port),
+     `api_codec`, `node_owners` (the adapter), `fintan/test/fake_owners.h`, and the tests
+     `server_api_codec`, `server_forwarding` (two `ApiNode`s) and `server_node_owners_dagda`.
+     Next: apply it, see the forwarding tests fail with `forward` stubbed, then green, then
+     the whole suite and Valgrind; then `LLMS.yaml`, and COMPLETED with the counts;
    - 11b, searches over several indexes, lists and patterns, `_all` and no index at all;
    - 11c, cluster health and the common `_cat` endpoints;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
@@ -82,6 +82,10 @@ Owed to siblings (their trees, not edited from here):
   and already holds every document. The body travels as it came, not inside the JSON, so a
   large `_bulk` is neither escaped nor parsed twice. The message type is 1024, clear of
   Dagda's (515 to 798 in 0.8.5); the ranges Lugh, Lir and Macha use were not looked up.
+- **A request of several owners answers in part** (this session, 2026-12-15; Tom has not ruled
+  on it; design 9.4): when one owner is silent, its `_bulk` items alone carry the 503 and its
+  shards alone count as failed in `/_refresh`, as Elasticsearch does, because the other
+  owners' writes are made and their answers are known.
 
 - **A token's groups in the Lugh plugin** (this session, 2026-12-15; Tom has not ruled on it):
   when they cannot be read within two seconds the token is accepted without them, not answered

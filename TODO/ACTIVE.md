@@ -25,8 +25,11 @@ Next, in order, each part red then green:
      `_count` and `_msearch` on one index each.
    - 10c, in progress, one commit each. Done (COMPLETED): (i) match_phrase_prefix and
      match_all scoring 1; (ii) query_string, simple_query_string and the URL's q; date
-     round-up. Next: highlighting (iii), by re-analysing the stored source text: `<em>`
-     tags, and "highlight" leaves kBodyNotYet.
+     round-up. Now: highlighting (iii), engines behind one interface (Decisions). Order:
+     `server/highlight.h` (interface, options, terms) and the plain engine; `parse_search`
+     resolves "highlight" (it leaves kBodyNotYet) into a plan; `tools/fintand.cpp` builds
+     the engines and hands them to the API and `search_reply`; then LLMS.yaml and
+     `server/search.h`'s comment stop calling highlighting unsupported.
 2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 
@@ -64,6 +67,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Highlighters are engines compiled in behind one interface, plain alone for now**
+  (Tom, 2026-12-15: "a built plugin, plain for now and we can add other engines later").
+  The root builds them and passes them in; nothing is loaded at run time. A request naming
+  no type gets plain, where Elasticsearch's default is unified; a type not built (unified,
+  fvh) is refused, hits or none, rather than answered by another engine's fragments.
 - **A partial date rounds as Elasticsearch's does** (2026-12-15): an inclusive upper bound
   or an exclusive lower one fills a missing month or day with 1 and missing time with
   23:59:59.999 (Elasticsearch's "missing date components"), so `lte 2024` reaches only the

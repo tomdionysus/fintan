@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10c, date round-up
+
+- `parse_date(text, round_up)`: rounded up, a missing month or day is 1 and a missing hour,
+  minute, second or fraction is 23, 59, 59 or 999, Elasticsearch's missing date components.
+- `server/search.cpp`: a date bound rounds up where it is an inclusive upper bound or an
+  exclusive lower one, in the DSL range and the query strings; a date's equality (term,
+  match, a query string's bare value) runs from the value rounded down to it rounded up,
+  so `2024-01-01` matches the whole day. A string is read as strict_date_optional_time
+  before epoch_millis, as Elasticsearch's default format is, so `"2024"` is a year.
+- Gate: 261 of 261 on corvus-neptune (2 disabled); the red run, rounding stubbed, failed
+  the 3 tests that name it.
+
 ## 2026-12-15: step 10, part 10c (ii), query_string, simple_query_string and q
 
 - `server/search.cpp`: query_string read as Lucene's classic parser (QueryParser.jj): a lexer

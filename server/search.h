@@ -29,8 +29,9 @@
 // constant_score, and query_string and simple_query_string, read as Lucene's classic and simple parsers read them
 // (several fields as any of them, summed as multi_match; a syntax error is query_shard_exception). A field's
 // type, from the mapping, decides the library's query: on a number or date field, term and match are an equality
-// range and a date's value is read as strict_date_optional_time or milliseconds; on a boolean field a term is "true"
-// or "false". A field the mapping lacks passes as written, and the library matches nothing on it.
+// range and a date's value is read as strict_date_optional_time or milliseconds, a partial date rounded up as
+// Elasticsearch rounds it where it is an inclusive upper bound or an exclusive lower one (an equality is both); on a
+// boolean field a term is "true" or "false". A field the mapping lacks passes as written, and the library matches nothing on it.
 //
 // Scores, where they differ from Elasticsearch's: constant_score scores 0, not 1; terms is a filter and
 // scores 0; multi_match sums its fields' scores rather than taking the best.

@@ -132,7 +132,9 @@ TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
   EXPECT_EQ(translated(R"({"term": {"count": 5}})"), "range(count,[5,5])");
   EXPECT_EQ(translated(R"({"term": {"count": "5"}})"), "range(count,[5,5])");
   EXPECT_EQ(translated(R"({"term": {"flag": true}})"), "term(flag,true)");
-  EXPECT_EQ(translated(R"({"term": {"at": "2024-01-01"}})"), "range(at,[1704067200000,1704067200000])");
+  EXPECT_EQ(translated(R"({"term": {"at": "2024-01-01"}})"), "range(at,[1704067200000,1704153599999])");
+  EXPECT_EQ(translated(R"({"term": {"at": "2024-01-01T00:00:00.000Z"}})"), "range(at,[1704067200000,1704067200000])");
+  EXPECT_EQ(translated(R"({"term": {"at": 1704067200000}})"), "range(at,[1704067200000,1704067200000])");
   EXPECT_EQ(translated(R"({"terms": {"tag": ["a", "b"]}})"), "bool(filter=[bool(should=[term(tag,a),term(tag,b)];msm=1)])");
   EXPECT_EQ(translated(R"({"match": {"title": "quick fox"}})"), "match(title,quick fox)");
   EXPECT_EQ(translated(R"({"match": {"title": {"query": "quick fox", "operator": "or"}}})"), "match(title,quick fox)");
@@ -151,7 +153,20 @@ TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
   EXPECT_EQ(translated(R"({"fuzzy": {"tag": {"value": "reddish", "fuzziness": 1, "prefix_length": 2, "transpositions": false}}})"), "fuzzy(tag,reddish,1,2,f)");
   EXPECT_EQ(translated(R"({"range": {"count": {"gte": 1, "lt": 10}}})"), "range(count,[1,10))");
   EXPECT_EQ(translated(R"({"range": {"count": {"gt": 1}}})"), "range(count,(1,*))");
-  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-02T00:00:00Z"}}})"), "range(at,(*,1704153600000])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-02T00:00:00Z"}}})"), "range(at,(*,1704153600999])");
+  // A partial date rounds up as an inclusive upper bound or an exclusive lower one, Elasticsearch's missing date
+  // components: month and day 1, then 23:59:59.999.
+  EXPECT_EQ(translated(R"({"range": {"at": {"gte": "2024-01-01", "lte": "2024-01-01"}}})"), "range(at,[1704067200000,1704153599999])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"gt": "2024-01-01", "lt": "2024-01-03"}}})"), "range(at,(1704153599999,1704240000000))");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024"}}})"), "range(at,(*,1704153599999])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"gt": "2024-01"}}})"), "range(at,(1704153599999,*))");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-01T10"}}})"), "range(at,(*,1704106799999])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-01T10:30"}}})"), "range(at,(*,1704105059999])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-01T10+01:00"}}})"), "range(at,(*,1704103199999])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": "2024-01-01T00:00:00.5Z"}}})"), "range(at,(*,1704067200500])");
+  EXPECT_EQ(translated(R"({"range": {"at": {"lte": 1704067200000}}})"), "range(at,(*,1704067200000])");
+  // A string of four digits is a year, as strict_date_optional_time comes first in the default format.
+  EXPECT_EQ(translated(R"({"range": {"at": {"gte": "2024"}}})"), "range(at,[1704067200000,*))");
   EXPECT_EQ(translated(R"({"exists": {"field": "tag"}})"), "exists(tag)");
   EXPECT_EQ(translated(R"({"ids": {"values": ["1", "2"]}})"), "ids(1,2)");
   EXPECT_EQ(translated(R"({"constant_score": {"filter": {"term": {"tag": "red"}}}})"), "bool(filter=[term(tag,red)])");
@@ -207,6 +222,10 @@ TEST(ServerSearch, ReadsAQueryStringAsLucenesClassicParser) {
   EXPECT_EQ(qs(R"("query": "count:{* TO 5]")"), "range(count,(*,5])");
   EXPECT_EQ(qs(R"("query": "count:>=3")"), "range(count,[3,*))");
   EXPECT_EQ(qs(R"("query": "at:<2024-01-02")"), "range(at,(*,1704153600000))");
+  EXPECT_EQ(qs(R"("query": "at:<=2024-01-01")"), "range(at,(*,1704153599999])");
+  EXPECT_EQ(qs(R"("query": "at:[2024-01-01 TO 2024-01-01]")"), "range(at,[1704067200000,1704153599999])");
+  EXPECT_EQ(qs(R"("query": "at:{2024-01-01 TO *]")"), "range(at,(1704153599999,*))");
+  EXPECT_EQ(qs(R"("query": "at:2024-01-01")"), "range(at,[1704067200000,1704153599999])");
   EXPECT_EQ(qs(R"("query": "_exists_:tag")"), "exists(tag)");
   EXPECT_EQ(qs(R"("query": "tag:*")"), "exists(tag)");
   EXPECT_EQ(qs(R"("query": "*")"), "all()");

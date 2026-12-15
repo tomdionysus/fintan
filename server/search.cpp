@@ -180,12 +180,17 @@ double number_value(const json::value& value, std::string_view field) {
   return *out;
 }
 
-// A date's milliseconds since the Unix epoch, from strict_date_optional_time or epoch_millis.
-double date_value(const json::value& value, std::string_view field) {
+// A date's milliseconds since the Unix epoch, from strict_date_optional_time or epoch_millis, in that order as
+// Elasticsearch's default format reads a string. Rounded up, a partial date stands for its last millisecond, as
+// parse_date rounds it.
+double date_value(const json::value& value, std::string_view field, bool round_up = false) {
+  if (value.is_string()) {
+    const std::string_view text = value.as_string();
+    if (const auto millis = parse_date(text, round_up)) return static_cast<double>(*millis);
+  }
   if (const auto millis = number_of(value)) return *millis;
   if (value.is_string()) {
     const std::string_view text = value.as_string();
-    if (const auto millis = parse_date(text)) return static_cast<double>(*millis);
     if (text.starts_with("now") || text.find("||") != std::string_view::npos)
       throw unsupported("date math [" + std::string(text) + "] on the field [" + std::string(field) + "] is not supported by fintand yet");
   }
@@ -207,7 +212,7 @@ query::Query value_query(const Mapping& mapping, const std::string& field, const
     case Kind::kNumber:
       return equal(field, number_value(value, field));
     case Kind::kDate:
-      return equal(field, date_value(value, field));
+      return query::Query{query::Range{field, query::Bound{date_value(value, field), true}, query::Bound{date_value(value, field, true), true}}};
     case Kind::kBoolean:
       return query::Query{query::Term{field, boolean_text(value, field)}};
     default:
@@ -687,17 +692,18 @@ class QueryReader {
     const auto kind = kind_of(_mapping, field);
     if (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean)
       throw unsupported("a [range] query on the " + field_in(_mapping, field)->type + " field [" + field + "] is not supported by fintand yet");
-    const auto bound = [&](const json::value& value, bool inclusive) {
-      return query::Bound{kind == Kind::kDate ? date_value(value, field) : number_value(value, field), inclusive};
+    // A date bound rounds up where it is an inclusive upper bound or an exclusive lower one.
+    const auto bound = [&](const json::value& value, bool inclusive, bool upper) {
+      return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : number_value(value, field), inclusive};
     };
     query::Range out{.field = field, .lower = {}, .upper = {}};
     for (const auto& [name, value] : options) {
       if (name == "gt" || name == "gte") {
         if (out.lower) throw parsing("[range] query on [" + field + "] gives its lower bound twice");
-        if (!value.is_null()) out.lower = bound(value, name == "gte");
+        if (!value.is_null()) out.lower = bound(value, name == "gte", false);
       } else if (name == "lt" || name == "lte") {
         if (out.upper) throw parsing("[range] query on [" + field + "] gives its upper bound twice");
-        if (!value.is_null()) out.upper = bound(value, name == "lte");
+        if (!value.is_null()) out.upper = bound(value, name == "lte", true);
       } else if (name == "boost") {
         check_boost(value);
       } else if (name == "format" || name == "time_zone" || name == "relation" || name == "from" || name == "to" || name == "include_lower" ||
@@ -1152,12 +1158,12 @@ class QueryReader {
         return query::Query{query::Exists{field}};
       case Shape::kRange: {
         if (kind == Kind::kNone) return nothing();
-        const auto bound = [&](const std::optional<std::string>& text, bool inclusive) -> std::optional<query::Bound> {
+        const auto bound = [&](const std::optional<std::string>& text, bool inclusive, bool upper) -> std::optional<query::Bound> {
           if (!text) return std::nullopt;
           const auto value = json_string(*text);
-          return query::Bound{kind == Kind::kDate ? date_value(value, field) : number_value(value, field), inclusive};
+          return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : number_value(value, field), inclusive};
         };
-        return query::Query{query::Range{field, bound(piece.lower, piece.lower_inclusive), bound(piece.upper, piece.upper_inclusive)}};
+        return query::Query{query::Range{field, bound(piece.lower, piece.lower_inclusive, false), bound(piece.upper, piece.upper_inclusive, true)}};
       }
       case Shape::kText:
       case Shape::kPhrase: {

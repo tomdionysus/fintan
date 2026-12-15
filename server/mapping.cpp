@@ -632,7 +632,7 @@ schema::Document read_source(std::string_view source, const Mapping& mapping) {
   return walker.take().document;
 }
 
-std::optional<std::int64_t> parse_date(std::string_view text) {
+std::optional<std::int64_t> parse_date(std::string_view text, bool round_up) {
   std::size_t at = 0;
   const auto digits = [&](std::size_t count, int& out) {
     if (at + count > text.size()) return false;
@@ -654,6 +654,8 @@ std::optional<std::int64_t> parse_date(std::string_view text) {
     return false;
   };
   int year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0, millis = 0, offset = 0;
+  // How much of the time is given: none, the hour, the minute, the second, the fraction.
+  int given = 0;
   if (!digits(4, year)) return std::nullopt;
   if (next('-')) {
     if (!digits(2, month)) return std::nullopt;
@@ -661,11 +663,15 @@ std::optional<std::int64_t> parse_date(std::string_view text) {
       if (!digits(2, day)) return std::nullopt;
       if (next('T')) {
         if (!digits(2, hour)) return std::nullopt;
+        given = 1;
         if (next(':')) {
           if (!digits(2, minute)) return std::nullopt;
+          given = 2;
           if (next(':')) {
             if (!digits(2, second)) return std::nullopt;
+            given = 3;
             if (next('.')) {
+              given = 4;
               std::size_t count = 0;
               while (at < text.size() && text[at] >= '0' && text[at] <= '9') {
                 if (count < 3) millis = millis * 10 + (text[at] - '0');
@@ -695,6 +701,12 @@ std::optional<std::int64_t> parse_date(std::string_view text) {
     }
   }
   if (at != text.size()) return std::nullopt;
+  if (round_up) {
+    if (given < 1) hour = 23;
+    if (given < 2) minute = 59;
+    if (given < 3) second = 59;
+    if (given < 4) millis = 999;
+  }
   if (month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) || hour > 23 || minute > 59 || second > 59) return std::nullopt;
   const std::int64_t seconds = days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - static_cast<std::int64_t>(offset) * 60;
   return seconds * 1000 + millis;

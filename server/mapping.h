@@ -116,7 +116,9 @@ schema::Document read_source(std::string_view source, const Mapping& mapping);
 
 // Milliseconds since the Unix epoch for a date in Elasticsearch's strict_date_optional_time (yyyy, yyyy-MM,
 // yyyy-MM-dd, then optionally 'T' and HH, HH:mm, HH:mm:ss or HH:mm:ss with 1 to 9 fraction digits, then optionally Z,
-// +HH, +HHmm or +HH:mm), fractions past milliseconds dropped; none for anything else.
-std::optional<std::int64_t> parse_date(std::string_view text);
+// +HH, +HHmm or +HH:mm), fractions past milliseconds dropped; none for anything else. Rounded up, as Elasticsearch reads
+// an inclusive upper bound or an exclusive lower one, a missing month or day is still 1 but a missing hour, minute,
+// second or fraction is 23, 59, 59 or 999.
+std::optional<std::int64_t> parse_date(std::string_view text, bool round_up = false);
 
 }  // namespace fintan::server

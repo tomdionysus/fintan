@@ -190,6 +190,9 @@ A node that only searches need not tick; a node that may write must.
 order. Every change the source gave before a shard's cursor is committed and searchable,
 if it is that shard's. The host acknowledges a change once every shard's cursor is past
 it, in the host's own order of cursors; a shard's cursor is empty before its first flush.
+A shard's cursor moves past every change pulled, other shards' too: a writer whose pulls
+held none of its own commits its cursor alone once it has stood for the flush's age bound,
+so a quiet shard does not hold back every acknowledgement.
 The host may then compact its log up to there, as long as the empty cursor still answers
 every document.
 

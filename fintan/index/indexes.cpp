@@ -247,7 +247,8 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     try {
       ShardWriter writer(_objects, _registers, _leases, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush, _bounds.merge);
       auto cursor = writer.manifest().cursor;
-      _writing.emplace(std::move(key), Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms, std::nullopt});
+      _writing.emplace(std::move(key),
+                       Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms, std::nullopt, std::nullopt});
     } catch (const LostLease&) {
       continue;
     } catch (...) {
@@ -414,7 +415,7 @@ bool Indexes::tick_split(const WriterKey& key, Writing& writing, std::int64_t no
   }
   for (auto* child : {&split.low, &split.high})
     _writing.emplace(WriterKey{name, child->range.shard}, Writing{switched_to, writing.incarnation, child->range, child->lease, std::move(child->writer),
-                                                                  std::move(child->cursor), true, now_ms, std::nullopt});
+                                                                  std::move(child->cursor), true, now_ms, std::nullopt, std::nullopt});
   writing.splitting.reset();
   try {
     _leases.release(lease_name(name, shard), writing.lease);
@@ -482,8 +483,18 @@ bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t n
   } else if (writer.merge_due(now_ms)) {
     writer.merge(now_ms);
   }
+  if (writer.pending() == 0 && writing.cursor != writer.manifest().cursor) {
+    if (!writing.moved_ms) writing.moved_ms = now_ms;
+    if (now_ms - *writing.moved_ms >= _bounds.flush.age_ms) {
+      writer.flush(writing.cursor);
+      writing.active_ms = now_ms;
+      writing.moved_ms.reset();
+    }
+  } else {
+    writing.moved_ms.reset();
+  }
   if (!tick_split(key, writing, now_ms)) return false;  // switched to its children
-  if (!writing.splitting && !writing.changed && writer.pending() == 0 && now_ms - writing.active_ms >= _bounds.idle_ms) {
+  if (!writing.splitting && !writing.changed && writer.pending() == 0 && !writing.moved_ms && now_ms - writing.active_ms >= _bounds.idle_ms) {
     let_go(key, writing);
     return false;
   }

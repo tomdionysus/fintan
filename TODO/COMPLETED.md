@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-15: a shard commits a cursor moved past other shards' changes
+
+- Found by `ServerApi.ARefreshWaitsForEveryShard`: a shard flushed only with documents
+  pending, so one that pulled none of its own kept an old (or empty) cursor and no change
+  after it was ever acknowledged by every shard, against the host guide's rule. A writer
+  with nothing pending whose cursor stands past its manifest's now commits the cursor
+  alone once it has stood for `FlushBounds::age_ms` (`Writing::moved_ms`), and is not let
+  go idle before. Host guide, "Acknowledging", says so.
+- Test: `IndexesWriting.CommitsACursorPastAnotherShardsChanges`. Full suite 242 of 242 on
+  corvus-venus (with step 9c(2)); written with the fix, no separate red run.
+
 ## 2026-12-15: step 9, part 9c(1), an index's owner claims and clears it
 
 - `DocumentStore::claim(index)` takes the owner's lease as a write would (`NotOwner`

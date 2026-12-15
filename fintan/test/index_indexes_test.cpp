@@ -334,6 +334,31 @@ TEST(IndexesWriting, WritesAChangedIndexFromItsSource) {
   EXPECT_FALSE(sole(indexes.committed("other")));
 }
 
+TEST(IndexesWriting, CommitsACursorPastAnotherShardsChanges) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  ASSERT_TRUE(indexes.create("mail", schema(), 2));
+  source.put("mail", "a");  // one shard's: the other pulls it and passes it
+  indexes.changed("mail");
+  indexes.tick(0);
+  indexes.tick(1000);
+  EXPECT_EQ(indexes.committed("mail"), (std::vector<std::string>{"1", "1"}));
+
+  // Each later change, once it is the flush's age, is acknowledged by both shards, whichever holds it.
+  for (const auto* id : {"b", "c", "d", "e"}) {
+    source.put("mail", id);
+    indexes.changed("mail");
+  }
+  indexes.tick(1500);
+  indexes.tick(2499);
+  EXPECT_NE(indexes.committed("mail"), (std::vector<std::string>{"5", "5"}));
+  indexes.tick(2500);
+  EXPECT_EQ(indexes.committed("mail"), (std::vector<std::string>{"5", "5"}));
+  EXPECT_EQ(ids_of(indexes.search("mail", everything())).size(), 5u);
+}
+
 TEST(IndexesWriting, PullsInBatchesWithinATick) {
   FakeCluster cluster;
   FakeSource source;

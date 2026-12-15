@@ -197,6 +197,9 @@ class Indexes {
     bool changed = true;         // changes may wait at the source
     std::int64_t active_ms = 0;  // when a change was last pulled or flushed
     std::optional<Splitting> splitting;
+    // Since when the cursor has stood past the manifest's with nothing pending: the changes pulled were all other
+    // shards'. Once it is the flush's age the cursor alone is committed, so every shard acknowledges every change.
+    std::optional<std::int64_t> moved_ms;
   };
 
   // The record's bytes, read under a checked name; none for none.

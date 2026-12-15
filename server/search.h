@@ -114,11 +114,15 @@ struct Found {
 using Fetch = std::function<std::optional<Stored>(std::string_view index, std::string_view id)>;
 
 struct ReplyOptions {
-  std::size_t shards = 1;      // every index's shards, all of which answered
-  bool index_in_sort = false;  // a hit's "sort" ends with its index and id, not its id alone: parse_search's `member`
-  bool typed_keys = false;     // each aggregation named "{type}#{name}", as the Java client asks
-  bool total_as_int = false;   // hits.total a bare number (rest_total_hits_as_int)
+  std::size_t shards = 1;             // every index's shards
+  dannan::json::array failures = {};  // one for each shard that did not answer, as "_shards" gives it
+  bool index_in_sort = false;         // a hit's "sort" ends with its index and id, not its id alone: parse_search's `member`
+  bool typed_keys = false;            // each aggregation named "{type}#{name}", as the Java client asks
+  bool total_as_int = false;          // hits.total a bare number (rest_total_hits_as_int)
 };
+
+// "_shards": how many shards there are, how many answered, and the failures, when there are any.
+dannan::json::object search_shards(std::size_t shards, const dannan::json::array& failures);
 
 // The search's answer in Elasticsearch's shape. took is 0: fintand does not time a search yet. Hits are given with
 // their _source filtered (none when disabled), their sort values then their id when sorted (their score null unless

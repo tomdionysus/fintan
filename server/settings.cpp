@@ -78,6 +78,8 @@ void add_settings(config::Reader& reader) {
            setting("storage.data.reserve_free", Kind::value, "free bytes the DATA directory's filesystem keeps"),
            setting("index.tick_ms", Kind::value, "how often the indexes are pulled, flushed, merged and split, 10 to 10000; default 200"),
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
+           setting("search.scatter_documents", Kind::value,
+                   "the documents from which an index of several shards is searched over the nodes, 1 to 1000000000000; default 1000000"),
            setting("auth.plugin.path", Kind::value, "the authenticator plugin's shared library, an absolute path"),
            setting("auth.plugin.settings", Kind::node, "the authenticator plugin's own settings, a map"),
            setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
@@ -107,6 +109,7 @@ ServerSettings server_settings(const config::Settings& settings) {
   ServerSettings out;
   if (const auto tick = settings.number("index.tick_ms", 10, 10000)) out.tick = std::chrono::milliseconds(*tick);
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
+  if (const auto documents = settings.number("search.scatter_documents", 1, 1000000000000)) out.scatter.documents = static_cast<std::uint64_t>(*documents);
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
   out.authentication = authentication_settings(settings);

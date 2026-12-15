@@ -93,6 +93,12 @@ TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   EXPECT_THROW((void)server_settings(read(with({"--store-deadline-ms", "99"}))), config::ConfigError);
 }
 
+TEST(ServerSettings, AnIndexIsScatteredFromAMillionDocumentsOrAsGiven) {
+  EXPECT_EQ(server_settings(read(with({}))).scatter.documents, 1000000u);
+  EXPECT_EQ(server_settings(read(with({"--search-scatter-documents", "5000"}))).scatter.documents, 5000u);
+  EXPECT_THROW((void)server_settings(read(with({"--search-scatter-documents", "0"}))), config::ConfigError);
+}
+
 TEST(ServerSettings, TheApiIsServedOnLoopbackOnly) {
   const auto defaults = server_settings(read(with({})));
   EXPECT_EQ(defaults.http.address, "127.0.0.1");

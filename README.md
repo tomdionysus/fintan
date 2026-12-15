@@ -21,8 +21,9 @@ Fintan is a full-text index in two parts:
 Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
 
 **Status:** version 0.1.0, unreleased. The library indexes and searches; `fintand` serves the
-document, bulk and search APIs, a search over one index or several, cluster health and the
-common `_cat` endpoints, and the rest is planned.
+document, bulk and search APIs, a search over one index or several, a large index's shards
+searched over the cluster's nodes, cluster health and the common `_cat` endpoints, and the rest
+is planned.
 The design is
 [`TODO/2026-12-14-design.md`](TODO/2026-12-14-design.md) and the plan is
 [`TODO/ACTIVE.md`](TODO/ACTIVE.md).

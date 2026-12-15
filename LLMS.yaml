@@ -67,8 +67,8 @@ project:
       status (documents, segments, bytes, merges owed, each shard's cursor).
       fintand, on that library: its document store, the index, document and search APIs over
       HTTP or TLS, authentication by plugin, writes forwarded to an index's owner, searches
-      over several indexes, cluster health and _cat. Not yet: a large index's search spread
-      over the nodes, and a run of the official clients against it.
+      over several indexes, a large index's search spread over the nodes, cluster health and
+      _cat. Not yet: a run of the official clients against it.
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

@@ -15,6 +15,8 @@
 //     required.
 //   index.tick_ms: how often the indexes are ticked (pulled, flushed, merged, split), 10 to 10000, default 200.
 //   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
+//   search.scatter_documents: the live documents from which an index of several shards is searched over the cluster's
+//     nodes, not on the one asked alone (server/scatter.h), 1 to 1000000000000, default 1000000.
 //   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
 //     any). An address that is not loopback needs both an authenticator (auth.plugin.path) and TLS, as callers'
 //     passwords and tokens cross it.
@@ -43,6 +45,7 @@
 #include "dannan/node.h"
 #include "dannan/supervise/node_program.h"
 #include "server/access.h"
+#include "server/scatter.h"
 
 namespace fintan::server {
 
@@ -65,6 +68,7 @@ struct AuthenticationSettings {
 struct ServerSettings {
   std::chrono::milliseconds tick{200};
   std::chrono::milliseconds deadline{10000};
+  ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
   std::optional<AuthenticationSettings> authentication;
 };

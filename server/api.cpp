@@ -1074,8 +1074,10 @@ void Api::search_request(const ApiRequest& request, std::string_view names, std:
                     "allow_partial_search_results",
                     "seq_no_primary_term",
                     "version"});
-    respond(answer(Status::ok,
-                   search(request.access, target, search_body(request), switch_of(request, "typed_keys"), switch_of(request, "rest_total_hits_as_int"))));
+    const SearchOptions options{.typed_keys = switch_of(request, "typed_keys"),
+                                .total_as_int = switch_of(request, "rest_total_hits_as_int"),
+                                .partial = !param(request, "allow_partial_search_results") || switch_of(request, "allow_partial_search_results")};
+    search(request.access, target, search_body(request), options, respond);
     return;
   }
   allow(request, {"q", "df", "default_operator", "lenient", "analyze_wildcard", "ignore_unavailable", "allow_no_indices", "expand_wildcards", "preference"});
@@ -1085,7 +1087,7 @@ void Api::search_request(const ApiRequest& request, std::string_view names, std:
     object_of(body, "count");
     body.as_object()["query"] = std::move(*query);
   }
-  respond(answer(Status::ok, count(request.access, target, body)));
+  count(request.access, target, body, respond);
 }
 
 std::vector<std::string> Api::expanded(const Target& target, const std::function<bool(const std::string&)>& visible,
@@ -1502,14 +1504,63 @@ std::vector<std::vector<CatCell>> Api::cat_rows(const ApiRequest& request, std::
   return rows;
 }
 
-json::object Api::search(const Access& access, const Target& target, const json::value& body, bool typed_keys, bool total_as_int) {
+void Api::ask(std::vector<Question> questions, std::function<ApiReply(Answers)> reply, const Respond& respond) {
+  struct Running {
+    std::vector<std::string> names;
+    std::vector<IndexAnswer> answers;
+    std::size_t left = 0;
+    std::function<ApiReply(Answers)> reply;
+    Respond respond;
+
+    ApiReply settled() {
+      Answers out;
+      for (std::size_t at = 0; at < answers.size(); ++at) {
+        auto& got = answers[at];
+        if (got.error) std::rethrow_exception(got.error);
+        if (!got.results) throw index_missing(names[at]);
+        out.results.push_back(std::move(*got.results));
+        out.shards += got.shards;
+        for (const auto& failed : got.failed)
+          out.failures.push_back(json::object{{"shard", num(failed.shard)},
+                                              {"index", names[at]},
+                                              {"node", failed.node},
+                                              {"reason", json::object{{"type", "unavailable_shards_exception"}, {"reason", failed.why}}}});
+      }
+      return reply(std::move(out));
+    }
+
+    void finish() {
+      std::optional<ApiReply> out;
+      try {
+        out = settled();
+      } catch (const std::exception&) {
+        out = failure_reply(classify());
+      }
+      respond(std::move(*out));
+    }
+  };
+  const auto run = std::make_shared<Running>();
+  for (const auto& question : questions) run->names.push_back(question.index);
+  run->answers.resize(questions.size());
+  run->left = questions.size();
+  run->reply = std::move(reply);
+  run->respond = respond;
+  if (questions.empty()) {
+    run->finish();
+    return;
+  }
+  for (std::size_t at = 0; at < questions.size(); ++at) {
+    _scatter.search(questions[at].index, std::move(questions[at].request), [run, at](IndexAnswer got) {
+      run->answers[at] = std::move(got);
+      if (--run->left == 0) run->finish();
+    });
+  }
+}
+
+void Api::search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond) {
   const auto one = target.one();
   std::vector<SearchedIndex> parts;
-  std::size_t shards = 0;
   for (auto& index : resolve(access, target)) {
-    const auto status = _indexes.status(index);
-    if (!status) throw index_missing(index);
-    shards += status->shards.size();
     const auto among = one ? std::nullopt : std::optional<std::string_view>(index);
     auto read = parse_search(body, _mappings.get(index).value_or(Mapping{}), among);
     parts.push_back({.index = std::move(index), .search = std::move(read), .results = {}});
@@ -1518,21 +1569,34 @@ json::object Api::search(const Access& access, const Target& target, const json:
   const auto none = parts.empty();
   if (none) parts.push_back({.index = "", .search = parse_search(body, Mapping{}, one ? std::nullopt : std::optional<std::string_view>("")), .results = {}});
   const auto from = parts.front().search.request.from, size = parts.front().search.request.size;
+  std::vector<Question> questions;
   if (!none)
     for (auto& part : parts) {
       // Any of its first from + size hits may fall in the window.
       part.search.request.from = 0;
       part.search.request.size = from + size;
-      auto results = _indexes.search(part.index, part.search.request);
-      if (!results) throw index_missing(part.index);
-      part.results = std::move(*results);
+      questions.push_back({.index = part.index, .request = part.search.request});
     }
-  return search_reply(
-      parts, merge_results(parts, from, size), [&](std::string_view index, std::string_view id) { return _documents.get(index, id); }, _highlighters,
-      ReplyOptions{.shards = shards, .index_in_sort = !one, .typed_keys = typed_keys, .total_as_int = total_as_int});
+  ask(
+      std::move(questions),
+      [this, one, from, size, options, parts = std::move(parts)](Answers got) mutable {
+        if (!options.partial && !got.failures.empty())
+          throw Refusal(Status::service_unavailable, "search_phase_execution_exception",
+                        "Partial shards failure: " + std::to_string(got.failures.size()) + " of " + std::to_string(got.shards) + " shards did not answer");
+        for (std::size_t at = 0; at < got.results.size(); ++at) parts[at].results = std::move(got.results[at]);
+        return answer(Status::ok, search_reply(
+                                      parts, merge_results(parts, from, size),
+                                      [&](std::string_view index, std::string_view id) { return _documents.get(index, id); }, _highlighters,
+                                      ReplyOptions{.shards = got.shards,
+                                                   .failures = std::move(got.failures),
+                                                   .index_in_sort = !one,
+                                                   .typed_keys = options.typed_keys,
+                                                   .total_as_int = options.total_as_int}));
+      },
+      respond);
 }
 
-json::object Api::count(const Access& access, const Target& target, const json::value& body) {
+void Api::count(const Access& access, const Target& target, const json::value& body, const Respond& respond) {
   const auto read = [&](const Mapping& mapping) {
     query::Request request;
     request.query = query::Query{query::MatchAll{}};
@@ -1545,41 +1609,66 @@ json::object Api::count(const Access& access, const Target& target, const json::
     }
     return request;
   };
-  std::size_t total = 0, shards = 0;
-  const auto indexes = resolve(access, target);
-  if (indexes.empty()) read(Mapping{});
-  for (const auto& index : indexes) {
-    const auto status = _indexes.status(index);
-    if (!status) throw index_missing(index);
-    const auto results = _indexes.search(index, read(_mappings.get(index).value_or(Mapping{})));
-    if (!results) throw index_missing(index);
-    total += results->total;
-    shards += status->shards.size();
-  }
-  return json::object{{"count", num(total)}, {"_shards", json::object{{"total", num(shards)}, {"successful", num(shards)}, {"skipped", 0}, {"failed", 0}}}};
+  std::vector<Question> questions;
+  for (const auto& index : resolve(access, target)) questions.push_back({.index = index, .request = read(_mappings.get(index).value_or(Mapping{}))});
+  if (questions.empty()) read(Mapping{});
+  ask(
+      std::move(questions),
+      [](Answers got) {
+        std::size_t total = 0;
+        for (const auto& results : got.results) total += results.total;
+        return answer(Status::ok, json::object{{"count", num(total)}, {"_shards", search_shards(got.shards, got.failures)}});
+      },
+      respond);
 }
+
+struct Api::Msearch {
+  Access access;
+  Target target;  // a search's own header is read over it
+  SearchOptions options;
+  std::string body;
+  std::vector<std::string_view> lines;  // of `body`
+  std::size_t at = 0;                   // the next search's header
+  bool going = false;                   // go_on is running, and takes the next search itself
+  json::array responses;
+  Respond respond;
+};
 
 void Api::msearch(const ApiRequest& request, const Target& default_target, const Respond& respond) {
   allow(request, {"typed_keys", "rest_total_hits_as_int", "max_concurrent_searches", "max_concurrent_shard_requests", "search_type", "ccs_minimize_roundtrips",
                   "ignore_unavailable", "allow_no_indices", "expand_wildcards"});
-  const auto typed_keys = switch_of(request, "typed_keys");
-  const auto total_as_int = switch_of(request, "rest_total_hits_as_int");
-  std::vector<std::string_view> lines;
-  std::string_view rest = request.body;
+  const auto run = std::make_shared<Msearch>();
+  run->access = request.access;
+  run->target = default_target;
+  run->options = {.typed_keys = switch_of(request, "typed_keys"), .total_as_int = switch_of(request, "rest_total_hits_as_int")};
+  run->body = request.body;
+  run->respond = respond;
+  std::string_view rest = run->body;
   while (!rest.empty()) {
     const auto end = rest.find('\n');
-    lines.push_back(rest.substr(0, end));
+    run->lines.push_back(rest.substr(0, end));
     rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
   }
-  if (lines.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: no requests added;");
-  if (lines.size() % 2 != 0) throw std::invalid_argument("the _msearch body ends with a header and no search: each header is followed by its search");
+  if (run->lines.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: no requests added;");
+  if (run->lines.size() % 2 != 0) throw std::invalid_argument("the _msearch body ends with a header and no search: each header is followed by its search");
+  go_on(run);
+}
+
+void Api::go_on(const std::shared_ptr<Msearch>& run) {
   const auto blank = [](std::string_view line) { return line.find_first_not_of(" \t\r") == std::string_view::npos; };
-  json::array responses;
-  for (std::size_t at = 0; at < lines.size(); at += 2) {
+  const Respond take = [this, run](ApiReply reply) {
+    reply.body->as_object()["status"] = code(reply.status);
+    run->responses.push_back(std::move(*reply.body));
+    if (!run->going) go_on(run);
+  };
+  run->going = true;
+  while (run->at < run->lines.size()) {
+    const auto head = run->lines[run->at], body = run->lines[run->at + 1];
+    run->at += 2;
     try {
-      auto target = default_target;
-      if (!blank(lines[at])) {
-        const auto header = parse_body(lines[at]);
+      auto target = run->target;
+      if (!blank(head)) {
+        const auto header = parse_body(head);
         for (const auto& [key, value] : object_of(header, "_msearch header")) {
           if (key == "index") {
             target.names = strings_of(value, key);
@@ -1594,14 +1683,16 @@ void Api::msearch(const ApiRequest& request, const Target& default_target, const
           }
         }
       }
-      auto reply = search(request.access, target, blank(lines[at + 1]) ? json::value() : parse_body(lines[at + 1]), typed_keys, total_as_int);
-      reply["status"] = 200;
-      responses.push_back(std::move(reply));
+      search(run->access, target, blank(body) ? json::value() : parse_body(body), run->options, take);
     } catch (const std::exception&) {
-      responses.push_back(std::move(*failure_reply(classify()).body));
+      take(failure_reply(classify()));
+    }
+    if (run->responses.size() < run->at / 2) {
+      run->going = false;  // `take` goes on once it is answered
+      return;
     }
   }
-  respond(answer(Status::ok, json::object{{"took", 0}, {"responses", std::move(responses)}}));
+  run->respond(answer(Status::ok, json::object{{"took", 0}, {"responses", std::move(run->responses)}}));
 }
 
 json::object Api::mapping_json(const std::string& name) {

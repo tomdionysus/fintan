@@ -47,6 +47,7 @@ add_executable(fintan_tests
   server_plugin_authenticator_test.cpp
   server_roles_test.cpp
   server_scatter_test.cpp
+  server_scattered_api_test.cpp
   server_search_test.cpp
   server_settings_test.cpp
   server_several_indexes_test.cpp

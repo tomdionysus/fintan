@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11d, part 2d, the API searches a large index over the nodes
+
+- `_search`, `_count` and `_msearch` go through `server/scatter`, and are answered when the
+  nodes have: a request's indexes asked at once, an `_msearch`'s searches in turn. Shards that
+  did not answer are in `_shards.failures`, or a 503 with `allow_partial_search_results=false`.
+  The setting `search.scatter_documents`; the root makes both sides of the messages.
+- The rounds' deadline went from 30 s to 20 s (ACTIVE, Decisions).
+- Gate: 411 of 411 on corvus-jupiter (2 disabled), 7 of them new. With every index searched
+  here, failures never reported and the setting ignored, 6 of the 7 failed; the seventh,
+  `AnswersAVeryLongMsearch` (20,000 searches, for the stack's depth), passes either way and was
+  not shown red.
+- Valgrind over the 6 API tests: no error and no leak. They passed 20 times running.
+- Not run: TSan; two `fintand` processes; the root's new wiring beyond its build.
+
 ## 2026-12-15: step 11d, part 2c, the scattered search's messages
 
 - `server/node_shards`: the port over Dannan's messages, one type for each round, data frames

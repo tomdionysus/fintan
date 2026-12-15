@@ -2022,6 +2022,13 @@ dannan::json::object filter_source(const dannan::json::object& source, const Sou
   return filter_object(source, "", filter.includes.empty(), filter);
 }
 
+dannan::json::object search_shards(std::size_t shards, const dannan::json::array& failures) {
+  json::object out{
+      {"total", count_json(shards)}, {"successful", count_json(shards - failures.size())}, {"skipped", 0}, {"failed", count_json(failures.size())}};
+  if (!failures.empty()) out["failures"] = failures;
+  return out;
+}
+
 dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const Found& found, const Fetch& fetch, const Highlighters& highlighters,
                                   const ReplyOptions& options) {
   for (const auto& part : parts)
@@ -2061,10 +2068,9 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
     }
     hits.push_back(std::move(entry));
   }
-  const auto shards = count_json(options.shards);
   json::object out{{"took", 0},
                    {"timed_out", false},
-                   {"_shards", json::object{{"total", shards}, {"successful", shards}, {"skipped", 0}, {"failed", 0}}},
+                   {"_shards", search_shards(options.shards, options.failures)},
                    {"hits", json::object{{"total", options.total_as_int ? count_json(found.total)
                                                                         : json::value(json::object{{"value", count_json(found.total)}, {"relation", "eq"}})},
                                          {"max_score", best ? json::value(*best) : json::value(nullptr)},

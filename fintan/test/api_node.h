@@ -15,6 +15,7 @@
 #include "dannan/contract/time_source.h"
 #include "fintan/index/indexes.h"
 #include "fintan/test/fake_owners.h"
+#include "fintan/test/fake_shard_nodes.h"
 #include "fintan/test/fake_store.h"
 #include "server/api.h"
 #include "server/document_store.h"
@@ -23,10 +24,12 @@
 #include "server/owner_leases.h"
 #include "server/plain_highlighter.h"
 #include "server/roles.h"
+#include "server/scatter.h"
 
 // One node of fintand for the API's tests, wired as the root wires it over the fake store: its documents space (with
 // the owners' leases and the kept mappings) and its indexes space; new ids are "id-1", "id-2" and so on. Nodes given the
-// same peers send each other the writes that are the other's.
+// same peers send each other the writes that are the other's. Its large indexes' searches ask the nodes a test puts in
+// shard_nodes, by a clock the test moves.
 
 namespace fintan::test {
 
@@ -36,7 +39,8 @@ struct SetWallClock final : dannan::contract::WallClock {
 };
 
 struct ApiNode {
-  ApiNode(FakeCluster& documents, FakeCluster& index_space, const std::string& id, server::ApiOptions options = {}, FakePeers* peers = nullptr)
+  ApiNode(FakeCluster& documents, FakeCluster& index_space, const std::string& id, server::ApiOptions options = {}, FakePeers* peers = nullptr,
+          server::ScatterOptions scatter_options = {})
       : docs(documents, id),
         space(index_space, id),
         mappings(docs),
@@ -48,8 +52,9 @@ struct ApiNode {
             [this](std::string_view index) { indexes.changed(index); }),
         indexes(space, space, leases, store),
         owners(documents, id, peers),
+        scatter(indexes, shard_nodes, owners, time, scatter_options),
         api(
-            indexes, store, mappings, roles, owners, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
+            indexes, store, mappings, roles, owners, scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
             [this] { return "id-" + std::to_string(++ids); }, wall, std::move(options)) {
     if (peers != nullptr)
       peers->nodes[id] = [this](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api.handle(request, std::move(respond)); };
@@ -63,6 +68,9 @@ struct ApiNode {
   server::DocumentStore store;
   index::Indexes indexes;
   FakeOwners owners;
+  SetTime time;
+  FakeShardNodes shard_nodes{time};
+  server::Scatter scatter;
   server::PlainHighlighter plain;
   int ids = 0;
   SetWallClock wall;

@@ -21,6 +21,9 @@
 // plain HTTP otherwise (server/http_api.h): the HTTP server runs on the helper's io context and hands each request to the
 // worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the system's CSPRNG.
 //
+// A large index is searched over the cluster's nodes, in rounds over Dannan's messages (server/scatter.h), from
+// search.scatter_documents documents up; what another node asks of this one runs on the worker too.
+//
 // With auth.plugin.path, the authenticator plugin is loaded and started before anything else, and fintand does not start
 // without it; every caller is then known by it, and may do what the stored roles and the administrators' setting allow.
 // Without it every caller may do everything, and the address must be a loopback one.
@@ -65,6 +68,7 @@
 #include "server/plugin_authenticator.h"
 #include "server/plugin_library.h"
 #include "server/roles.h"
+#include "server/scatter.h"
 #include "server/settings.h"
 #include "server/worker.h"
 
@@ -124,8 +128,12 @@ int main(int argc, char** argv) {
   const server::PlainHighlighter plain;
   // The other nodes' side of a write: theirs asked, and what they ask of this one.
   std::unique_ptr<server::NodeOwners> other_owners;
+  // The other nodes' side of a large index's search, and the search itself.
+  std::unique_ptr<server::NodeShards> other_shards;
+  std::unique_ptr<server::Scatter> scatter;
   std::unique_ptr<server::Api> api;
   std::unique_ptr<server::ForwardedRequests> forwarded;
+  std::unique_ptr<server::ShardQuestions> shard_questions;
   // The helper's io threads reach these until its context ends, after on_stop: there they are stopped, not destroyed.
   std::unique_ptr<server::PluginLibrary> plugin;
   std::unique_ptr<server::PluginAuthenticator> authenticator;
@@ -136,14 +144,15 @@ int main(int argc, char** argv) {
   const auto serve = [&](dannan::supervise::Program& program) {
     auto log = program.logger("fintand");
     // In reverse order of making, after the drain and before the node stops: the HTTP server and its listener stop; other
-    // nodes' requests are taken no more; the plugin stops and its library is closed; the worker stops (a tick or a request
+    // nodes' questions and requests are taken no more; the plugin stops and its library is closed; the worker stops (a tick or a request
     // under way finishes, one still queued is dropped). A request the drain left may lose its connection before its answer
-    // is written. Then the HTTP server, the listener, the handler of other nodes' requests, the API, its way to the other
-    // owners, the indexes, the document store, the roles, the mappings, the leases, the register spaces' adapters and the
-    // objects', then the store.
+    // is written. Then the HTTP server, the listener, the handlers of other nodes' questions and requests, the API, the
+    // scattered search, its way to the other nodes and the API's to the other owners, the indexes, the document store, the
+    // roles, the mappings, the leases, the register spaces' adapters and the objects', then the store.
     program.on_stop([&] {
       if (http_server) http_server->stop();
       if (listener) listener->stop();
+      if (shard_questions) shard_questions->stop();
       if (forwarded) forwarded->stop();
       if (authenticator) authenticator->stop();
       if (plugin) plugin->close();
@@ -152,8 +161,11 @@ int main(int argc, char** argv) {
       http_server.reset();
       listener.reset();
       certificates.reset();
+      shard_questions.reset();
       forwarded.reset();
       api.reset();
+      scatter.reset();
+      other_shards.reset();
       other_owners.reset();
       indexes.reset();
       documents.reset();
@@ -216,11 +228,15 @@ int main(int argc, char** argv) {
     const server::ApiOptions api_options;
     other_owners = std::make_unique<server::NodeOwners>(program.node().context(), dagda, "fintand",
                                                         std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
-    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, *other_owners,
+    other_shards = std::make_unique<server::NodeShards>(program.node().context(), worker.executor());
+    scatter = std::make_unique<server::Scatter>(*indexes, *other_shards, *other_owners, steady_time, settings.scatter);
+    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, *other_owners, *scatter,
                                         server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id, wall_clock, api_options);
     forwarded = std::make_unique<server::ForwardedRequests>(
         program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
         [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });
+    shard_questions =
+        std::make_unique<server::ShardQuestions>(program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); }, *indexes);
 
     // The tick, every index.tick_ms on the worker; what it could not do is logged, and tried again at the next.
     timer.emplace(worker.executor());

@@ -26,34 +26,9 @@ Next, in order, each part red then green:
         `segment::share` and `segment::merge` (`fintan/segment/searcher.h`), and
         `Indexes::gather` and `Indexes::share` over named shards (`fintan/index/indexes.h`).
         Not measured: whether one node's search, now made of these steps, is as fast as before.
-     2. In progress, in `server/`, in four slices, each red then green, then committed:
-        a. Done (COMPLETED): the port `server/shard_nodes.h` (both rounds'
-           questions and answers, and how a node fails) and their codec `server/shard_codec`.
-        b. Done (COMPLETED): the rounds, `server/scatter`, and the two answering functions the
-           message handler is to call. Nothing calls `Scatter` yet. Its fake of the port is
-           `fintan/test/fake_shard_nodes.h`.
-        c. Done (COMPLETED): the adapter over Dannan's messages, `server/node_shards`
-           (`NodeShards` asks, `ShardQuestions` answers; types 1025 and 1026). The root
-           registers the types; it makes neither side yet, so a question is refused.
-        d. Next: the API, and scattering turned on. As designed, none of it written:
-           - `Api` takes a `Scatter&` and calls it where `Api::search` and `Api::count`
-             (`server/api.cpp`) call `_indexes.search`. Names, access and the body are read
-             before anything is asked, so those refusals are thrown as now.
-           - A request's indexes are all asked at once; the last answer makes the reply. What
-             throws in a callback is answered with `failure_reply(classify())`, as `handle`
-             does. With several errors, the first by index name is given.
-           - `_msearch` runs one search after another, by a loop and not by recursion, as a
-             search answered at once would otherwise deepen the stack by each line.
-           - `ReplyOptions` (`server/search.h`) grows the failed shards; `_shards` then gives
-             `failed` and `failures` (index, shard, node, reason), in a search and a count.
-           - `allow_partial_search_results=false` with a failed shard is a 503,
-             `search_phase_execution_exception`. It is accepted and ignored today.
-           - The `scatter_documents` setting (`server/settings`), and the root's wiring of
-             `NodeShards`, `Scatter` and `ShardQuestions`, the last stopped with `forwarded`.
-           - `fintan/test/api_node.h` makes the `Scatter` for the API's tests.
-           - With it: `LLMS.yaml`, `README.md`'s Status and `docs/`, which describe what
-             `fintand` does.
-     3. The interop gate with the official clients, by hand.
+     2. The server part is done (COMPLETED, parts 2a to 2d): the API searches a large index
+        over the nodes. Not tried: two real `fintand` processes searching one index together.
+     3. Next: the interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
@@ -67,6 +42,9 @@ Waiting:
   store is single-threaded.
 - Each test in `server_http_api_test.cpp` that makes a `Wire` takes 5 s once, whatever it asks.
   Not looked into; it may be the server's stop, so `fintand`'s own stop is to be timed too.
+- A refresh waits up to 30 s (`refresh_wait_ms`) and a forwarded write up to 45 s, while an HTTP
+  connection closes after 30 s idle (`HttpApiOptions::idle`): from reading the code, such an
+  answer may be lost. Not tried; a long `_msearch` is open to the same.
 - The pins move to Dagda 0.8.6 and Dannan 0.15.0 or later together (four pins, CLAUDE.md).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
@@ -121,6 +99,8 @@ Owed to siblings (their trees, not edited from here):
     sending them together would mostly use up their deadlines in its queue.
   - A question between nodes has no no-progress deadline, only its round's: a node searching
     sends nothing meanwhile, and would otherwise be cut off while at work.
+  - The rounds' deadline is 20 s, not 30: Dannan closes an HTTP connection that stands idle for
+    30 s, so a search that used all of 30 would lose its partial answer with the connection.
   - A search several of whose indexes fail gives the first error by index name, so the same
     failure answers alike whichever node was slower.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two

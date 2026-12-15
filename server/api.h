@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -20,6 +21,7 @@
 #include "dannan/http/server.h"
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
+#include "fintan/query/search.h"
 #include "server/access.h"
 #include "server/api_request.h"
 #include "server/cat.h"
@@ -28,6 +30,7 @@
 #include "server/index_mappings.h"
 #include "server/owners.h"
 #include "server/roles.h"
+#include "server/scatter.h"
 
 // fintand's Elasticsearch API, its index, document and search APIs (design 9, steps 9c and 10), apart from HTTP: a request is its
 // method, its path's segments decoded, its query and its body, and it is answered through `respond`, once, in
@@ -52,6 +55,11 @@
 // index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
 // outright is checked by itself. Each index reads the body under its own mapping, and an index that refuses it fails the
 // whole search. The answers are merged by server/merge.h.
+//
+// A large index's shards are searched over the cluster's nodes (server/scatter.h), so a search may be answered after
+// handle() returns. A request's indexes are all asked at once, and an _msearch's searches one after another. Shards that
+// did not answer are named in "_shards", unless allow_partial_search_results=false, which makes them a 503. Of several
+// indexes' errors, the first by name is given.
 //
 // _cluster/health and _cat tell any caller of the indexes it may see. An index is green, or red when its store does not
 // answer or what is kept of it cannot be read; never yellow, as Dagda keeps the copies. A health request that waits (for a
@@ -80,13 +88,14 @@ class Api {
 
   // `highlighters` names the engines a search may highlight with; each outlives the API, as `wall` does, which _cat's
   // times are told by.
-  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Highlighters highlighters, NewId new_id,
-      const dannan::contract::WallClock& wall, ApiOptions options = {})
+  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Scatter& scatter, Highlighters highlighters,
+      NewId new_id, const dannan::contract::WallClock& wall, ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
         _roles(roles),
         _owners(owners),
+        _scatter(scatter),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
         _wall(wall),
@@ -134,6 +143,28 @@ class Api {
     // Whether it is one index, named outright: its hits' "sort" then ends with their id alone.
     bool one() const;
   };
+
+  // What a search's URL asks beside its body.
+  struct SearchOptions {
+    bool typed_keys = false;
+    bool total_as_int = false;
+    bool partial = true;  // answered without the shards that failed, not refused
+  };
+
+  struct Question {
+    std::string index;
+    query::Request request;
+  };
+
+  // Every index's answer, in the questions' order.
+  struct Answers {
+    std::vector<query::Results> results;
+    std::size_t shards = 0;
+    json::array failures;  // as "_shards" gives them
+  };
+
+  // An _msearch under way.
+  struct Msearch;
 
   // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
   struct Seen {
@@ -190,10 +221,15 @@ class Api {
   std::optional<ApiReply> health(const HealthAsk& ask, bool last);
   bool cat_request(const ApiRequest& request, const Respond& respond);
   std::vector<std::vector<CatCell>> cat_rows(const ApiRequest& request, std::string_view kind, std::string_view names);
-  // One search or count over the target's indexes. Throws as handle() catches.
-  json::object search(const Access& access, const Target& target, const json::value& body, bool typed_keys, bool total_as_int);
-  json::object count(const Access& access, const Target& target, const json::value& body);
+  // One search or count over the target's indexes, answered through `respond`, errors found while searching included.
+  // Throws, as handle() catches and before anything is asked, for what the names, the access or the body refuse.
+  void search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond);
+  void count(const Access& access, const Target& target, const json::value& body, const Respond& respond);
+  // Searches every index at once, then answers with what `reply` makes of it, or throws.
+  void ask(std::vector<Question> questions, std::function<ApiReply(Answers)> reply, const Respond& respond);
   void msearch(const ApiRequest& request, const Target& default_target, const Respond& respond);
+  // Goes on with its searches until one is not answered at once, or all are.
+  void go_on(const std::shared_ptr<Msearch>& run);
 
   // Claims and clears the name, creates the index and keeps its mapping. Throws Refusal-shaped errors (api.cpp).
   void create_index(const std::string& name, const Mapping& mapping, std::size_t shards);
@@ -213,6 +249,7 @@ class Api {
   IndexMappings& _mappings;
   Roles& _roles;
   Owners& _owners;
+  Scatter& _scatter;
   Highlighters _highlighters;
   NewId _new_id;
   const dannan::contract::WallClock& _wall;

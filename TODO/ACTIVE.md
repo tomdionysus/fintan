@@ -38,8 +38,12 @@ Next, in order, each part red then green:
            bulks of 1,000 and 2,000): `HttpApiOptions::idle` runs while the API is at work.
         b. **A bulk is slow**: 30 to 50 ms a document, by one `_bulk` of 10 to 200 to a
            one-shard index, so about 600 to 1,000 documents is the most one request can hold
-           before (a). Cause not found; all three processes were at 70 to 100% of a core.
-           Read how `Api::bulk` writes: whether one after another, and what each waits for.
+           before (a). `Api::bulk` (`server/api.cpp`) writes its documents one after another, each
+           waiting for the store, on the node's one worker: by that reading it also holds up
+           the node's searches meanwhile. Why one write takes 30 ms or more is not found; all
+           three processes were at 70 to 100% of a core.
+           A stop waits for it too: told to stop while two abandoned bulks ran, node 1 gave up
+           its drain at 30 s and was still up 60 s after the signal (gone by 80 s).
         c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate's `count` and `search_after` steps failed only for the bulk's missing

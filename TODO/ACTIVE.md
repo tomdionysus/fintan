@@ -26,6 +26,14 @@ Next, in order, each part red then green:
      search of some shards by given sums, with the merge, each compared with one whole search;
      then the messages, their codec and the deadline in `server/`; then the interop gate with
      the official clients, by hand.
+     For the library part, from reading `fintan/segment/searcher.cpp`: only Term, Match, Phrase
+     and PhrasePrefix take statistics, through `Statistics::field`, `frequency` and `expand`, and
+     which terms they take follows from the query and the field's definition, so gathering walks
+     the query and runs no search. A prefix's answer from a shard must carry each term's
+     frequency and whether a live document there holds it, up to the shard's own `most`th live
+     term: a term live in one shard may be held only by deleted documents in another, whose
+     frequency still counts. `Run` then takes its statistics from the parts or from the sums.
+     Aggregations merge as `Counts`, before `finish` cuts a terms aggregation to size.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON

@@ -437,8 +437,6 @@ TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
   EXPECT_EQ(text(responses[2].at("error"), "type"), "parsing_exception");
 
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/absent/_search")), "index_not_found_exception");
-  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m,n/_search")), "illegal_argument_exception");
-  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_search")), "illegal_argument_exception");
   // A hit's highlight, from its stored source; an engine not built is refused, hits or none.
   const auto lit =
       call(a.api, Verb::post, "/m/_search", R"({"query": {"match": {"title": "lazy"}}, "_source": false, "highlight": {"fields": {"title": {}}}})");

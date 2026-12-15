@@ -19,13 +19,8 @@ over HTTP or TLS.
 Next, in order, each part red then green:
 1. Step 11, through the server (design 9.4), in parts:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
-   - 11b, next: searches over several indexes, lists and patterns, `_all` and no index at
-     all. They are refused today in `check_one_index`, in `route` (`/_search` and `/_count`
-     with no index) and in the `_msearch` header (`server/api.cpp`). The design is settled (9.4); no code
-     or test exists yet. `search_index` and `count_index` take a list of indexes, and
-     `search_reply` (`server/search.h`) takes each hit's index. The hits' comparison to copy
-     is the one at the end of `fintan/segment/searcher.cpp`;
-   - 11c, cluster health and the common `_cat` endpoints;
+   - 11b, searches over several indexes, is done (COMPLETED);
+   - 11c, next: cluster health and the common `_cat` endpoints;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
@@ -68,6 +63,13 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **What a search over several indexes refuses** (this session, 2026-12-15; Tom has not
+  ruled on it; design 9.4): `ignore_unavailable` does not hide a 403, or a missing index
+  would be told apart from a forbidden one. Numbers against terms in one sort or aggregation
+  are refused by the mappings, not by the hits found, so every page answers alike. An index
+  whose mapping refuses the body fails the whole search, where Elasticsearch answers in part.
+  A request that finds no index still reads its body, so a malformed one is always refused.
+  A name no index could have is a 400, `invalid_index_name_exception`, as on creation.
 - **Forwarding writes** (this session, 2026-12-15; Tom has not ruled on it; design 9.4): the
   whole request goes to the owner, not the store's call, because the owner must also grow the
   mapping, check conditions and wait for the refresh, and all of that is already one call

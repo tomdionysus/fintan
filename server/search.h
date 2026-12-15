@@ -72,6 +72,7 @@ struct SourceFilter {
 
 struct Search {
   query::Request request;
+  std::vector<std::string> sort_types;   // each sort key's field's Elasticsearch type; empty for the score or an unmapped field
   std::vector<AggregationShape> shapes;  // one for each of request.aggregations, in its order
   SourceFilter source;
   std::vector<HighlightField> highlights;  // the fields each hit highlights
@@ -84,16 +85,39 @@ struct Search {
 query::Query parse_query(const dannan::json::value& query, const Mapping& mapping);
 
 // A search body; a null body is every document, best first, ten at a time. search_after takes the values a hit's
-// "sort" gives: its value for each sort key, then its id. Throws EsError as above.
-Search parse_search(const dannan::json::value& body, const Mapping& mapping);
+// "sort" gives: its value for each sort key, then its id. With `member`, this index's name, the search is over a list or
+// pattern of indexes: a hit's "sort" then ends with its index and its id, and search_after is made this index's own
+// cursor, as the order across indexes is the sort, the index's name, then the id. Throws EsError as above.
+Search parse_search(const dannan::json::value& body, const Mapping& mapping, std::optional<std::string_view> member = std::nullopt);
+
+// One index's part in a search: the body read under its mapping, and what it found.
+struct SearchedIndex {
+  std::string index;
+  Search search;
+  query::Results results;
+};
+
+struct FoundHit {
+  std::size_t part = 0;  // which of the searched indexes holds it
+  query::Hit hit;
+};
+
+// What a search found over all its indexes (server/merge.h makes one).
+struct Found {
+  std::size_t total = 0;
+  std::vector<FoundHit> hits;                          // the window asked for
+  std::vector<query::AggregationResult> aggregations;  // in the request's order
+  std::vector<AggregationShape> shapes;                // one for each
+};
 
 // A hit's stored document; none when it has gone since the search, and the hit is then left out.
-using Fetch = std::function<std::optional<Stored>(std::string_view id)>;
+using Fetch = std::function<std::optional<Stored>(std::string_view index, std::string_view id)>;
 
 struct ReplyOptions {
-  std::size_t shards = 1;     // the index's shards, all of which answered
-  bool typed_keys = false;    // each aggregation named "{type}#{name}", as the Java client asks
-  bool total_as_int = false;  // hits.total a bare number (rest_total_hits_as_int)
+  std::size_t shards = 1;      // every index's shards, all of which answered
+  bool index_in_sort = false;  // a hit's "sort" ends with its index and id, not its id alone: parse_search's `member`
+  bool typed_keys = false;     // each aggregation named "{type}#{name}", as the Java client asks
+  bool total_as_int = false;   // hits.total a bare number (rest_total_hits_as_int)
 };
 
 // The search's answer in Elasticsearch's shape. took is 0: fintand does not time a search yet. Hits are given with
@@ -103,9 +127,9 @@ struct ReplyOptions {
 // given as strings (format_date), and a boolean's keys as 1 or 0 with "true" or "false". A hit's "highlight" gives each
 // field its engine found fragments for, from the whole source, whatever _source leaves out. Throws EsError
 // (illegal_argument_exception) for a highlighter type not among `highlighters`, hits or none, and for a value past
-// kMaxAnalyzedOffset.
-dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch,
-                                  const Highlighters& highlighters, const ReplyOptions& options);
+// kMaxAnalyzedOffset. `parts` is never empty: a search that finds no index is given one with no name and no results.
+dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const Found& found, const Fetch& fetch, const Highlighters& highlighters,
+                                  const ReplyOptions& options);
 
 // The source less what the filter leaves out: a field is kept when an include pattern matches its dotted path or an
 // enclosing object's, and no exclude pattern matches it; an object partly included keeps what its fields keep.

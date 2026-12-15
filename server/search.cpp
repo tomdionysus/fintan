@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "fintan/analysis/analyser.h"
+#include "fintan/schema/document.h"
 #include "fintan/unicode/utf8.h"
 
 namespace fintan::server {
@@ -1704,7 +1705,7 @@ std::vector<HighlightField> highlights_of(const json::value& value, const query:
 
 query::Query parse_query(const dannan::json::value& query, const Mapping& mapping) { return QueryReader(mapping).read(query); }
 
-Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
+Search parse_search(const dannan::json::value& body, const Mapping& mapping, std::optional<std::string_view> member) {
   Search out;
   out.request.query = query::Query{query::MatchAll{}};
   if (body.is_null()) return out;
@@ -1753,6 +1754,10 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
     }
   }
   if (highlight != nullptr) out.highlights = highlights_of(*highlight, out.request.query, mapping);
+  for (const auto& key : out.request.sort) {
+    const auto* mapped = key.field.empty() ? nullptr : field_in(mapping, key.field);
+    out.sort_types.push_back(mapped != nullptr ? mapped->type : "");
+  }
   const auto window = out.request.from + out.request.size;
   if (out.request.from > query::kMaxResultWindow || out.request.size > query::kMaxResultWindow || window > query::kMaxResultWindow)
     throw unsupported("Result window is too large, from + size must be less than or equal to: [" + std::to_string(query::kMaxResultWindow) + "] but was [" +
@@ -1760,13 +1765,22 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
   if (after != nullptr) {
     if (!out.sorted) throw unsupported("search_after needs a sort: fintand's hits give their sort values, then their id, only when sorted");
     if (out.request.from != 0) throw unsupported("[from] parameter must be set to 0 when [search_after] is used");
-    if (!after->is_array() || after->as_array().size() != out.request.sort.size() + 1 || !after->as_array().back().is_string())
-      throw unsupported("search_after takes " + std::to_string(out.request.sort.size() + 1) +
-                        " values: a hit's value for each sort key, then its id, as fintand's hits give them in \"sort\"");
+    const auto keys = out.request.sort.size();
+    const std::size_t last = member ? 2 : 1;
+    if (!after->is_array() || after->as_array().size() != keys + last || !after->as_array().back().is_string() || !after->as_array()[keys].is_string())
+      throw unsupported("search_after takes " + std::to_string(keys + last) + " values: a hit's value for each sort key, then its " +
+                        (member ? "index and id, as a search of a list or pattern of indexes" : "id, as a search of one index named outright") +
+                        " gives them in \"sort\"");
     query::Cursor cursor;
     const auto& values = after->as_array();
-    for (std::size_t at = 0; at + 1 < values.size(); ++at) cursor.values.push_back(cursor_value(values[at]));
+    for (std::size_t at = 0; at < keys; ++at) cursor.values.push_back(cursor_value(values[at]));
     cursor.id = std::string(values.back().as_string());
+    if (member) {
+      // Where the sort values tie, an index before the cursor's has been given whole and one after it not at all.
+      const std::string_view index = values[keys].as_string();
+      if (*member < index) cursor.id = std::string(schema::kMaxDocumentId + 1, '\xff');
+      if (*member > index) cursor.id.clear();
+    }
     out.request.search_after = std::move(cursor);
   }
   return out;
@@ -2008,16 +2022,21 @@ dannan::json::object filter_source(const dannan::json::object& source, const Sou
   return filter_object(source, "", filter.includes.empty(), filter);
 }
 
-dannan::json::object search_reply(std::string_view index, const Search& search, const query::Results& results, const Fetch& fetch,
-                                  const Highlighters& highlighters, const ReplyOptions& options) {
-  for (const auto& field : search.highlights) highlighter(highlighters, field.type, field.name);
+dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const Found& found, const Fetch& fetch, const Highlighters& highlighters,
+                                  const ReplyOptions& options) {
+  for (const auto& part : parts)
+    for (const auto& field : part.search.highlights) highlighter(highlighters, field.type, field.name);
+  // What the body asks is the same for every index, but for the fields its highlights name.
+  const auto& search = parts.front().search;
   const auto scored =
       !search.sorted || std::any_of(search.request.sort.begin(), search.request.sort.end(), [](const query::SortKey& key) { return key.field.empty(); });
   const auto filtered = !search.source.includes.empty() || !search.source.excludes.empty();
   json::array hits;
   std::optional<double> best;
-  for (const auto& hit : results.hits) {
-    const auto stored = fetch(hit.id);
+  for (const auto& [part, hit] : found.hits) {
+    const auto& index = parts[part].index;
+    const auto& highlights = parts[part].search.highlights;
+    const auto stored = fetch(index, hit.id);
     if (!stored) continue;
     json::object entry{{"_index", index}, {"_id", hit.id}};
     if (search.version) entry["_version"] = count_json(stored->version);
@@ -2027,15 +2046,16 @@ dannan::json::object search_reply(std::string_view index, const Search& search, 
     }
     entry["_score"] = scored ? json::value(hit.score) : json::value(nullptr);
     if (scored) best = std::max(best.value_or(hit.score), hit.score);
-    if (search.source.enabled || !search.highlights.empty()) {
+    if (search.source.enabled || !highlights.empty()) {
       if (auto source = json::parse(stored->source); source && source->is_object()) {
-        if (auto highlight = highlight_json(*source, search.highlights, highlighters); !highlight.empty()) entry["highlight"] = std::move(highlight);
+        if (auto highlight = highlight_json(*source, highlights, highlighters); !highlight.empty()) entry["highlight"] = std::move(highlight);
         if (search.source.enabled) entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
       }
     }
     if (search.sorted) {
       json::array sort;
       for (const auto& value : hit.sort) sort.push_back(sort_json(value));
+      if (options.index_in_sort) sort.push_back(json::value(index));
       sort.push_back(json::value(hit.id));
       entry["sort"] = std::move(sort);
     }
@@ -2045,15 +2065,15 @@ dannan::json::object search_reply(std::string_view index, const Search& search, 
   json::object out{{"took", 0},
                    {"timed_out", false},
                    {"_shards", json::object{{"total", shards}, {"successful", shards}, {"skipped", 0}, {"failed", 0}}},
-                   {"hits", json::object{{"total", options.total_as_int ? count_json(results.total)
-                                                                        : json::value(json::object{{"value", count_json(results.total)}, {"relation", "eq"}})},
+                   {"hits", json::object{{"total", options.total_as_int ? count_json(found.total)
+                                                                        : json::value(json::object{{"value", count_json(found.total)}, {"relation", "eq"}})},
                                          {"max_score", best ? json::value(*best) : json::value(nullptr)},
                                          {"hits", std::move(hits)}}}};
-  if (!search.shapes.empty()) {
+  if (!found.shapes.empty()) {
     json::object aggregations;
-    for (std::size_t at = 0; at < search.shapes.size() && at < results.aggregations.size(); ++at) {
-      const auto& result = results.aggregations[at];
-      auto [type, body] = aggregation_json(search.shapes[at], result);
+    for (std::size_t at = 0; at < found.shapes.size() && at < found.aggregations.size(); ++at) {
+      const auto& result = found.aggregations[at];
+      auto [type, body] = aggregation_json(found.shapes[at], result);
       aggregations[options.typed_keys ? type + "#" + result.name : result.name] = std::move(body);
     }
     out["aggregations"] = std::move(aggregations);

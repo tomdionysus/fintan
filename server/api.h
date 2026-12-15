@@ -45,6 +45,11 @@
 // change, an index's creation or drop, and a _refresh. A _bulk is split by owner and its items answered in their order.
 // A request sent here by another node is never sent on: if this one does not own the index either, it is answered 503.
 // An owner that does not answer is a 503 too, which says that the write may have been made.
+//
+// _search, _count and _msearch take a list of indexes, patterns, -name after a pattern to leave one out, _all, or no
+// index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
+// outright is checked by itself. Each index reads the body under its own mapping, and an index that refuses it fails the
+// whole search. The answers are merged by server/merge.h.
 
 namespace fintan::server {
 
@@ -109,6 +114,17 @@ class Api {
     std::optional<std::uint64_t> seq;
   };
 
+  // The indexes a search names, as written, and how names that find nothing are taken (Elasticsearch's defaults).
+  struct Target {
+    std::vector<std::string> names;   // none for every index
+    bool ignore_unavailable = false;  // a missing index named outright is left out, not a 404
+    bool allow_no_indices = true;     // a pattern that finds nothing is an empty answer, not a 404
+    bool expand = true;               // patterns find open indexes, which all of fintand's are (expand_wildcards)
+
+    // Whether it is one index, named outright: its hits' "sort" then ends with their id alone.
+    bool one() const;
+  };
+
   void route(const ApiRequest& request, const Respond& respond);
   bool security_request(const ApiRequest& request, const Respond& respond);
   bool index_request(const ApiRequest& request, const Respond& respond);
@@ -124,10 +140,14 @@ class Api {
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
   // Sends the request to the index's owner, to be answered from there; false when it is done here.
   bool forward(const ApiRequest& request, const std::string& index, const Respond& respond);
-  // One index's search or count, the body read under its mapping. Throws as handle() catches.
-  json::object search_index(const Access& access, const std::string& index, const json::value& body, bool typed_keys, bool total_as_int);
-  json::object count_index(const Access& access, const std::string& index, const json::value& body);
-  void msearch(const ApiRequest& request, const std::string& default_index, const Respond& respond);
+  // _search, _count or _msearch, `kind`, on the indexes the path names.
+  void search_request(const ApiRequest& request, std::string_view names, std::string_view kind, const Respond& respond);
+  // The target's indexes, by name. Throws for one the caller may not read, and for what finds nothing unless the target allows it.
+  std::vector<std::string> resolve(const Access& access, const Target& target);
+  // One search or count over the target's indexes. Throws as handle() catches.
+  json::object search(const Access& access, const Target& target, const json::value& body, bool typed_keys, bool total_as_int);
+  json::object count(const Access& access, const Target& target, const json::value& body);
+  void msearch(const ApiRequest& request, const Target& default_target, const Respond& respond);
 
   // Claims and clears the name, creates the index and keeps its mapping. Throws Refusal-shaped errors (api.cpp).
   void create_index(const std::string& name, const Mapping& mapping, std::size_t shards);

@@ -145,15 +145,15 @@ interfaces:
       _search with the common Query DSL, sorting and paging, highlighting and
       the main aggregations. Built so far, over plain HTTP
       or TLS 1.3 (an ECDSA or Ed25519 certificate): the root, the index APIs, the
-      document APIs, _bulk and refresh, and _search, _count and _msearch on
-      one index each (the Query DSL's common queries, sort, from and size,
+      document APIs, _bulk and refresh, and _search, _count and _msearch over
+      one index, a list, patterns, _all or none named (the Query DSL's common queries, sort, from and size,
       search_after, _source filtering, query_string, simple_query_string and
       the URL's q, and the terms, histogram, date_histogram and metric
       aggregations, and highlighting by the plain highlighter), and the
       _security/role routes, whose roles say what each caller may do once an
       authenticator plugin is configured. Any node takes any request: a write
-      goes to the node that owns its index. Other highlighters and searches
-      across indexes are planned.
+      goes to the node that owns its index. Other highlighters, cluster
+      health and the _cat APIs are planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]

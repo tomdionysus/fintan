@@ -38,12 +38,14 @@ add_executable(fintan_tests
   server_http_api_test.cpp
   server_index_mappings_test.cpp
   server_mapping_test.cpp
+  server_merge_test.cpp
   server_node_owners_dagda_test.cpp
   server_owner_leases_test.cpp
   server_plugin_authenticator_test.cpp
   server_roles_test.cpp
   server_search_test.cpp
   server_settings_test.cpp
+  server_several_indexes_test.cpp
   server_worker_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp

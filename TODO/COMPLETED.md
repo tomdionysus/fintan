@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11b, searches over several indexes
+
+- `_search`, `_count` and `_msearch` take a list, patterns, `-name` after a pattern, `_all` or
+  no index, with `ignore_unavailable`, `allow_no_indices` and `expand_wildcards` (design 9.4).
+  New: `server/merge`, the pure merge of each index's results; `parse_search` turns a cursor
+  across indexes into each index's own.
+- Gate: 365 of 365 on corvus-jupiter (2 disabled), 17 of them new. The red run, with the merge,
+  the cursor and the resolving stubbed, failed all 17. Aggregations over three indexes and an
+  empty one are compared with one index that holds every document.
+- Valgrind over the 17: no error and no leak.
+- The first green run failed 2 of the 17 on the tests' own expectations: an id's limit is 256
+  bytes, and `-log-a` is no index's name. The second now answers `invalid_index_name_exception`.
+- Not run: TSan, the install and package test, or the official clients.
+
 ## 2026-12-15: step 11a, forwarding writes to the owner
 
 - A write arriving at a node that does not own its index is answered by the owner (design 9.4):

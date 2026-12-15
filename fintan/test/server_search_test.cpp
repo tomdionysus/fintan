@@ -19,6 +19,7 @@
 #include "fintan/query/search.h"
 #include "server/highlight.h"
 #include "server/mapping.h"
+#include "server/merge.h"
 #include "server/plain_highlighter.h"
 #include "server/search.h"
 
@@ -368,10 +369,10 @@ TEST(ServerSearch, ReadsTheAggregationsAndTheSourceFilter) {
 }
 
 TEST(ServerSearch, AnswersInElasticsearchsShape) {
-  auto search = parse_search(parsed(R"({"sort": [{"count": "desc"}], "_source": {"excludes": ["secret", "user.pass*"]}, "seq_no_primary_term": true,
+  const auto search = parse_search(parsed(R"({"sort": [{"count": "desc"}], "_source": {"excludes": ["secret", "user.pass*"]}, "seq_no_primary_term": true,
     "aggs": {"tags": {"terms": {"field": "tag", "size": 1}}, "days": {"date_histogram": {"field": "at", "fixed_interval": "1d"}},
              "flags": {"terms": {"field": "flag"}}, "prices": {"stats": {"field": "price"}}, "none": {"max": {"field": "price"}}}})"),
-                             mapping());
+                                   mapping());
   query::Results results;
   results.total = 3;
   results.hits = {query::Hit{.id = "a", .score = 0, .sort = {query::SortValue{7.0}}}, query::Hit{.id = "gone", .score = 0, .sort = {query::SortValue{}}}};
@@ -380,12 +381,15 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
                           query::AggregationResult{.name = "flags", .value = std::vector<query::Bucket>{{std::string("true"), 3}}},
                           query::AggregationResult{.name = "prices", .value = query::Stats{.count = 2, .min = 1, .max = 2.5, .sum = 3.5, .avg = 1.75}},
                           query::AggregationResult{.name = "none", .value = query::Stats{}}};
-  const auto fetch = [](std::string_view id) -> std::optional<fintan::server::Stored> {
+  const auto fetch = [](std::string_view index, std::string_view id) -> std::optional<fintan::server::Stored> {
+    EXPECT_EQ(index, "idx");
     if (id != "a") return std::nullopt;
     return fintan::server::Stored{
         .source = R"({"title": "t", "secret": 1, "user": {"name": "n", "password": "p"}})", .seq_no = 4, .primary_term = 2, .version = 3};
   };
-  const auto reply = fintan::server::search_reply("idx", search, results, fetch, {}, {.shards = 2, .typed_keys = false, .total_as_int = false});
+  const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = search, .results = results}};
+  const auto found = fintan::server::merge_results(parts, 0, 10);
+  const auto reply = fintan::server::search_reply(parts, found, fetch, {}, {.shards = 2, .typed_keys = false, .total_as_int = false});
   EXPECT_EQ(json::value(reply), parsed(R"({
     "took": 0, "timed_out": false, "_shards": {"total": 2, "successful": 2, "skipped": 0, "failed": 0},
     "hits": {"total": {"value": 3, "relation": "eq"}, "max_score": null, "hits": [
@@ -399,7 +403,7 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
       "none": {"value": null}}})"));
 
   // typed_keys names each aggregation by its type, as the Java client asks; rest_total_hits_as_int gives the total bare.
-  const auto typed = fintan::server::search_reply("idx", search, results, fetch, {}, {.shards = 1, .typed_keys = true, .total_as_int = true});
+  const auto typed = fintan::server::search_reply(parts, found, fetch, {}, {.shards = 1, .typed_keys = true, .total_as_int = true});
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("sterms#tags"));
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("date_histogram#days"));
   EXPECT_TRUE(typed.at("aggregations").as_object().contains("lterms#flags"));
@@ -435,11 +439,12 @@ json::value highlighted(std::string_view body, std::string_view source) {
   query::Results results;
   results.total = 1;
   results.hits = {query::Hit{.id = "a", .score = 1, .sort = {}}};
-  const auto fetch = [&](std::string_view) -> std::optional<fintan::server::Stored> {
+  const auto fetch = [&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
     return fintan::server::Stored{.source = std::string(source), .seq_no = 0, .primary_term = 1, .version = 1};
   };
+  const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = parse_search(parsed(body), fields), .results = results}};
   const auto reply =
-      fintan::server::search_reply("idx", parse_search(parsed(body), fields), results, fetch, {.engines = {{"plain", &plain}}, .fallback = "plain"}, {});
+      fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 10), fetch, {.engines = {{"plain", &plain}}, .fallback = "plain"}, {});
   const auto& hit = reply.at("hits").at("hits").as_array().at(0).as_object();
   return hit.contains("highlight") ? hit.at("highlight") : json::value(nullptr);
 }

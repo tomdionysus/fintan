@@ -46,6 +46,33 @@ Next, in order, each part red then green:
         never fails, operator changes wrap the tree, `word~` alone is 2 edits. Empty
         query, or every word analysed away: match none. Then the URL's `q` (`df`,
         `default_operator`, `lenient`, `analyze_wildcard`), which replaces the body's query.
+        Refinements settled 2026-12-15 (supersede the above where they differ):
+        - Structure: in `server/search.cpp`, a lexer (Lucene's token kinds, longest match,
+          ties by declaration order; states default, Boost after `^` needing a NUMBER at
+          once, Range after `[`/`{` with TO, GOOP, QUOTED) then recursive descent as
+          QueryParser.jj; MultiTerm iff TERM TERM and the third token is not `: * ~ ^ AND
+          OR`. Queries are built as parsed (nullopt for Lucene's null). Per-field builder
+          `on_field(field, piece)`, over fields by `over_fields` (1 result bare, several
+          should msm=1, lenient failures skipped, only failures gives match none).
+        - Text field, unquoted: one position Match(field, text); several positions a Bool
+          of Match per position's word (should under OR, must under AND), in both parsers
+          (Elasticsearch's simple parser analyses with default_operator too: no refusal).
+          A MultiTerm on one field splices that Bool's clauses into the clause list, as
+          Lucene's addMultiTermClauses; over several fields it is one clause. So "quick
+          fox" on [title, tag] is should[bool(should[title:quick, title:fox]),
+          match(tag,quick fox)] msm=1: fix the drafted test to that.
+        - Prefix, wildcard and fuzzy fold on a folding text field (analyse_keyword); a
+          regexp is passed as given, never folded or refused. On number, date or boolean
+          fields they are refused, or skipped under lenient; unmapped fields pass.
+        - Range on text, keyword or boolean is refused even under lenient; on an unmapped
+          field match none. `>x` lower exclusive, `>=x` inclusive, `<x`, `<=x` likewise.
+        - `escape: true` escapes the whole text; allow_leading_wildcard false refuses a
+          leading `*`/`?` (query_shard_exception); `\uXXXX` escapes decode; a trailing `\`
+          is a syntax error. Simple parser: unclosed quote is ignored (parsing resumes after
+          it), `+`/`|` set the operator only when a tree exists, `-` counts until any other
+          character (whitespace too) resets it; simple takes no default_field.
+        - URL `q` (+ df, default_operator, lenient, analyze_wildcard) replaces the body's
+          query in `search_body` and `count_index`; replace `refuse_q`.
      b. Date ranges round up as Elasticsearch does: an inclusive upper bound or an
         exclusive lower one fills missing time with 23:59:59.999 (month and day with 1),
         for the DSL range and query_string alike.

@@ -23,7 +23,9 @@ Next, in order, each part red then green:
    - 11c, next: cluster health and the common `_cat` endpoints. The design is written (9.4); no
      code or test exists yet. The pieces: `server/cat.*` (the pure table), `nodes()` on
      `server/owners.h` and its adapter and fake, a text body in `ApiReply` and `Accept` in
-     `server/http_api.cpp`, and the routes and the health waits in `server/api.cpp`;
+     `server/http_api.cpp`, a wall clock for the API (`tools/fintand.cpp` and
+     `fintan/test/api_node.h` construct it), and the routes and the health waits in
+     `server/api.cpp`, where `resolve` checks read and these need sight (`require_sight`);
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real

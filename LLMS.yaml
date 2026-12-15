@@ -59,8 +59,8 @@ project:
       merging segments by a tiered policy within a budget, and segments of any size, stored
       as chunks within the store's object bound; a writer's lease passes on after its own
       short absence window.
-      The index service: indexes created, dropped, listed and searched in one register
-      space, and written on demand from the host's document source under a lease each,
+      The index service: indexes created, dropped, listed, their schemas grown, and
+      searched in one register space, and written on demand from the host's document source under a lease each,
       let go when idle; an index held in many shards by id hash, each with its own writer,
       searched as one, and a shard past its bound split in two behind it; each index's
       status (documents, segments, bytes, merges owed, each shard's cursor). Not yet:

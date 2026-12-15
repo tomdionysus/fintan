@@ -97,6 +97,11 @@ class ShardWriter {
   // flush does, having changed nothing.
   bool merge(std::int64_t now_ms);
 
+  // Takes the index's later schema (fintan/schema/schema.h, Schema::evolve): documents put from now on may hold its new
+  // fields, and the next commit names its version. Pending documents and standing segments, which lack the new fields,
+  // stay as they are. Throws std::invalid_argument for an earlier version, or fields not this schema's with others after.
+  void evolve(schema::Schema later);
+
   const Manifest& manifest() const { return _manifest; }
 
  private:

@@ -127,8 +127,8 @@ ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, s
   if (found.standing) {
     const Manifest& over = found.manifests[*found.standing];
     if (stands_over(over.lease, lease)) throw LostLease("a manifest under a later lease stands over this writer's");
-    if (over.schema_version != _schema.version())
-      throw std::invalid_argument("the shard's manifest is of schema version " + std::to_string(over.schema_version) + ", not " +
+    if (over.schema_version > _schema.version())  // an earlier one's segments lack only the later fields
+      throw std::invalid_argument("the shard's manifest is of schema version " + std::to_string(over.schema_version) + ", later than " +
                                   std::to_string(_schema.version()));
     _manifest = over;
   }
@@ -147,6 +147,16 @@ ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, s
     }
     _deleted.push_back(std::move(deleted));
   }
+}
+
+void ShardWriter::evolve(schema::Schema later) {
+  if (later.version() < _schema.version())
+    throw std::invalid_argument("schema version " + std::to_string(later.version()) + " is earlier than the writer's, " + std::to_string(_schema.version()));
+  const auto next = _schema.evolve(later.fields());  // throws for a field changed or missing
+  if (next.fields() != later.fields() || (later.version() == _schema.version() && next.version() != _schema.version()))
+    throw std::invalid_argument("schema version " + std::to_string(later.version()) + " does not follow the writer's, " + std::to_string(_schema.version()));
+  _schema = std::move(later);
+  _manifest.schema_version = _schema.version();
 }
 
 bool ShardWriter::put(const schema::Document& document, std::int64_t now_ms) {

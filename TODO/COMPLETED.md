@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9a, an index's schema grows
+
+- `Indexes::evolve(name, fields)`: the whole field list, as an Elasticsearch mapping update
+  gives it, through `Schema::evolve`; the record is committed with the next version under
+  the index's lease when a field is new, and no lease is taken when none is.
+- `ShardWriter::evolve(later)` takes a later schema while it writes; a writer opens over a
+  manifest of an earlier schema version (its segments lack only the new fields) and refuses
+  a later one. `Indexes`' writers, and a split's children, take the later schema at their
+  next tick instead of letting go.
+- Tests first, red against stubs (3 failed), then green: `ShardIndex.TakesALaterSchemaWhileItWrites`,
+  `Indexes.EvolvesAnIndexsSchema`, `IndexesWriting.AWriterTakesItsIndexsLaterSchema`.
+  Full suite on corvus-venus: 219 of 219 passed (2 disabled).
+- `docs/host-guide.md` and `LLMS.yaml` say so.
+
 ## 2026-12-14: step 8, part 8c, fintand's root
 
 - `tools/fintand.cpp` is the composition root: Dannan's node-program helper, the Dagda node

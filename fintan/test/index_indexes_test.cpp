@@ -39,6 +39,8 @@ using fintan::index::ShardName;
 using fintan::index::ShardReader;
 using fintan::index::ShardWriter;
 using fintan::schema::Document;
+using fintan::schema::Field;
+using fintan::schema::FieldType;
 using fintan::test::FakeCluster;
 using fintan::test::FakeNode;
 namespace query = fintan::query;
@@ -864,4 +866,61 @@ TEST(IndexesStatus, SaysWhenAMergeIsOwed) {
   EXPECT_EQ(status->segments, 1u);
   EXPECT_EQ(status->merges_owed, 0u);
   EXPECT_EQ(status->documents, 2u);
+}
+
+// A mapping update: the record's schema grows under the index's lease, an equal field list changes nothing, and a field
+// changed or missing is refused.
+TEST(Indexes, EvolvesAnIndexsSchema) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  auto fields = schema().fields();
+  EXPECT_FALSE(indexes.evolve("other", fields));
+
+  const auto commits = cluster.commits();
+  const auto same = indexes.evolve("mail", fields);
+  ASSERT_TRUE(same);
+  EXPECT_EQ(same->version(), 1u);
+  EXPECT_EQ(cluster.commits(), commits);
+
+  fields.push_back(Field{"label", FieldType::kKeyword, true, {}, false});
+  const auto later = indexes.evolve("mail", fields);
+  ASSERT_TRUE(later);
+  EXPECT_EQ(later->version(), 2u);
+  EXPECT_EQ(indexes.schema("mail"), later);
+  EXPECT_EQ(indexes.status("mail")->incarnation, 1u);
+
+  fields.pop_back();
+  EXPECT_THROW(indexes.evolve("mail", fields), std::invalid_argument);
+  EXPECT_THROW(indexes.evolve("Mail", fields), std::invalid_argument);
+  EXPECT_EQ(indexes.schema("mail"), later);
+}
+
+// The writer of an index whose schema grows takes the new fields at its next tick, without letting go.
+TEST(IndexesWriting, AWriterTakesItsIndexsLaterSchema) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, source);
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  source.put("mail", "a");
+  indexes.changed("mail");
+  indexes.tick(0);
+  ASSERT_EQ(indexes.writers(), 1u);
+
+  auto fields = schema().fields();
+  fields.push_back(Field{"label", FieldType::kKeyword, true, {}, false});
+  ASSERT_TRUE(indexes.evolve("mail", fields));
+  source.put("mail", "b", 1, "label");
+  indexes.changed("mail");
+  const auto report = indexes.tick(500);
+  EXPECT_TRUE(report.refused.empty());
+  EXPECT_EQ(indexes.writers(), 1u);
+  indexes.tick(1500);
+  EXPECT_EQ(sole(indexes.committed("mail")), "2");
+  query::Request request = everything();
+  request.query.node = query::Exists{"label"};
+  EXPECT_EQ(ids_of(indexes.search("mail", request)), (std::vector<std::string>{"b"}));
 }

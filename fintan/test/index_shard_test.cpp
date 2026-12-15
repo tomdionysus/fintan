@@ -30,6 +30,7 @@ using fintan::index::ShardName;
 using fintan::index::ShardReader;
 using fintan::index::ShardWriter;
 using fintan::index::WriterLease;
+using fintan::schema::Document;
 using fintan::test::FakeCluster;
 using fintan::test::FakeNode;
 namespace query = fintan::query;
@@ -292,4 +293,48 @@ TEST(ShardIndex, AnEmptyShardAnswersNothing) {
   query::Request request;
   request.query = {query::Exists{"tag"}};
   EXPECT_EQ(reader.search(request).total, 0u);
+}
+
+// An index's schema grows (an Elasticsearch mapping update): the writer takes the later schema while it runs, writing
+// the new field from then on beside segments that lack it, and a successor opens under it over the earlier manifest.
+TEST(ShardIndex, TakesALaterSchemaWhileItWrites) {
+  FakeCluster cluster;
+  FakeNode node(cluster, "n1");
+  const auto lease = node.acquire(kLease);
+  ASSERT_TRUE(lease);
+  auto writer = writer_on(node, *lease);
+  writer.put(Document{"a", 1, {{"body", std::string("red fox")}}}, 0);
+  writer.flush("1");
+
+  auto fields = schema().fields();
+  fields.push_back(Field{"label", FieldType::kKeyword, true, {}, false});
+  const auto later = schema().evolve(fields);
+  ASSERT_EQ(later.version(), 2u);
+  const Document labelled{"b", 1, {{"label", std::string("urgent")}}};
+  EXPECT_THROW(writer.put(labelled, 0), std::invalid_argument);
+  writer.evolve(later);
+  EXPECT_EQ(writer.manifest().schema_version, 2u);
+  EXPECT_TRUE(writer.put(labelled, 0));
+  writer.flush("2");
+
+  ShardReader reader(node, node, kShard);
+  reader.refresh();
+  query::Request request;
+  request.query = {query::Exists{"label"}};
+  EXPECT_EQ(reader.search(request).total, 1u);
+  request.query = {query::Exists{"body"}};
+  EXPECT_EQ(reader.search(request).total, 1u);
+
+  // Neither an earlier schema nor one that changes a field is taken.
+  EXPECT_THROW(writer.evolve(schema()), std::invalid_argument);
+  auto changed = fields;
+  changed.front().type = FieldType::kKeyword;
+  EXPECT_THROW(writer.evolve(Schema(changed, 3)), std::invalid_argument);
+
+  // A successor opens under the later schema over the manifest, and not under the earlier one.
+  const auto successor = cluster.take_over(kLease, "n2");
+  FakeNode second(cluster, "n2");
+  EXPECT_THROW(ShardWriter(second, second, second, kLease, successor, schema(), kShard, {}), std::invalid_argument);
+  ShardWriter next(second, second, second, kLease, successor, later, kShard, {});
+  EXPECT_EQ(next.manifest().cursor, "2");
 }

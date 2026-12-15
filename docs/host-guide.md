@@ -140,8 +140,12 @@ indexes.create("mailbox-42", schema, 1);  // shards: 1 to 1024
   node holds it.
 - `list` and `schema(name)` answer this node's view.
 - A schema only grows: `Schema::evolve` gives the next version with fields added, and a
-  segment written before simply lacks them. Changing or removing a field is a new index
-  and a switch.
+  segment written before simply lacks them. `indexes.evolve(name, fields)` takes the whole
+  field list, as an Elasticsearch mapping update gives it, and commits the next version
+  under the index's lease when a field is new (none when nothing is; it answers the schema
+  that stands). The index's writers take it at their next tick, so a host evolves before
+  it hands over documents holding the new fields. Changing or removing a field is refused
+  (`std::invalid_argument`): that is a new index and a switch.
 - An index past `IndexesBounds::split_documents` live documents in a shard (1,000,000)
   splits that shard in two by rebuilding both halves from the source's empty cursor; the
   host sees nothing but the extra pulls.

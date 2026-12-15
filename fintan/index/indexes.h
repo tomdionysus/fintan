@@ -125,6 +125,12 @@ class Indexes {
   // leaving its tombstone; false when this node sees no such index. Throws as create does.
   bool drop(std::string_view name);
 
+  // Grows the index's schema to this whole field list, as an Elasticsearch mapping update gives it (Schema::evolve):
+  // the record is committed with the next version, under the index's lease, unless no field is new. Answers the schema
+  // that stands after; none, changing nothing, when this node sees no such index. Its writers take the later schema at
+  // their next tick. Throws std::invalid_argument for a field changed or missing, or as create does.
+  std::optional<schema::Schema> evolve(std::string_view name, const std::vector<schema::Field>& fields);
+
   // The indexes this node sees, by name.
   std::vector<std::string> list();
 
@@ -150,9 +156,9 @@ class Indexes {
 
   // Opens writers for the indexes changed, pulls, flushes, merges, splits shards past split_documents, and lets idle
   // writers go; `now_ms` is the host's clock. A writer whose lease is lost, or whose index's record changes (dropped, or
-  // created again), is let go. A split's two children are written beside their parent, each from the source's first
-  // change, and replace it in the record, under the index's lease, once both are caught up in one tick; a split whose
-  // lease is lost is let go, and the parent's next writer removes it and splits again.
+  // created again), is let go; one whose index's schema grew takes the later schema. A split's two children are written beside their parent, each from the
+  // source's first change, and replace it in the record, under the index's lease, once both are caught up in one tick; a split whose lease is lost is let go,
+  // and the parent's next writer removes it and splits again.
   TickReport tick(std::int64_t now_ms);
 
   // The indexes held open for search.
@@ -206,8 +212,9 @@ class Indexes {
   // One tick of one writer; answers whether to keep it.
   bool tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report);
   void let_go(const WriterKey& key, Writing& writing);
-  // Whether the index's record is still the writer's: the same incarnation, holding its shard's range.
-  bool still_writes(const std::string& name, const Writing& writing);
+  // Whether the index's record is still the writer's: the same incarnation, holding its shard's range. A record that
+  // changed otherwise (a split, a later schema) becomes the writer's, its writers taking a later schema.
+  bool still_writes(const std::string& name, Writing& writing);
   // A split's work after its parent's own, each tick: removing a split of the shard left by an earlier writer, starting
   // one when the shard is past split_documents, pulling the children, and switching the record to them once both are
   // caught up in one tick. Answers whether the parent stays (not once switched).

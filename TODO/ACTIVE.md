@@ -33,11 +33,8 @@ Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft
 - Compaction waits for Dagda 0.9.0 (Decisions).
 
 Step 9, the document and index APIs (design 9), next, in parts, each red then green:
-- 9a, the library: `Indexes` cannot change an index's schema (its public calls: create,
-  drop, list, schema, search, committed, status, changed, tick). Add one, say
-  `Indexes::evolve(name, fields)` over `Schema::evolve`, committing the new record under
-  the index's lease, for `PUT _mapping` and dynamic mapping. A library change: update
-  `docs/host-guide.md` and `LLMS.yaml` if its interfaces list calls.
+- Done (COMPLETED), 9a: `Indexes::evolve(name, fields)`, a mapping update; writers take a
+  later schema at their next tick (`ShardWriter::evolve`).
 - 9b, `server/mapping.h`: Elasticsearch mappings JSON to and from `schema::Field`s
   (text, keyword, the numbers to kNumber, date to kTime, the analysers `standard`,
   `simple`, `whitespace`, `keyword` and the language ones to `AnalyserOptions`; object

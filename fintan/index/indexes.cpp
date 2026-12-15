@@ -145,6 +145,25 @@ bool Indexes::drop(std::string_view name) {
   return dropped;
 }
 
+std::optional<schema::Schema> Indexes::evolve(std::string_view name, const std::vector<schema::Field>& fields) {
+  // Checked first without the lease: a mapping that adds nothing, the common case, takes no lease.
+  const auto seen = schema(name);
+  if (!seen) return std::nullopt;
+  if (auto same = seen->evolve(fields); same.version() == seen->version()) return same;
+  std::optional<schema::Schema> standing;
+  change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
+    const auto bytes = _registers.read(record_key(name));
+    if (!bytes) return std::nullopt;
+    auto latest = decode_record(*bytes);
+    auto next = latest.schema.evolve(fields);
+    standing = next;
+    if (next.version() == latest.schema.version()) return std::nullopt;
+    latest.schema = std::move(next);
+    return std::vector<store::RegisterOp>{store::RegisterOp::put(record_key(name), encode_record(latest), {})};
+  });
+  return standing;
+}
+
 std::vector<std::string> Indexes::list() {
   std::vector<std::string> names;
   for (const auto& [key, value] : _registers.list(kRecordPrefix)) names.push_back(key.substr(kRecordPrefix.size()));
@@ -405,14 +424,25 @@ bool Indexes::tick_split(const WriterKey& key, Writing& writing, std::int64_t no
   return false;
 }
 
-bool Indexes::still_writes(const std::string& name, const Writing& writing) {
+bool Indexes::still_writes(const std::string& name, Writing& writing) {
   const auto bytes = record(name);
   if (!bytes) return false;
   if (*bytes == writing.record) return true;
   try {
     const auto now = decode_record(*bytes);
-    return now.incarnation == writing.incarnation && std::find(now.shards.begin(), now.shards.end(), writing.range) != now.shards.end();
+    if (now.incarnation != writing.incarnation || std::find(now.shards.begin(), now.shards.end(), writing.range) == now.shards.end()) return false;
+    if (now.schema.version() > writing.writer.manifest().schema_version) {  // a mapping update
+      writing.writer.evolve(now.schema);
+      if (writing.splitting) {
+        writing.splitting->low.writer.evolve(now.schema);
+        writing.splitting->high.writer.evolve(now.schema);
+      }
+    }
+    writing.record = *bytes;
+    return true;
   } catch (const segment::FormatError&) {
+    return false;
+  } catch (const std::invalid_argument&) {  // a record whose schema does not follow the writer's
     return false;
   }
 }

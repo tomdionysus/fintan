@@ -21,7 +21,10 @@ Next, in order, each part red then green:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, next: searches over several indexes, lists and patterns, `_all` and no index at
      all. They are refused today in `check_one_index`, in `route` (`/_search` and `/_count`
-     with no index) and in the `_msearch` header (`server/api.cpp`);
+     with no index) and in the `_msearch` header (`server/api.cpp`). The design is settled (9.4); no code
+     or test exists yet. `search_index` and `count_index` take a list of indexes, and
+     `search_reply` (`server/search.h`) takes each hit's index. The hits' comparison to copy
+     is the one at the end of `fintan/segment/searcher.cpp`;
    - 11c, cluster health and the common `_cat` endpoints;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
@@ -77,6 +80,11 @@ Owed to siblings (their trees, not edited from here):
   and already holds every document. The body travels as it came, not inside the JSON, so a
   large `_bulk` is neither escaped nor parsed twice. The message type is 1024, clear of
   Dagda's (515 to 798 in 0.8.5); the ranges Lugh, Lir and Macha use were not looked up.
+- **Several indexes are merged in the server, ordered by index before id** (this session,
+  2026-12-15; Tom has not ruled on it; design 9.4): each index has its own mapping, so one body
+  can mean different queries, and the library need know nothing of it. Ids are unique only
+  within an index, so a cursor ending in the id alone would skip a document; with the index
+  first, each index's cursor can be written exactly with the library's own.
 - **A request of several owners answers in part** (this session, 2026-12-15; Tom has not ruled
   on it; design 9.4): when one owner is silent, its `_bulk` items alone carry the 503 and its
   shards alone count as failed in `/_refresh`, as Elasticsearch does, because the other

@@ -2,6 +2,27 @@
 
 The record, newest first.
 
+## 2026-12-15: step 9, part 9d, TLS for the API
+
+- One listener, plain or TLS, its settings Dannan's shared listener settings under "http":
+  `http.listen.address` (default 127.0.0.1; any address but loopback refused until an
+  authenticator comes), `http.listen.port` (9200), `http.tls.certificate` and
+  `http.tls.key` (TLS when both are given; `http.tls.ca` refused, client certificates not
+  asked for). They replace 9c's `http.host` and `http.port`.
+- `server::http_listener(address, port, certificates)`: the listener's config, ALPN
+  http/1.1 over TLS.
+- The root reads the certificate with the settings, so one that cannot be served (RSA, a
+  key not the leaf's) stops the start with exit 2 before any node is built, and reads it
+  again on SIGHUP, keeping the one before when that fails.
+- Tests: `ServerHttpApi.ServesOverTlsGivenACertificate` (a P-256 certificate the test makes,
+  a Beast TLS stream over a loopback socket, verified), `ServerHttpApi.AnRsaCertificateIsRefused`,
+  `ServerSettings.TheApiIsServedOnLoopbackOnly` and `TheApiIsServedOverTlsGivenACertificateAndItsKey`;
+  written before the code but first built with it, so not seen red. Full suite 249 of 249
+  on corvus-venus. Smoke test of `fintand` there: served over HTTPS (curl verifying the
+  certificate), plain HTTP refused on that port, SIGHUP reloaded the certificate, a clean
+  stop; an RSA certificate exits 2 naming it. The certificate's move into the settings
+  step was rebuilt and smoke-tested, the suite not run again (the change is in the root only).
+
 ## 2026-12-15: step 9, part 9c(3), the Elasticsearch API over HTTP
 
 - `server/http_api.h`, `HttpApi`: `/` and `/{path...}` for GET, HEAD, PUT, POST and DELETE

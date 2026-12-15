@@ -16,9 +16,10 @@
 // owners' leases in the scope "fintand". Every call to them runs on one thread of fintand's own, the worker, one at a
 // time, as the library asks (docs/host-guide.md) and as Dagda's blocking forms need (no io thread); the tick runs there
 // every index.tick_ms. A document's source is read under its index's mapping as it stands (server/index_mappings.h), kept
-// in fintand.documents beside the documents. The Elasticsearch API (server/api.h) is served over plain HTTP on
-// http.host:http.port, loopback only (server/http_api.h): the HTTP server runs on the helper's io context and hands each
-// request to the worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the
+// in fintand.documents beside the documents. The Elasticsearch API (server/api.h) is served on http.listen.address and
+// http.listen.port, loopback only until an authenticator comes, over TLS when http.tls.certificate and http.tls.key are
+// given (their files read again on SIGHUP) and plain HTTP otherwise (server/http_api.h): the HTTP server runs on the
+// helper's io context and hands each request to the worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the
 // system's CSPRNG.
 
 #include <boost/asio/executor_work_guard.hpp>
@@ -44,6 +45,7 @@
 #include "dannan/encoding/base.h"
 #include "dannan/http/server.h"
 #include "dannan/identity/crypto.h"
+#include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
 #include "dannan/supervise/node_program.h"
 #include "fintan/index/indexes.h"
@@ -73,11 +75,21 @@ int main(int argc, char** argv) {
   server::ServerSettings settings;
   dagda::NodeOptions store_options;
   std::size_t extent_size = 0;
+  // The API's certificate, read with the settings, so one that cannot be served (RSA, or a key not the leaf's) stops
+  // the start as a setting does, before any node is built.
+  std::shared_ptr<dannan::listen::Certificates> certificates;
   spec.configure = [&](const dannan::config::Settings& read, dannan::NodeConfig& config) {
     server::require_node(read, config);
     settings = server::server_settings(read);
     store_options = server::store_options(read, config);
     extent_size = store_options.store.extent_size;
+    if (settings.http.tls) {
+      try {
+        certificates = std::make_shared<dannan::listen::Certificates>(*settings.http.tls);
+      } catch (const std::exception& failure) {
+        throw dannan::config::ConfigError(std::string("http.tls.certificate and http.tls.key cannot be served: ") + failure.what());
+      }
+    }
   };
   std::unique_ptr<dagda::Node> dagda_node;
   spec.prepare = [&](dannan::Node& built) { dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{}); };
@@ -117,6 +129,7 @@ int main(int argc, char** argv) {
       keep.reset();
       http_server.reset();
       listener.reset();
+      certificates.reset();
       http_api.reset();
       api.reset();
       indexes.reset();
@@ -187,7 +200,8 @@ int main(int argc, char** argv) {
     worker = std::thread([&] { work.run(); });
     log.info("the indexes are served from the spaces fintand.indexes and fintand.documents");
 
-    // The Elasticsearch API over plain HTTP, on the helper's io context; every request is handed to the worker.
+    // The Elasticsearch API on the helper's io context, over TLS when given its certificate; every request is handed to
+    // the worker.
     http_api = std::make_unique<server::HttpApi>(*api, [&](std::function<void()> job) { boost::asio::post(work, std::move(job)); });
     dannan::http::Router router;
     http_api->add_routes(router);
@@ -195,15 +209,23 @@ int main(int argc, char** argv) {
     http_options.default_headers.set(server::kProductHeader, server::kProduct);
     http_options.error_body = server::core_error;
     http_options.time = &steady_time;
-    dannan::listen::ListenerConfig listen;
-    listen.name = "http";
-    listen.host = settings.http_host;
-    listen.port = settings.http_port;
-    listener = std::make_unique<dannan::listen::StreamListener>(program.io(), std::move(listen), &steady_time);
+    if (certificates) {
+      program.on_reload([&, log] {
+        try {
+          certificates->reload();
+          log.info("the API's certificate was read again");
+        } catch (const std::exception& failure) {
+          log.error(std::string("the API's certificate could not be read again, the one before is kept: ") + failure.what());
+        }
+      });
+    }
+    listener = std::make_unique<dannan::listen::StreamListener>(program.io(), server::http_listener(settings.http.address, settings.http.port, certificates),
+                                                                &steady_time);
     http_server =
         std::make_unique<dannan::http::Server>(program.io().get_executor(), std::move(http_options), std::move(router), nullptr, program.logger("http"));
     http_server->serve(*listener);
-    log.info("the Elasticsearch API is served over HTTP on " + settings.http_host + ":" + std::to_string(listener->port()));
+    log.info(std::string("the Elasticsearch API is served over ") + (certificates ? "HTTPS" : "HTTP") + " on " + settings.http.address + ":" +
+             std::to_string(listener->port()));
   };
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), serve);
 }

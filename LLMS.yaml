@@ -143,9 +143,10 @@ interfaces:
     description: >-
       The Elasticsearch 8 REST API's core: index and document APIs, _bulk,
       _search with the common Query DSL, sorting and paging, highlighting and
-      the main aggregations. Built so far, over plain HTTP on loopback only:
-      the root, the index APIs, the document APIs, _bulk and refresh. Search,
-      TLS and authentication are planned.
+      the main aggregations. Built so far, on loopback only, over plain HTTP
+      or TLS (an ECDSA or Ed25519 certificate): the root, the index APIs, the
+      document APIs, _bulk and refresh. Search and authentication are
+      planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]

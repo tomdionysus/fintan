@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "dannan/http/server.h"
+#include "dannan/listen/certificates.h"
+#include "dannan/listen/listener.h"
 #include "server/api.h"
 
 // fintand's Elasticsearch API over HTTP (design 9, step 9c), the adapter between Dannan's HTTP server and Api: every
@@ -45,6 +47,10 @@ dannan::http::Response http_response(const ApiReply& reply, bool head);
 // The HTTP core's own answers (400, 404, 405, 408, 413, 431, 500, 503) in Elasticsearch's error shape, for
 // ServerOptions::error_body.
 dannan::http::Response core_error(dannan::http::Status status, const std::string& reason);
+
+// The listener the API is served on, named "http": its address and port, and TLS over `certificates` when given,
+// offering http/1.1 by ALPN. None: plain HTTP.
+dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates);
 
 // The header every answer carries, for ServerOptions::default_headers.
 inline constexpr std::string_view kProductHeader = "X-Elastic-Product";

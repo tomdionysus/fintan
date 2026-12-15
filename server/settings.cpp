@@ -44,10 +44,9 @@ void add_settings(config::Reader& reader) {
            setting("storage.data.reserve_free", Kind::value, "free bytes the DATA directory's filesystem keeps"),
            setting("index.tick_ms", Kind::value, "how often the indexes are pulled, flushed, merged and split, 10 to 10000; default 200"),
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
-           setting("http.host", Kind::value, "the address the Elasticsearch API listens on over HTTP, loopback only; default 127.0.0.1"),
-           setting("http.port", Kind::value, "the port the Elasticsearch API listens on over HTTP, 0 for any; default 9200"),
        })
     reader.settings.push_back(std::move(s));
+  dannan::supervise::add_listener_settings(reader, std::string(settings_prefix), "http", http_default_port);
 }
 
 config::Reader program_reader(const config::Environment& environment) {
@@ -69,11 +68,12 @@ ServerSettings server_settings(const config::Settings& settings) {
   ServerSettings out;
   if (const auto tick = settings.number("index.tick_ms", 10, 10000)) out.tick = std::chrono::milliseconds(*tick);
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
-  if (auto host = settings.text("http.host")) out.http_host = std::move(*host);
-  if (out.http_host != "127.0.0.1" && out.http_host != "::1" && out.http_host != "localhost")
-    throw config::ConfigError("http.host is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http_host +
-                              "\": plain HTTP is served to this machine only");
-  if (const auto port = settings.number("http.port", 0, 65535)) out.http_port = static_cast<std::uint16_t>(*port);
+  out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
+  if (out.http.address.empty()) out.http.address = "127.0.0.1";
+  if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost")
+    throw config::ConfigError("http.listen.address is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http.address +
+                              "\": with no authenticator the API is served to this machine only");
+  if (out.http.tls && !out.http.tls->client_ca.empty()) throw config::ConfigError("http.tls.ca is not used yet: client certificates are not asked for");
   return out;
 }
 

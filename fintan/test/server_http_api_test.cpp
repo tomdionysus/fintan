@@ -6,26 +6,37 @@
 //
 
 #include <gtest/gtest.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/ssl.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http.hpp>
 #include <chrono>
+#include <cstdio>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "dannan/http/server.h"
+#include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
+#include "dannan/test/fixtures/temp_dir.h"
 #include "fintan/test/api_node.h"
 #include "fintan/test/fake_store.h"
 #include "server/http_api.h"
 
 // fintand's Elasticsearch API over HTTP: Dannan's server with the adapter's routes, driven in memory through the
-// listener's injected connections, the worker's posts run on the test's io_context.
+// listener's injected connections, the worker's posts run on the test's io_context; over TLS, through a loopback
+// socket, with a certificate the test makes.
 
 using fintan::server::core_error;
 using fintan::server::HttpApi;
@@ -41,19 +52,35 @@ namespace {
 
 using Strings = std::vector<std::string>;
 
-dannan::listen::ListenerConfig loopback() {
-  dannan::listen::ListenerConfig config;
-  config.name = "api";
-  config.host = "127.0.0.1";
-  return config;
+// A self-signed certificate for localhost and its key, as PEM files in `directory`: ECDSA P-256, or RSA to be refused.
+dannan::listen::CertificatePaths certificate(const std::filesystem::path& directory, bool rsa) {
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(rsa ? EVP_RSA_gen(2048) : EVP_EC_gen("P-256"), EVP_PKEY_free);
+  std::unique_ptr<X509, decltype(&X509_free)> x509(X509_new(), X509_free);
+  X509_set_version(x509.get(), 2);
+  ASN1_INTEGER_set(X509_get_serialNumber(x509.get()), 1);
+  X509_gmtime_adj(X509_getm_notBefore(x509.get()), -60);
+  X509_gmtime_adj(X509_getm_notAfter(x509.get()), 3600);
+  X509_set_pubkey(x509.get(), key.get());
+  auto* name = X509_get_subject_name(x509.get());
+  X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0);
+  X509_set_issuer_name(x509.get(), name);
+  X509_sign(x509.get(), key.get(), EVP_sha256());
+  const dannan::listen::CertificatePaths paths{.chain = directory / "chain.pem", .key = directory / "key.pem", .client_ca = {}};
+  auto* chain = std::fopen(paths.chain.c_str(), "w");
+  PEM_write_X509(chain, x509.get());
+  std::fclose(chain);
+  auto* key_file = std::fopen(paths.key.c_str(), "w");
+  PEM_write_PrivateKey(key_file, key.get(), nullptr, nullptr, 0, nullptr, nullptr);
+  std::fclose(key_file);
+  return paths;
 }
 
 struct Wire {
-  Wire()
+  explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr)
       : http_api(
             node.api, [this](std::function<void()> work) { boost::asio::post(io, std::move(work)); },
             HttpApiOptions{.body_limit = 1024, .idle = std::chrono::milliseconds(30000)}),
-        listener(io, loopback()) {
+        listener(io, fintan::server::http_listener("127.0.0.1", 0, std::move(certificates))) {
     http::Router router;
     http_api.add_routes(router);
     http::ServerOptions options;
@@ -113,6 +140,51 @@ json::value body_of(const beast_http::response<beast_http::string_body>& respons
 }
 
 }  // namespace
+
+TEST(ServerHttpApi, ServesOverTlsGivenACertificate) {
+  dannan::test::TempDir directory;
+  const auto paths = certificate(directory.path(), false);
+  Wire wire(std::make_shared<dannan::listen::Certificates>(paths));
+  ASSERT_NE(wire.listener.port(), 0);
+
+  boost::asio::ssl::context client(boost::asio::ssl::context::tls_client);
+  client.load_verify_file(paths.chain.string());
+  client.set_verify_mode(boost::asio::ssl::verify_peer);
+  boost::asio::ssl::stream<boost::asio::ip::tcp::socket> stream(wire.io, client);
+  beast_http::request<beast_http::string_body> request{http::Verb::get, "/", 11};
+  request.set(beast_http::field::host, "localhost");
+  beast_http::response<beast_http::string_body> response;
+  boost::beast::flat_buffer buffer;
+  bool done = false;
+  const boost::asio::ip::tcp::endpoint at(boost::asio::ip::make_address("127.0.0.1"), wire.listener.port());
+  stream.next_layer().async_connect(at, [&](boost::system::error_code error) {
+    if (error) return ADD_FAILURE() << "connect: " << error.message();
+    stream.async_handshake(boost::asio::ssl::stream_base::client, [&](boost::system::error_code handshake) {
+      if (handshake) return ADD_FAILURE() << "handshake: " << handshake.message();
+      beast_http::async_write(stream, request, [&](boost::system::error_code written, std::size_t) {
+        if (written) return ADD_FAILURE() << "write: " << written.message();
+        beast_http::async_read(stream, buffer, response, [&](boost::system::error_code read, std::size_t) {
+          EXPECT_FALSE(read) << read.message();
+          done = true;
+        });
+      });
+    });
+  });
+  wire.io.restart();
+  while (!done && wire.io.run_one_for(std::chrono::seconds(5)) > 0) {
+  }
+  ASSERT_TRUE(done);
+  EXPECT_EQ(response.result(), http::Status::ok);
+  EXPECT_EQ(response[fintan::server::kProductHeader], fintan::server::kProduct);
+  EXPECT_EQ(body_of(response).at("version").at("number"), "8.15.0");
+  boost::system::error_code ignored;
+  stream.next_layer().close(ignored);
+}
+
+TEST(ServerHttpApi, AnRsaCertificateIsRefused) {
+  dannan::test::TempDir directory;
+  EXPECT_THROW(dannan::listen::Certificates(certificate(directory.path(), true)), std::exception);
+}
 
 TEST(ServerHttpApi, SplitsTheRawTargetThenDecodesEachSegment) {
   EXPECT_EQ(target_segments("/"), Strings{});

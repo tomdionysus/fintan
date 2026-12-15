@@ -15,8 +15,11 @@
 //     required.
 //   index.tick_ms: how often the indexes are ticked (pulled, flushed, merged, split), 10 to 10000, default 200.
 //   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
-//   http.host, http.port: where the Elasticsearch API is served over plain HTTP, default 127.0.0.1:9200 (port 0 for
-//     any). The host must be a loopback address: HTTP carries no authentication, so it is served to this machine only.
+//   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
+//     any). The address must be a loopback one: with no authenticator yet, the API is served to this machine only.
+//   http.tls.certificate, http.tls.key: the API's certificate chain (leaf first) and its key, PEM, ECDSA or Ed25519
+//     (an RSA one is refused); given both, the API is served over TLS only, and reloaded on SIGHUP. http.tls.ca is
+//     refused: client certificates are not asked for yet.
 //
 // The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.
 // Every refusal is a dannan::config::ConfigError naming the key, so a setting that cannot be used stops the start
@@ -24,17 +27,19 @@
 
 #include <chrono>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
 #include "dagda/node.h"
 #include "dannan/config/config.h"
 #include "dannan/node.h"
+#include "dannan/supervise/node_program.h"
 
 namespace fintan::server {
 
 // The prefix of every variable: FINTAND_CLUSTER_KEY, FINTAND_CONFIG.
 inline constexpr std::string_view settings_prefix = "FINTAND";
+// The API's port when none is given: Elasticsearch's.
+inline constexpr std::uint16_t http_default_port = 9200;
 // The file read when none is named, if it exists.
 inline constexpr const char* default_config = "/etc/fintand/config.yaml";
 
@@ -42,8 +47,7 @@ inline constexpr const char* default_config = "/etc/fintand/config.yaml";
 struct ServerSettings {
   std::chrono::milliseconds tick{200};
   std::chrono::milliseconds deadline{10000};
-  std::string http_host = "127.0.0.1";
-  std::uint16_t http_port = 9200;
+  dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.

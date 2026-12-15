@@ -80,16 +80,31 @@ TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   EXPECT_THROW((void)server_settings(read(with({"--store-deadline-ms", "99"}))), config::ConfigError);
 }
 
-TEST(ServerSettings, HttpIsServedOnLoopbackOnly) {
+TEST(ServerSettings, TheApiIsServedOnLoopbackOnly) {
   const auto defaults = server_settings(read(with({})));
-  EXPECT_EQ(defaults.http_host, "127.0.0.1");
-  EXPECT_EQ(defaults.http_port, 9200);
-  const auto given = server_settings(read(with({"--http-host", "::1", "--http-port", "0"})));
-  EXPECT_EQ(given.http_host, "::1");
-  EXPECT_EQ(given.http_port, 0);
-  EXPECT_THROW((void)server_settings(read(with({"--http-host", "0.0.0.0"}))), config::ConfigError);
-  EXPECT_THROW((void)server_settings(read(with({"--http-host", "10.0.0.1"}))), config::ConfigError);
-  EXPECT_THROW((void)server_settings(read(with({"--http-port", "65536"}))), config::ConfigError);
+  EXPECT_EQ(defaults.http.address, "127.0.0.1");
+  EXPECT_EQ(defaults.http.port, 9200);
+  EXPECT_FALSE(defaults.http.tls);
+  const auto given = server_settings(read(with({"--http-listen-address", "::1", "--http-listen-port", "0"})));
+  EXPECT_EQ(given.http.address, "::1");
+  EXPECT_EQ(given.http.port, 0);
+  EXPECT_THROW((void)server_settings(read(with({"--http-listen-address", "0.0.0.0"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--http-listen-address", "10.0.0.1"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--http-listen-port", "65536"}))), config::ConfigError);
+}
+
+TEST(ServerSettings, TheApiIsServedOverTlsGivenACertificateAndItsKey) {
+  const auto tls = server_settings(read(with({"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem"})));
+  ASSERT_TRUE(tls.http.tls);
+  EXPECT_EQ(tls.http.tls->chain, std::filesystem::path("/etc/fintand/chain.pem"));
+  EXPECT_EQ(tls.http.tls->key, std::filesystem::path("/etc/fintand/key.pem"));
+  EXPECT_THROW((void)server_settings(read(with({"--http-tls-certificate", "/etc/fintand/chain.pem"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with(
+                   {"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem", "--http-tls-ca", "/etc/fintand/ca.pem"}))),
+               config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(
+                   with({"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem", "--http-listen-address", "0.0.0.0"}))),
+               config::ConfigError);
 }
 
 }  // namespace

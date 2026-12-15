@@ -83,6 +83,16 @@ Response core_error(Status status, const std::string& reason) {
   return json_response(status, json::value(json::object{{"error", std::move(error)}, {"status", code}}));
 }
 
+dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates) {
+  dannan::listen::ListenerConfig out;
+  out.name = "http";
+  out.host = std::move(address);
+  out.port = port;
+  if (certificates) out.tls.alpn = {"http/1.1"};
+  out.certificates = std::move(certificates);
+  return out;
+}
+
 void HttpApi::add_routes(dannan::http::Router& router) {
   const dannan::http::RouteOptions options{.body_limit = _options.body_limit, .idle = _options.idle, .total = std::nullopt};
   for (const auto method : {Verb::get, Verb::head, Verb::put, Verb::post, Verb::delete_}) {

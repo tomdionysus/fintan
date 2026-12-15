@@ -564,3 +564,49 @@ TEST(ServerApi, ARefreshIsAWritersOrAManagers) {
   EXPECT_EQ(number(call_as(writer, a.api, Verb::post, "/_refresh").body->at("_shards"), "total"), 1);
   EXPECT_EQ(number(call_as(reader, a.api, Verb::post, "/_refresh").body->at("_shards"), "total"), 0);
 }
+
+TEST(ServerApi, AnAdministratorKeepsTheRoles) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  const std::string readers = R"({"indices": [{"names": ["mail"], "privileges": ["read"]}], "metadata": {"scopes": ["mail.read"]}})";
+  const auto empty = call(a.api, Verb::get, "/_security/role");
+  EXPECT_EQ(empty->status, Status::ok);
+  EXPECT_TRUE(empty->body->as_object().empty());
+  EXPECT_EQ(call(a.api, Verb::get, "/_security/role/readers")->status, Status::not_found);
+
+  const auto made = call(a.api, Verb::put, "/_security/role/readers?refresh=true", readers);
+  EXPECT_EQ(made->status, Status::ok);
+  EXPECT_EQ(*made->body, parsed(R"({"role": {"created": true}})"));
+  EXPECT_EQ(*call(a.api, Verb::post, "/_security/role/readers", readers)->body, parsed(R"({"role": {"created": false}})"));
+  const auto got = call(a.api, Verb::get, "/_security/role/readers,none");
+  EXPECT_EQ(got->status, Status::ok);
+  EXPECT_EQ(got->body->as_object().size(), 1u);
+  EXPECT_EQ(got->body->at("readers").at("metadata"), parsed(R"({"scopes": ["mail.read"]})"));
+  EXPECT_TRUE(call(a.api, Verb::get, "/_security/role")->body->as_object().contains("readers"));
+  EXPECT_EQ(call(a.api, Verb::put, "/_security/role/x", R"({"run_as": ["bob"]})")->status, Status::bad_request);
+
+  // What it grants is what its holder may do.
+  call(a.api, Verb::put, "/mail/_doc/1", R"({"t": "one"})");
+  const auto holder = server::access_of({.subject = "bob", .scopes = {"mail.read"}, .groups = {}}, a.roles.granted(), {});
+  EXPECT_EQ(call_as(holder, a.api, Verb::get, "/mail/_doc/1").status, Status::ok);
+  EXPECT_EQ(call_as(holder, a.api, Verb::delete_, "/mail/_doc/1").status, Status::forbidden);
+
+  // No grant, however wide, reaches the roles, nor an index the roles' keys.
+  const server::Access widest("bob", {{.indices = {"*"}, .privileges = {server::Privilege::read, server::Privilege::write, server::Privilege::manage}}});
+  for (const auto& [method, path] : std::vector<std::pair<Verb, std::string>>{{Verb::get, "/_security/role"},
+                                                                              {Verb::get, "/_security/role/readers"},
+                                                                              {Verb::put, "/_security/role/mine"},
+                                                                              {Verb::delete_, "/_security/role/readers"},
+                                                                              {Verb::get, "/_security/other"}}) {
+    const auto refused = call_as(widest, a.api, method, path, readers);
+    EXPECT_EQ(refused.status, Status::forbidden) << path;
+    EXPECT_EQ(error_type(refused), "security_exception") << path;
+  }
+
+  const auto gone = call(a.api, Verb::delete_, "/_security/role/readers");
+  EXPECT_EQ(gone->status, Status::ok);
+  EXPECT_EQ(*gone->body, parsed(R"({"found": true})"));
+  EXPECT_EQ(call(a.api, Verb::delete_, "/_security/role/readers")->status, Status::not_found);
+  const auto former = server::access_of({.subject = "bob", .scopes = {"mail.read"}, .groups = {}}, a.roles.granted(), {});
+  EXPECT_EQ(call_as(former, a.api, Verb::get, "/mail/_doc/1").status, Status::forbidden);
+}

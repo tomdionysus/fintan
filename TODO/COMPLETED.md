@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 2, the stored roles
+
+- `server/roles.{h,cpp}`: Elasticsearch's role bodies checked and kept in
+  `fintand.documents` under `_security/role/{name}`; `granted()` gives `access_of` every
+  role, read again only when one changed.
+- `server/api.cpp`: GET, PUT, POST and DELETE on `_security/role/{name}`, and GET on
+  `_security/role`, an administrator's alone.
+- `tools/fintand.cpp` makes the roles and gives them to the API; nothing uses their grants
+  until an authenticator is loaded, so every caller is still an administrator, on loopback.
+- Gate: 279 of 279 on corvus-jupiter (2 disabled); the red run failed all 5 new tests.
+
 ## 2026-12-15: authentication, part 1, callers and what they may do
 
 - `server/access.{h,cpp}`: `Principal`, `Role` (its holders' scopes and groups, its grants of

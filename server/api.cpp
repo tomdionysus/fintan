@@ -426,12 +426,58 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
       refresh(names, respond);
       return;
     }
+  } else if (segments[0] == "_security") {
+    if (security_request(request, respond)) return;
   } else if (!segments[0].starts_with('_')) {
     if (segments.size() == 1 ? index_request(request, respond) : document_request(request, respond)) return;
   }
   respond(answer(Status::bad_request, json::object{{"error", "no handler found for uri [" + path_of(request) + "] and method [" +
                                                                  std::string(boost::beast::http::to_string(method)) + "]"},
                                                    {"status", 400}}));
+}
+
+bool Api::security_request(const ApiRequest& request, const Respond& respond) {
+  if (!request.access.administers())
+    throw Refusal(Status::forbidden, "security_exception",
+                  "[" + path_of(request) + "] is an administrator's, and [" + request.access.subject() + "] is not one");
+  const auto& segments = request.segments;
+  if (segments.size() < 2 || segments.size() > 3 || segments[1] != "role") return false;
+  if (segments.size() == 2) {
+    if (request.method != Verb::get) return false;
+    allow(request, {});
+    json::object out;
+    for (auto& [name, body] : _roles.list()) out[name] = std::move(body);
+    respond(answer(Status::ok, std::move(out)));
+    return true;
+  }
+  switch (request.method) {
+    case Verb::get: {
+      allow(request, {});
+      json::object out;
+      for (const auto& item : list_of(segments[2])) {
+        const std::string name(item.as_string());
+        if (auto body = _roles.get(name)) out[name] = std::move(*body);
+      }
+      const auto status = out.empty() ? Status::not_found : Status::ok;
+      respond(answer(status, std::move(out)));
+      return true;
+    }
+    case Verb::put:
+    case Verb::post: {
+      allow(request, {"refresh"});
+      const auto created = _roles.put(segments[2], parse_body(request.body));
+      respond(answer(Status::ok, json::object{{"role", json::object{{"created", created}}}}));
+      return true;
+    }
+    case Verb::delete_: {
+      allow(request, {"refresh"});
+      const auto found = _roles.remove(segments[2]);
+      respond(answer(found ? Status::ok : Status::not_found, json::object{{"found", found}}));
+      return true;
+    }
+    default:
+      return false;
+  }
 }
 
 bool Api::index_request(const ApiRequest& request, const Respond& respond) {

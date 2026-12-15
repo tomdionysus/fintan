@@ -21,8 +21,8 @@ Next, in order, each part red then green:
    - done (COMPLETED): the authenticator port, the grants and the check on every route,
      against a fake. The root passes no authenticator yet, so `fintand` still lets every
      caller do everything, on loopback only;
-   - next: the grants' store and the `_security/role` routes;
-   - the C ABI and its loader, tested with a plugin built for the tests;
+   - done (COMPLETED): the roles' store and the `_security/role` routes;
+   - next: the C ABI and its loader, tested with a plugin built for the tests;
    - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
@@ -378,6 +378,12 @@ Owed to siblings (their trees, not edited from here):
   missing one too, so a writer cannot fill the cluster with indexes; a source's new fields
   need write only, as dynamic mapping is Elasticsearch's default. Any privilege on an index
   shows its mapping and settings; a refresh takes write or manage.
+- A stored role (this session, 2026-12-15; Tom has not ruled on it): its scopes and groups
+  are in Elasticsearch's free-form `metadata`, as `scopes` and `groups`, so a client that
+  writes Elasticsearch roles can write ours. What `fintand` cannot enforce in a role (a
+  `query`, `field_security`, cluster privileges and the rest) is refused, since ignoring it
+  would grant more than the role says. A deleted role is a value saying so, because a
+  removed register can come back and would restore the access taken away.
 - An `ApiRequest` carries its caller's `Access`, which grants nothing until set, so a path
   that forgets it is refused; and an empty basic password is refused before any directory
   sees it, as an LDAP bind with one succeeds as anonymous (RFC 4513 5.1.2).

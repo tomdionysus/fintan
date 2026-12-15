@@ -23,6 +23,7 @@
 #include "server/document_store.h"
 #include "server/highlight.h"
 #include "server/index_mappings.h"
+#include "server/roles.h"
 
 // fintand's Elasticsearch API, its index, document and search APIs (design 9, steps 9c and 10), apart from HTTP: a request is its
 // method, its path's segments decoded, its query and its body, and it is answered through `respond`, once, in
@@ -35,7 +36,7 @@
 // Each request carries what its caller may do (server/access.h), checked against every index it names, in its path or its
 // body, before anything is said of that index: 403 whether or not it exists. A list of every index holds those the
 // caller may see. Creating an index, by writing to a missing one too, needs manage; a source that adds fields to the
-// mapping needs write only.
+// mapping needs write only. The roles themselves, under _security/role, are an administrator's alone to read and change.
 //
 // Writes are made on the index's owner: on another node they are answered 503 until forwarding comes (design 9.1).
 
@@ -75,10 +76,12 @@ class Api {
   using NewId = std::function<std::string()>;
 
   // `highlighters` names the engines a search may highlight with; each outlives the API.
-  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Highlighters highlighters, NewId new_id, ApiOptions options = {})
+  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Highlighters highlighters, NewId new_id,
+      ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
+        _roles(roles),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
         _options(std::move(options)) {}
@@ -115,6 +118,7 @@ class Api {
   };
 
   void route(const ApiRequest& request, const Respond& respond);
+  bool security_request(const ApiRequest& request, const Respond& respond);
   bool index_request(const ApiRequest& request, const Respond& respond);
   bool document_request(const ApiRequest& request, const Respond& respond);
   void index_document(const ApiRequest& request, const Respond& respond, const std::string& id, bool create);
@@ -145,6 +149,7 @@ class Api {
   index::Indexes& _indexes;
   DocumentStore& _documents;
   IndexMappings& _mappings;
+  Roles& _roles;
   Highlighters _highlighters;
   NewId _new_id;
   ApiOptions _options;

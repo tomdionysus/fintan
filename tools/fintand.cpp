@@ -60,6 +60,7 @@
 #include "server/mapping.h"
 #include "server/owner_leases.h"
 #include "server/plain_highlighter.h"
+#include "server/roles.h"
 #include "server/settings.h"
 
 int main(int argc, char** argv) {
@@ -108,6 +109,7 @@ int main(int argc, char** argv) {
   std::unique_ptr<store::DagdaLeases> owners;
   std::unique_ptr<server::OwnerLeases> leases;
   std::unique_ptr<server::IndexMappings> mappings;
+  std::unique_ptr<server::Roles> roles;
   std::unique_ptr<server::DocumentStore> documents;
   std::unique_ptr<index::Indexes> indexes;
   // The engines a search may highlight with, by the type that names them; another is added here.
@@ -121,7 +123,7 @@ int main(int argc, char** argv) {
     auto log = program.logger("fintand");
     // In reverse order of making, before the node stops: the HTTP server and its listener stop taking requests, the
     // worker stops (a tick or a request under way finishes; one still queued is not answered), then the HTTP server, the
-    // listener, the adapter, the API, the indexes, the document store, the mappings, the leases, the register spaces'
+    // listener, the adapter, the API, the indexes, the document store, the roles, the mappings, the leases, the register spaces'
     // adapters and the objects', then the store.
     program.on_stop([&] {
       if (http_server) http_server->stop();
@@ -137,6 +139,7 @@ int main(int argc, char** argv) {
       api.reset();
       indexes.reset();
       documents.reset();
+      roles.reset();
       mappings.reset();
       leases.reset();
       owners.reset();
@@ -167,6 +170,7 @@ int main(int argc, char** argv) {
     owners = std::make_unique<store::DagdaLeases>(dagda, "fintand", settings.deadline);
     leases = std::make_unique<server::OwnerLeases>(*owners);
     mappings = std::make_unique<server::IndexMappings>(*document_registers);
+    roles = std::make_unique<server::Roles>(*document_registers);
     // A source is read under its index's mapping as it stands; an index with none kept reads under the empty mapping.
     const auto decode = [&](std::string_view index, std::string_view source) -> schema::Document {
       return server::read_source(source, mappings->get(index).value_or(server::Mapping{}));
@@ -177,7 +181,8 @@ int main(int argc, char** argv) {
     indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
-    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id);
+    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
+                                        new_id);
 
     // The tick, every index.tick_ms on the worker; what it could not do is logged, and tried again at the next.
     timer.emplace(work);

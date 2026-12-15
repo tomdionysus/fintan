@@ -2,6 +2,19 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11d, part 2c, the scattered search's messages
+
+- `server/node_shards`: the port over Dannan's messages, one type for each round, data frames
+  on the data lane, each call bounded by its deadline alone; the answering side runs each
+  question on the worker and refuses one the worker lets go of. The root registers the types
+  before the node starts; nothing in `fintand` asks or answers yet.
+- Gate: 404 of 404 on corvus-jupiter (2 disabled), 3 of them new, between three in-process
+  Dannan nodes: both rounds, the failures, and a whole scattered search. All 3 were red
+  against an adapter that asks nobody. The 3 passed 20 times running.
+- Valgrind over the 3: no error, nothing lost; 216 bytes in 4 blocks still reachable at exit,
+  whose owner was not looked for.
+- Not run: TSan; two `fintand` processes.
+
 ## 2026-12-15: step 11d, part 2b, the scattered search's rounds
 
 - `server/scatter`: which index is scattered, each shard's node by rendezvous hashing, the two

@@ -59,6 +59,7 @@
 #include "server/index_mappings.h"
 #include "server/mapping.h"
 #include "server/node_owners.h"
+#include "server/node_shards.h"
 #include "server/owner_leases.h"
 #include "server/plain_highlighter.h"
 #include "server/plugin_authenticator.h"
@@ -100,6 +101,7 @@ int main(int argc, char** argv) {
   std::unique_ptr<dagda::Node> dagda_node;
   spec.prepare = [&](dannan::Node& built) {
     server::register_forwarding(built.context().routes());
+    server::register_shard_search(built.context().routes());
     dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{});
   };
 

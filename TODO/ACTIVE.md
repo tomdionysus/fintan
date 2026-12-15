@@ -32,9 +32,10 @@ Next, in order, each part red then green:
         b. Done (COMPLETED): the rounds, `server/scatter`, and the two answering functions the
            message handler is to call. Nothing calls `Scatter` yet. Its fake of the port is
            `fintan/test/fake_shard_nodes.h`.
-        c. Next: the adapter over Dannan's messages, `server/node_shards`, after `node_owners`
-           (message types clear of 1024; in the IoC check; registered by the root's prepare).
-        d. The API: `search`, `count` and `msearch` (`server/api.cpp`) answer through a
+        c. Done (COMPLETED): the adapter over Dannan's messages, `server/node_shards`
+           (`NodeShards` asks, `ShardQuestions` answers; types 1025 and 1026). The root
+           registers the types; it makes neither side yet, so a question is refused.
+        d. Next: the API: `search`, `count` and `msearch` (`server/api.cpp`) answer through a
            callback, as a scattered index answers later; an `_msearch` runs its searches one
            after another, by a loop and not by recursion. `_shards` failures,
            `allow_partial_search_results`, the `scatter_documents` setting, the root's wiring.

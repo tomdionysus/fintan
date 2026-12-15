@@ -114,6 +114,8 @@ const std::set<std::string> kAdapters = {
     "server/http_api.cpp",                    // the Elasticsearch API over Dannan's HTTP server
     "server/node_owners.h",                   // the indexes' other owners, over Dannan's messages and Dagda's leases
     "server/node_owners.cpp",                 // the indexes' other owners, over Dannan's messages and Dagda's leases
+    "server/node_shards.h",                   // the other nodes as searchers of shards, over Dannan's messages
+    "server/node_shards.cpp",                 // the other nodes as searchers of shards, over Dannan's messages
     "server/plugin_library.cpp",              // the authenticator plugin's shared library, over dlopen
     "server/worker.h",                        // the thread every call to the library runs on
     "server/worker.cpp",                      // the thread every call to the library runs on

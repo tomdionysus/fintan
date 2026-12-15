@@ -20,7 +20,10 @@ Next, in order, each part red then green:
 1. Step 11, through the server (design 9.4), in parts:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, searches over several indexes, is done (COMPLETED);
-   - 11c, next: cluster health and the common `_cat` endpoints;
+   - 11c, next: cluster health and the common `_cat` endpoints. The design is written (9.4); no
+     code or test exists yet. The pieces: `server/cat.*` (the pure table), `nodes()` on
+     `server/owners.h` and its adapter and fake, a text body in `ApiReply` and `Accept` in
+     `server/http_api.cpp`, and the routes and the health waits in `server/api.cpp`;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
@@ -63,6 +66,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Health and `_cat`** (this session, 2026-12-15; Tom has not ruled on it; design 9.4): an
+  index is green or red, never yellow, because Dagda keeps the copies and fintand has no
+  replicas to lack. Any signed-in caller may ask, and is told only of the indexes it may see:
+  Elasticsearch's `monitor` cluster privilege does not exist here, and a health check should
+  not need an administrator.
 - **What a search over several indexes refuses** (this session, 2026-12-15; Tom has not
   ruled on it; design 9.4): `ignore_unavailable` does not hide a 403, or a missing index
   would be told apart from a forbidden one. Numbers against terms in one sort or aggregation

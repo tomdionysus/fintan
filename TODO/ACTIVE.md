@@ -64,6 +64,16 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **A phrase prefix expands only to terms a live document holds** (2026-12-15). Lucene's
+  dictionary keeps a deleted document's terms until a merge, so which terms fill the
+  max_expansions slots would depend on merge timing; skipping them keeps the expansion
+  deterministic and equal to the reference index's, which forgets deleted documents.
+  max_expansions 0 is accepted and matches nothing, as in Elasticsearch; a negative value is
+  refused and the bound is 1024 (`query::kMaxExpansions`).
+- **Highlighting re-analyses the stored source** (2026-12-15), the plain highlighter's way,
+  rather than reading offsets from the postings: the segments keep no offsets, and the
+  source and the field's analyser give the same tokens with their byte ranges.
+
 - The API is served on loopback only (2026-12-15): `http.listen.address` refuses any other
   address until an authenticator comes (TLS alone does not lift it), so nothing
   unauthenticated leaves the machine. A node needs key custody to keep Dagda's ledgers: the operator gives

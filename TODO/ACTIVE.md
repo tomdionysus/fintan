@@ -17,7 +17,11 @@ done (COMPLETED): the library and its measurements, `fintand`'s document store, 
 and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
 Next, in order, each part red then green:
-1. The authenticator (the Lugh plugin, design 9), which lifts the loopback-only rule.
+1. Authentication and permissions (design 9 and 9.2), which lift the loopback-only rule:
+   - the authenticator port, the grants and the check on every route, against a fake;
+   - the grants' store and the `_security/role` routes;
+   - the C ABI and its loader, tested with a plugin built for the tests;
+   - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
@@ -362,6 +366,14 @@ Owed to siblings (their trees, not edited from here):
   a C ABI, as Anghammarad's identity plugin is (Tom chose this over a build-time adapter,
   2026-12-14, so `fintand` never links Lugh); no user store of
   Fintan's own, loopback only with none configured (design 9).
+- Permissions (Tom, 2026-12-15): the grants are stored in the cluster and changed through
+  Elasticsearch's `_security/role` routes, not kept in configuration: every node sees the
+  same ones at once. The plugin takes bearer tokens and HTTP basic, so clients that speak
+  only basic can connect. A grant names a scope or a group, as Lugh's access tokens carry
+  scopes and not groups (design 9.2).
+- The first administrator (this session, 2026-12-15; Tom has not ruled on it): a setting
+  names the scopes and groups that hold every permission, because stored grants need
+  someone to write the first one. It is configuration, so no API can change it.
 - Name (Tom, 2026-12-14): Fintan, after Fintan mac Bochra; namespace `fintan::`, target
   `fintan::fintan`, tagline "The Full-Text Index".
 - Its own repository (Tom, 2026-12-14), not a directory inside Anghammarad. Remotes:

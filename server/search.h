@@ -30,7 +30,7 @@
 // range and a date's value is read as strict_date_optional_time or milliseconds; on a boolean field a term is "true"
 // or "false". A field the mapping lacks passes as written, and the library matches nothing on it.
 //
-// Scores, where they differ from Elasticsearch's: match_all and constant_score score 0, not 1; terms is a filter and
+// Scores, where they differ from Elasticsearch's: constant_score scores 0, not 1; terms is a filter and
 // scores 0; multi_match sums its fields' scores rather than taking the best.
 //
 // Refused with EsError, so that nothing given is silently ignored: parsing_exception for a body or query not shaped as

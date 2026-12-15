@@ -110,6 +110,8 @@ class Generator {
       case 9: {
         query::Ids ids;
         for (std::size_t n = below(4); n > 0; --n) ids.values.push_back("d" + std::to_string(10 + below(30)));
+        // No ids stands for every document, so the random stream is the one drawn before MatchAll came.
+        if (ids.values.empty()) return {query::MatchAll{}};
         return {ids};
       }
       case 10:

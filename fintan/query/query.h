@@ -99,6 +99,10 @@ struct Exists {
   std::string field;
 };
 
+// Every document. Scores 1, as Lucene's MatchAllDocsQuery (Elasticsearch's match_all); a Bool requiring nothing also
+// matches every document, scoring 0.
+struct MatchAll {};
+
 // Documents with any of these ids. Scores 1.
 struct Ids {
   std::vector<std::string> values;
@@ -119,7 +123,7 @@ struct Bool {
 };
 
 struct Query {
-  std::variant<Term, Match, Phrase, PhrasePrefix, Prefix, Wildcard, Regexp, Fuzzy, Range, Exists, Ids, Bool> node;
+  std::variant<Term, Match, Phrase, PhrasePrefix, Prefix, Wildcard, Regexp, Fuzzy, Range, Exists, MatchAll, Ids, Bool> node;
 };
 
 }  // namespace fintan::query

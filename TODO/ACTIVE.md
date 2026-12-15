@@ -23,21 +23,16 @@ Next, in order, each part red then green:
      the `_source` filter and the hit flags (`Search`).
    - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
      `_count` and `_msearch` on one index each.
-   - 10c, in progress, one commit each: (i) match_phrase_prefix, done (COMPLETED).
+   - 10c, in progress, one commit each: (i) match_phrase_prefix and match_all scoring 1,
+     done (COMPLETED).
      Next, in this order:
-     a. Library `query::MatchAll{}`, every document scoring 1 (Lucene's MatchAllDocsQuery;
-        Elasticsearch's match_all answers _score 1.0 where fintand now gives 0). Visit sites:
-        reference_index.cpp, segment/searcher.cpp, generator.h, segment_fuzz.cpp, the
-        reference test, server_search_test describe(), server/search.cpp. match_all maps to
-        it; `bool()` stays the score-0 "everything" (Elasticsearch's filter match-all).
-     b. query_string and simple_query_string (ii). Tests are drafted, uncommitted, in
-        `server_search_test.cpp` (`ReadsAQueryStringAsLucenesClassicParser`,
-        `...SimpleParser`). Fix them first: the drafting turned `\"` into `"` and `\\*`
-        into `\*` inside the JSON. Also: `a && b || c` gives must=[a,b] should=[c]; syntax
-        errors are `query_shard_exception`; `*` and `*:*` become match_all; the simple
-        parser's `-x` is should=[match_all], must_not=[x]; add a case where plain words
-        join ("quick fox" on [title, tag] is one word per field, so tag gets the whole
-        "quick fox"). Rules worked out from Lucene's QueryParser.jj and Elasticsearch:
+     a. query_string and simple_query_string (ii). Tests are drafted and fixed, set aside
+        in the scratchpad as `query_string_tests.cpp` (to go back into
+        `server_search_test.cpp` before `ReadsTheSortTheWindowAndTheCursor`; if the
+        scratchpad is gone, rewrite them from these rules). `a && b || c` gives must=[a,b]
+        should=[c]; syntax errors are `query_shard_exception`; `*` and `*:*` are match_all;
+        the simple parser's `-x` is should=[match_all], must_not=[x]; plain words join.
+        Rules worked out from Lucene's QueryParser.jj and Elasticsearch:
         classic splits on operators only (consecutive plain TERMs join, unless followed by
         `: * ~ ^ AND OR`); addClause's AND/OR rules; `>=x` etc. are ranges; `_exists_:f`
         and `f:*` exist; a bare `~` takes `fuzziness` (AUTO), `~N` up to 2; phrase `~N`
@@ -51,10 +46,10 @@ Next, in order, each part red then green:
         never fails, operator changes wrap the tree, `word~` alone is 2 edits. Empty
         query, or every word analysed away: match none. Then the URL's `q` (`df`,
         `default_operator`, `lenient`, `analyze_wildcard`), which replaces the body's query.
-     c. Date ranges round up as Elasticsearch does: an inclusive upper bound or an
+     b. Date ranges round up as Elasticsearch does: an inclusive upper bound or an
         exclusive lower one fills missing time with 23:59:59.999 (month and day with 1),
         for the DSL range and query_string alike.
-     d. Highlighting (iii), by re-analysing the stored source text.
+     c. Highlighting (iii), by re-analysing the stored source text.
 2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 

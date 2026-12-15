@@ -453,6 +453,8 @@ Scores Run::evaluate(const query::Query& query) const {
           const auto f = _segment.field_number(node.field);
           if (!f) return {};
           return every([&](std::uint32_t d) { return _segment.holds(*f, d); });
+        } else if constexpr (std::is_same_v<Node, query::MatchAll>) {
+          return every([](std::uint32_t) { return true; });
         } else {
           static_assert(std::is_same_v<Node, query::Ids>);
           std::vector<std::uint32_t> documents;

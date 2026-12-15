@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10c, match_all scores 1
+
+- Library: `query::MatchAll{}`, every live document scoring 1, as Lucene's MatchAllDocsQuery;
+  a `Bool` requiring nothing still matches everything scoring 0 (Elasticsearch's filter
+  context). The reference index, the segment searcher, the generator (an empty ids draw
+  stands for it, so the random stream is unchanged) and the segment fuzzer take it.
+- fintand: match_all, and a _search or _count body with no query, answer it, so `_score` is
+  1.0 as Elasticsearch's.
+- Gate: 259 of 259 on corvus-venus (2 disabled); the red run, with the evaluators stubbed,
+  failed the 4 tests that name it.
+
 ## 2026-12-15: step 10, part 10c (i), match_phrase_prefix
 
 - Library: `query::PhrasePrefix{field, text, max_expansions = 50}`, bounded by

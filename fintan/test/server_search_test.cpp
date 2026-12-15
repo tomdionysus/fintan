@@ -88,6 +88,7 @@ std::string describe(const query::Query& query) {
           return "range(" + node.field + "," + lower + "," + upper + ")";
         }
         if constexpr (std::is_same_v<T, query::Exists>) return "exists(" + node.field + ")";
+        if constexpr (std::is_same_v<T, query::MatchAll>) return "all()";
         if constexpr (std::is_same_v<T, query::Ids>) {
           std::string ids;
           for (const auto& id : node.values) ids += (ids.empty() ? "" : ",") + id;
@@ -124,7 +125,7 @@ std::string refusal(const std::function<void()>& run) {
 }  // namespace
 
 TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
-  EXPECT_EQ(translated(R"({"match_all": {}})"), "bool()");
+  EXPECT_EQ(translated(R"({"match_all": {}})"), "all()");
   EXPECT_EQ(translated(R"({"match_none": {}})"), "bool(must_not=[bool()])");
   EXPECT_EQ(translated(R"({"term": {"tag": "red"}})"), "term(tag,red)");
   EXPECT_EQ(translated(R"({"term": {"tag": {"value": "red", "boost": 1.0}}})"), "term(tag,red)");
@@ -201,7 +202,7 @@ TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {
 
   // With no body, every document, best first, ten at a time.
   const auto every = parse_search(json::value(), mapping());
-  EXPECT_EQ(describe(every.request.query), "bool()");
+  EXPECT_EQ(describe(every.request.query), "all()");
   EXPECT_EQ(every.request.size, 10u);
   EXPECT_FALSE(every.sorted);
 

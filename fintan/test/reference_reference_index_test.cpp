@@ -24,6 +24,7 @@ using fintan::query::Exists;
 using fintan::query::Fuzzy;
 using fintan::query::Ids;
 using fintan::query::Match;
+using fintan::query::MatchAll;
 using fintan::query::Phrase;
 using fintan::query::PhrasePrefix;
 using fintan::query::Prefix;
@@ -342,6 +343,19 @@ TEST(ReferenceIndex, ARangeTakesNumbersAndTimesBetweenItsBounds) {
   EXPECT_EQ(hits({"sent", Bound{999, true}, Bound{1000, true}}), std::vector<std::string>{"a"});
   EXPECT_EQ(top_score(index.search(Query{Range{"size", Bound{20, true}, {}}}, 0, 10)), 1.0);
   EXPECT_TRUE(hits({"nowhere", {}, {}}).empty());
+}
+
+TEST(ReferenceIndex, MatchAllMatchesEveryDocumentScoringOne) {
+  ReferenceIndex index(mail_schema());
+  index.put(doc("a", 1, "x"));
+  index.put(Document{"b", 1, {{"tag", std::string("x")}}});
+  index.remove("b", 2);
+  index.put(doc("c", 1, "y"));
+  const auto all = index.search(Query{MatchAll{}}, 0, 10);
+  EXPECT_EQ(ids(all), (std::vector<std::string>{"a", "c"}));
+  EXPECT_EQ(top_score(all), 1.0);
+  // A bool requiring nothing matches the same documents, scoring 0.
+  EXPECT_EQ(top_score(index.search(Query{Bool{}}, 0, 10)), 0.0);
 }
 
 TEST(ReferenceIndex, ExistsAndIdsScoreOne) {

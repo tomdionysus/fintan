@@ -802,7 +802,7 @@ json::object Api::count_index(const std::string& index, const json::value& body)
   const auto status = _indexes.status(index);
   if (!status) throw index_missing(index);
   query::Request request;
-  request.query = query::Query{query::Bool{}};
+  request.query = query::Query{query::MatchAll{}};
   request.size = 0;
   if (!body.is_null()) {
     for (const auto& [key, value] : object_of(body, "count")) {

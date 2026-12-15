@@ -363,6 +363,10 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
             if (std::any_of(values.begin(), values.end(), [&](const auto& value) { return value.first == node.field; })) scores[id] = 1;
           }
           return scores;
+        } else if constexpr (std::is_same_v<Node, query::MatchAll>) {
+          Scores scores;
+          for (const auto& [id, entry] : _entries) scores[id] = 1;
+          return scores;
         } else {
           static_assert(std::is_same_v<Node, query::Ids>);
           Scores scores;

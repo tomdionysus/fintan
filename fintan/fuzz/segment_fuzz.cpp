@@ -161,6 +161,7 @@ void exercise(const Segment& opened) {
     }
   }
   if (documents > 0) leaves.push_back({query::Ids{{opened.id(0), opened.id(documents - 1)}}});
+  leaves.push_back({query::MatchAll{}});
 
   std::vector<bool> deleted(documents);
   for (std::uint32_t document = 0; document < documents; document += 2) deleted[document] = true;

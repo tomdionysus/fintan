@@ -302,7 +302,7 @@ class QueryReader {
   query::Query node(std::string_view name, const json::value& body, std::size_t depth) {
     if (name == "match_all" || name == "match_none") {
       check_options(&object_of(body, name), name, {"_name"});
-      return name == "match_all" ? query::Query{query::Bool{}} : nothing();
+      return name == "match_all" ? query::Query{query::MatchAll{}} : nothing();
     }
     if (name == "term") {
       const auto clause = field_clause(body, name, {"value"});
@@ -715,7 +715,7 @@ query::Query parse_query(const dannan::json::value& query, const Mapping& mappin
 
 Search parse_search(const dannan::json::value& body, const Mapping& mapping) {
   Search out;
-  out.request.query = query::Query{query::Bool{}};
+  out.request.query = query::Query{query::MatchAll{}};
   if (body.is_null()) return out;
   const auto& object = object_of(body, "search");
   QueryReader queries(mapping);

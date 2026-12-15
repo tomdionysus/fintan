@@ -12,52 +12,27 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
 tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
-Now: step 10 of the order of work, search over the Elasticsearch API. Step 9 (the index and document APIs, over HTTP and TLS) is done. Step 8 (`fintand`'s document store, change log and root) is done but compaction, which waits for Dagda 0.9.0. Steps 1
-to 7 (the library, its measurements and `docs/`) are done; their record is COMPLETED.
+Now: step 10 of the order of work, search over the Elasticsearch API. Steps 1 to 9 are
+done (COMPLETED): the library and its measurements, `fintand`'s document store, change log
+and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
-Step 8, in progress, on Tom's answers (Decisions, "fintand's writes"); the draft is design 9.1:
-- Done (COMPLETED): `server/`, the static library `fintan_server`, and its first part
-  `OwnerLeases`, the library's `store::Leases` answered by the index owner's lease.
-- Settled: Dagda acknowledges a register commit on the committing node alone; register
-  spaces cannot be majority spaces (design 9.1, "Acknowledgement"). Asked of Dagda's session
-  (dagda-ee, 2026-12-14): planned for Dagda 0.9.0 as `RegisterOptions::majority`, the
-  exact API to be told when on develop; then the documents space opens with it. Meanwhile the server acknowledges locally.
-- Done (COMPLETED), part 8b: `server/document_store.h`, `DocumentStore`, the documents and
-  their change log, and the library's `DocumentSource` (design 9.1).
-  Known gaps, for later parts: compaction (owner-only, caught-up-gated; design 9.1), dropping
-  an index's keys, `changes_since` lists the whole log each call, a delete of a missing
-  document writes nothing (Elasticsearch gives it a `_seq_no`), no external versions, and
-  the store is single-threaded.
-- Done (COMPLETED), part 8c: the root, `tools/fintand.cpp`, and `server/settings.h` (design
-  9.1, "The root").
-- Compaction waits for Dagda 0.9.0 (Decisions).
+Next, in order, each part red then green:
+1. Step 10: `_search`, `_count`, `_msearch` and aggregations over HTTP (the Query DSL to
+   `fintan/query`, sort, `from`/`size`, `search_after`, `_source` filtering,
+   highlighting; design 9). The library's side is `fintan/query/query.h`,
+   `fintan/query/search.h` (`Request`, `Results`, the four aggregations) and
+   `Indexes::search(name, request)`. Plan the parts here before the first.
+2. With step 10's first build: `http_listener` sets `tls.minimum = tls13`, as design 9 says
+   TLS 1.3 (Dannan's listener defaults to 1.2); the TLS test's client offers 1.3.
+3. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
+   rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 
-Step 9, the document and index APIs (design 9), next, in parts, each red then green:
-- Done (COMPLETED), 9a: `Indexes::evolve(name, fields)`, a mapping update; writers take a
-  later schema at their next tick (`ShardWriter::evolve`).
-- Done (COMPLETED), 9b: `server/mapping.h`, mappings in Elasticsearch's words, the schema
-  derived from them, and sources decoded under them (dynamic mapping included).
-- 9c, done, three commits:
-  1. `DocumentStore::claim(index)` (take the owner's lease, NotOwner otherwise) and
-     `clear(index)` (remove every register under `{index}/`, batches of `kClearBatch`
-     1000, the log starting again at 1): done (COMPLETED).
-  2. `IndexMappings` and `Api`, the index and document APIs apart from HTTP, and the root's
-     decoder over the kept mappings: done (COMPLETED), with the library fix it found (a
-     shard commits a cursor moved past other shards' changes).
-  3. `HttpApi`, the Elasticsearch API over plain HTTP on loopback, the `http.*` settings and
-     the root's wiring: done (COMPLETED).
-- 9d, TLS for the API, one listener plain or TLS: done (COMPLETED).
-- Step 9 (order of work, design 8) is done. Next, step 10: `_search`, `_count`,
-  `_msearch` and aggregations over HTTP (the Query DSL to `fintan/query`, sort, `from`/
-  `size`, `search_after`, `_source` filtering, highlighting; design 9), in parts, red then
-  green. First read `fintan/query/query.h`, `fintan/query/search.h` and `Indexes`' search
-  entry, and plan the parts here.
-- Small, with step 10's first build: `http_listener` sets `tls.minimum = tls13`, as design 9
-  says TLS 1.3 (Dannan's listener defaults to 1.2); the TLS test's client offers 1.3.
-- Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only rule;
-  forwarding writes to the owner (step 9 or 11).
-- Carried in: the wake cost over Dagda (Decisions); `changed` reaching only its own node is
-  settled for `fintand` by `OwnerLeases` (the writer runs where writes arrive).
+Waiting:
+- Compaction, and keying the documents by incarnation, wait for Dagda 0.9.0 (Decisions).
+- Known gaps in the document store, for later: `changes_since` lists the whole log each
+  call, a delete of a missing document gets no `_seq_no`, no external versions, and the
+  store is single-threaded.
+- The pins move to Dagda 0.8.6 and Dannan 0.15.0 or later together (four pins, CLAUDE.md).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
 Release with clang 19, warnings as errors, `-j` at the claim, nice 19; `fintan_tests`;
@@ -86,9 +61,9 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
-- Plain HTTP is served on loopback only (2026-12-15): `http.host` refuses any other address
-  until 9d brings TLS and an authenticator, so nothing unauthenticated or unencrypted
-  leaves the machine. A node needs key custody to keep Dagda's ledgers: the operator gives
+- The API is served on loopback only (2026-12-15): `http.listen.address` refuses any other
+  address until an authenticator comes (TLS alone does not lift it), so nothing
+  unauthenticated leaves the machine. A node needs key custody to keep Dagda's ledgers: the operator gives
   `cluster.custody.*` and runs `--init-custody` once (found by the first smoke test).
 - One listener for the API, plain or TLS (2026-12-15), not an HTTP and an HTTPS listener
   side by side: Elasticsearch serves one port either way and its clients default to 9200,

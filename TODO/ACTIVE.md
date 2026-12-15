@@ -17,16 +17,9 @@ done (COMPLETED): the library and its measurements, `fintand`'s document store, 
 and root, and the index and document APIs over HTTP or TLS on loopback (9bff713).
 
 Next, in order, each part red then green:
-1. Step 10, `_search`, `_count`, `_msearch` and aggregations (design 9), in parts:
-   - 10a, done (COMPLETED): `server/search.h`, `parse_search` and `parse_query`, the body
-     read under the mapping into `query::Request`, with each aggregation's answer shape,
-     the `_source` filter and the hit flags (`Search`).
-   - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
-     `_count` and `_msearch` on one index each.
-   - 10c, done (COMPLETED): match_phrase_prefix, match_all scoring 1, the query strings
-     and the URL's q, date round-up, and highlighting by the plain engine.
-2. Next: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
-   rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
+1. The authenticator (the Lugh plugin, design 9), which lifts the loopback-only rule.
+2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
+   and patterns), cluster health and `_cat`.
 
 Waiting:
 - Compaction, and keying the documents by incarnation, wait for Dagda 0.9.0 (Decisions).

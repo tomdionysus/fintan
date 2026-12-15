@@ -62,7 +62,8 @@ project:
       The index service: indexes created, dropped, listed, their schemas grown, and
       searched in one register space, and written on demand from the host's document source under a lease each,
       let go when idle; an index held in many shards by id hash, each with its own writer,
-      searched as one, and a shard past its bound split in two behind it; each index's
+      searched as one, or its shards in groups on several nodes whose shares merge to the
+      same answer, and a shard past its bound split in two behind it; each index's
       status (documents, segments, bytes, merges owed, each shard's cursor). Not yet:
       fintand.
       The design and the plan are in TODO/.

@@ -10,8 +10,10 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -137,6 +139,115 @@ TEST(SegmentSearcher, AcrossSegmentsAnswersAsTheReferenceIndex) { across_segment
 
 // The reference index forgets a removed document's statistics, the shard does not: all but scores agree.
 TEST(SegmentSearcher, AcrossSegmentsLeavesDeletedDocumentsOut) { across_segments(301, true); }
+
+// The segments searched in groups, as nodes each holding some of an index's shards search them: every group's statistics
+// added, each group's share taken by the sums, the shares merged.
+query::Results scattered(const std::vector<std::vector<fintan::segment::Part>>& groups, const query::Request& request) {
+  fintan::segment::Statistics sums;
+  for (const auto& group : groups) sums.add(fintan::segment::gather(group, request.query));
+  std::vector<fintan::segment::Share> shares;
+  for (const auto& group : groups) shares.push_back(fintan::segment::share(group, sums, request));
+  return fintan::segment::merge(std::move(shares), request);
+}
+
+// Scores and sort values to the bit, so a page begun on one node goes on from another.
+void expect_identical(const Answer& whole, const Answer& apart, const std::string& context) {
+  expect_same(whole, apart, true, context);
+  if (!whole.results || !apart.results || whole.results->hits.size() != apart.results->hits.size()) return;
+  for (std::size_t i = 0; i < whole.results->hits.size(); ++i) {
+    EXPECT_EQ(whole.results->hits[i].score, apart.results->hits[i].score) << context << " hit " << i;
+    EXPECT_EQ(whole.results->hits[i].sort, apart.results->hits[i].sort) << context << " hit " << i;
+  }
+}
+
+TEST(SegmentSearcher, ScatteredAnswersAsOneSearch) {
+  int hits = 0, refused = 0;
+  for (std::uint64_t seed = 401; seed <= 432; ++seed) {
+    Generator generate(seed);
+    const std::size_t count = 2 + seed % 5;
+    std::vector<SegmentWriter> writers(count, SegmentWriter(schema()));
+    for (const auto& document : generate.corpus(60)) writers[generate.below(count)].add(document);
+    std::vector<Segment> segments;
+    std::vector<std::vector<bool>> deleted;
+    for (auto& writer : writers) {
+      segments.push_back(Segment::open(writer.finish()));
+      deleted.emplace_back(segments.back().size());
+      for (std::size_t d = 0; d < segments.back().size(); ++d) deleted.back()[d] = generate.chance(seed % 2 ? 40 : 0);
+    }
+    // Some groups may hold no segment, as a shard not yet flushed.
+    std::vector<fintan::segment::Part> whole;
+    std::vector<std::vector<fintan::segment::Part>> groups(1 + seed % 4);
+    for (std::size_t i = 0; i < count; ++i) {
+      whole.push_back({segments[i], deleted[i]});
+      groups[generate.below(groups.size())].push_back({segments[i], deleted[i]});
+    }
+    for (int r = 0; r < 60; ++r) {
+      auto request = generate.request(true);
+      const std::string context = "seed " + std::to_string(seed) + " request " + std::to_string(r);
+      const Answer want = answer([&] { return fintan::segment::search(whole, request); });
+      expect_identical(want, answer([&] { return scattered(groups, request); }), context);
+      refused += want.results ? 0 : 1;
+      if (!want.results || want.results->hits.empty()) continue;
+      ++hits;
+      const auto& middle = want.results->hits[want.results->hits.size() / 2];
+      request.from = 0;
+      request.search_after = query::Cursor{middle.sort, middle.id};
+      expect_identical(answer([&] { return fintan::segment::search(whole, request); }), answer([&] { return scattered(groups, request); }),
+                       context + " after " + middle.id);
+    }
+  }
+  EXPECT_GT(hits, 32 * 60 / 5);
+  EXPECT_GT(refused, 0);
+}
+
+// A prefix's term that only a deleted document holds in one group and a live one in the other: its frequency counts
+// both, and the terms the prefix stands for are the whole index's first.
+TEST(SegmentSearcher, CountsAPrefixsTermWhereOnlyDeletedDocumentsHoldIt) {
+  const auto segment_of = [](const std::vector<std::pair<std::string, std::string>>& tags) {
+    SegmentWriter writer(schema());
+    for (const auto& [id, tag] : tags) writer.add(Document{id, 1, {{"tag", tag}}});
+    return Segment::open(writer.finish());
+  };
+  const Segment left = segment_of({{"a", "pa"}, {"b", "pb"}, {"c", "pc"}});
+  const Segment right = segment_of({{"d", "pa"}, {"e", "pb"}, {"f", "pd"}});
+  const std::vector<bool> left_deleted{true, false, false}, right_deleted{false, true, false};
+  query::Request request;
+  request.query = {query::PhrasePrefix{"tag", "p", 2}};
+  const auto there = fintan::segment::gather({{left, left_deleted}}, request.query);
+  ASSERT_EQ(there.fields.size(), 1u);
+  const auto& field = there.fields.begin()->second;
+  EXPECT_EQ(field.totals.documents, 3u);
+  EXPECT_EQ(field.frequencies, (std::map<std::string, std::uint64_t, std::less<>>{{"pa", 1}, {"pb", 1}, {"pc", 1}}));
+  EXPECT_EQ(field.prefixes.at("p"), (std::set<std::string, std::less<>>{"pb", "pc"}));
+
+  const auto whole = fintan::segment::search({{left, left_deleted}, {right, right_deleted}}, request);
+  ASSERT_EQ(whole.total, 2u);  // b and d: pa and pb are the first two live
+  expect_identical({whole, ""}, {scattered({{{left, left_deleted}}, {{right, right_deleted}}}, request), ""}, "prefix");
+}
+
+TEST(SegmentSearcher, RefusesStatisticsAndSharesNotTheRequests) {
+  SegmentWriter writer(schema());
+  writer.add(Document{"a", 1, {{"tag", std::string("x")}}});
+  const Segment segment = Segment::open(writer.finish());
+  const std::vector<bool> none;
+  const std::vector<fintan::segment::Part> parts{{segment, none}};
+  query::Request request;
+  request.query = {query::Term{"tag", "x"}};
+  EXPECT_THROW(fintan::segment::share(parts, {}, request), std::invalid_argument);
+  EXPECT_THROW(fintan::segment::share(parts, fintan::segment::gather(parts, {query::Term{"tag", "y"}}), request), std::invalid_argument);
+  auto wrong = fintan::segment::gather(parts, request.query);
+  wrong.fields.begin()->second.frequencies["x"] = 2;  // past the field's one document
+  EXPECT_THROW(fintan::segment::share(parts, wrong, request), std::invalid_argument);
+
+  const auto share = fintan::segment::share(parts, fintan::segment::gather(parts, request.query), request);
+  EXPECT_EQ(fintan::segment::merge({share}, request).total, 1u);
+  auto sorted = request;
+  sorted.sort = {{"size", true, false}, {"tag", true, false}};
+  EXPECT_THROW(fintan::segment::merge({share}, sorted), std::invalid_argument);
+  auto counted = request;
+  counted.aggregations.push_back({"tags", query::TermsAggregation{"tag", 10}});
+  EXPECT_THROW(fintan::segment::merge({share}, counted), std::invalid_argument);
+}
 
 TEST(SegmentSearcher, NoSegmentsAnswerNothing) {
   query::Request request;

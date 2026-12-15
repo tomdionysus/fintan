@@ -21,19 +21,19 @@ Next, in order, each part red then green:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, searches over several indexes, is done (COMPLETED);
    - 11c, cluster health and the common `_cat` endpoints, is done (COMPLETED);
-   - 11d, next: scattering a large index's search over the nodes (design 9.4, settled, no code
-     yet), in order: in the library, the statistics of some shards as a value, their sum, and a
-     search of some shards by given sums, with the merge, each compared with one whole search;
-     then the messages, their codec and the deadline in `server/`; then the interop gate with
-     the official clients, by hand.
-     For the library part, from reading `fintan/segment/searcher.cpp`: only Term, Match, Phrase
-     and PhrasePrefix take statistics, through `Statistics::field`, `frequency` and `expand`, and
-     which terms they take follows from the query and the field's definition, so gathering walks
-     the query and runs no search. A prefix's answer from a shard must carry each term's
-     frequency and whether a live document there holds it, up to the shard's own `most`th live
-     term: a term live in one shard may be held only by deleted documents in another, whose
-     frequency still counts. `Run` then takes its statistics from the parts or from the sums.
-     Aggregations merge as `Counts`, before `finish` cuts a terms aggregation to size.
+   - 11d, in progress: scattering a large index's search over the nodes (design 9.4):
+     1. The library part is done (COMPLETED): `segment::gather`, `Statistics::add`,
+        `segment::share` and `segment::merge` (`fintan/segment/searcher.h`), and
+        `Indexes::gather` and `Indexes::share` over named shards (`fintan/index/indexes.h`).
+        Not measured: whether one node's search, now made of these steps, is as fast as before.
+     2. Next, in `server/`: a port for the two rounds and its adapter over Dannan's messages
+        (the pattern is `node_owners`; list it in the IoC check), their codec, one deadline,
+        `scatter_documents`, the rendezvous choice of node, `_shards` failures and
+        `allow_partial_search_results`. To settle there: a shard whose manifest moved between
+        the rounds is in `missing`, which under steady indexing would be common, so the whole
+        search is better tried again within the deadline before it is called failed; and a
+        share's aggregation counts are uncut, so the codec needs the `kMaxBuckets` bound.
+     3. The interop gate with the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON

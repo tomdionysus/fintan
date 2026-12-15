@@ -17,6 +17,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "fintan/analysis/analyser.h"
 #include "fintan/query/term_match.h"
@@ -73,73 +74,155 @@ double idf(const FieldStatistics& statistics, std::uint64_t holding) {
   return std::log(1 + (documents - n + 0.5) / (n + 0.5));
 }
 
-// The statistics BM25 takes, summed over every part searched, deleted documents included. A field is the same type in
-// every segment of a shard (its schema); a segment of another type for it is left out.
-class Statistics {
- public:
-  explicit Statistics(const std::vector<Part>& parts) : _parts(parts) {}
+using FieldKey = std::pair<std::string, FieldType>;
 
-  FieldStatistics field(const schema::Field& field) const {
-    FieldStatistics sum;
-    for (const auto& part : _parts)
-      if (const auto number = same(part.segment, field)) {
-        const auto held = part.segment.statistics(*number);
-        sum.documents += held.documents;
-        sum.total_length += held.total_length;
-      }
-    return sum;
+FieldKey key_of(const schema::Field& field) { return {field.name, field.type}; }
+
+// The field of this name and type: a field is the same type in every segment of an index (its schema), and a segment of
+// another type for it is left out.
+std::optional<std::size_t> number_of(const Segment& segment, const FieldKey& field) {
+  const auto number = segment.field_number(field.first);
+  if (number && segment.fields()[*number].type != field.second) return std::nullopt;
+  return number;
+}
+
+bool live(const Part& part, std::uint32_t document) { return part.deleted.empty() || !part.deleted[document]; }
+
+// A value as a keyword field indexes it; a text field's, as it is.
+std::string folded(const schema::Field& field, std::string_view value) {
+  if (field.type != FieldType::kKeyword || !field.fold_keyword) return std::string(value);
+  return unicode::encode_utf8(unicode::nfkc_casefold(unicode::decode_utf8(value)));
+}
+
+std::vector<std::string> match_terms(const schema::Field& field, std::string_view text) {
+  std::vector<std::string> terms;
+  for (auto& token : analysis::analyse(text, field.analyser)) terms.push_back(std::move(token.term));
+  return terms;
+}
+
+// A phrase's words: the first term at each position, and the position.
+struct Words {
+  std::vector<std::uint32_t> positions;
+  std::vector<std::string> terms;
+};
+
+Words phrase_words(const schema::Field& field, std::string_view text) {
+  Words words;
+  for (auto& token : analysis::analyse(text, field.analyser))
+    if (words.positions.empty() || words.positions.back() != token.position) {
+      words.positions.push_back(token.position);
+      words.terms.push_back(std::move(token.term));
+    }
+  return words;
+}
+
+// What a query looks up in one field: its terms, and its prefixes, each with the most terms it may stand for.
+struct Wanted {
+  std::set<std::string> terms;
+  std::map<std::string, std::size_t> prefixes;
+};
+
+// Adds what the query looks up as this segment's fields read it, as Run::evaluate will. A clause the search refuses adds
+// nothing, or no more than one it takes.
+void want(const Segment& segment, const query::Query& query, std::map<FieldKey, Wanted>& wanted) {
+  const auto scored = [&](const std::string& name) -> const schema::Field* {
+    const auto number = segment.field_number(name);
+    if (!number) return nullptr;
+    const auto& field = segment.fields()[*number];
+    return field.type == FieldType::kText || field.type == FieldType::kKeyword ? &field : nullptr;
+  };
+  std::visit(
+      [&](const auto& node) {
+        using Node = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<Node, query::Bool>) {
+          for (const auto* clauses : {&node.must, &node.filter, &node.should, &node.must_not})
+            for (const auto& clause : *clauses) want(segment, clause, wanted);
+        } else if constexpr (std::is_same_v<Node, query::Term>) {
+          if (const auto* field = scored(node.field)) wanted[key_of(*field)].terms.insert(folded(*field, node.value));
+        } else if constexpr (std::is_same_v<Node, query::Match> || std::is_same_v<Node, query::Phrase>) {
+          const auto* field = scored(node.field);
+          if (!field) return;
+          auto& terms = wanted[key_of(*field)].terms;
+          if (field->type == FieldType::kKeyword) {
+            terms.insert(folded(*field, node.text));
+          } else {
+            for (auto& term : std::is_same_v<Node, query::Match> ? match_terms(*field, node.text) : phrase_words(*field, node.text).terms)
+              terms.insert(std::move(term));
+          }
+        } else if constexpr (std::is_same_v<Node, query::PhrasePrefix>) {
+          const auto* field = scored(node.field);
+          if (!field) return;
+          auto& out = wanted[key_of(*field)];
+          auto terms = field->type == FieldType::kKeyword ? std::vector<std::string>{folded(*field, node.text)} : phrase_words(*field, node.text).terms;
+          if (terms.empty()) return;
+          auto& most = out.prefixes[terms.back()];
+          most = std::max(most, std::min(node.max_expansions, query::kMaxExpansions));
+          terms.pop_back();
+          for (auto& term : terms) out.terms.insert(std::move(term));
+        }
+      },
+      query.node);
+}
+
+// The first `most` terms of the field in byte order that begin with prefix and that a live document holds, in any part:
+// a deleted document's terms crowd out none.
+std::set<std::string, std::less<>> expand(const std::vector<Part>& parts, const FieldKey& field, std::string_view prefix, std::size_t most) {
+  std::set<std::string, std::less<>> found;
+  if (most == 0) return found;
+  for (const auto& part : parts) {
+    const auto number = number_of(part.segment, field);
+    if (!number) continue;
+    part.segment.walk(*number, prefix, [&](std::string_view term, std::uint32_t) {
+      if (found.size() == most && term > *found.rbegin()) return false;
+      if (found.contains(term)) return true;
+      const auto held = part.segment.documents(*number, term);
+      if (std::none_of(held.begin(), held.end(), [&](const Posting& posting) { return live(part, posting.document); })) return true;
+      found.emplace(term);
+      if (found.size() > most) found.erase(std::prev(found.end()));
+      return true;
+    });
   }
+  return found;
+}
+
+// The statistics a search scores by, as the query takes them: what it takes and they lack is refused, not taken as 0.
+class Given {
+ public:
+  explicit Given(const Statistics& statistics) : _statistics(statistics) {}
+
+  const FieldStatistics& field(const schema::Field& field) const { return of(field).totals; }
 
   std::uint64_t frequency(const schema::Field& field, std::string_view term) const {
-    std::uint64_t sum = 0;
-    for (const auto& part : _parts)
-      if (const auto number = same(part.segment, field)) sum += part.segment.document_frequency(*number, term);
-    return sum;
+    const auto& held = of(field);
+    const auto at = held.frequencies.find(term);
+    if (at == held.frequencies.end()) throw std::invalid_argument("statistics without a term of field " + field.name);
+    // More than the field's documents is no index's, and has no idf.
+    if (at->second > held.totals.documents) throw std::invalid_argument("statistics of field " + field.name + " count a term past its documents");
+    return at->second;
   }
 
-  // The first `most` terms of the field in byte order that begin with prefix and that a live document holds, in any
-  // part: a deleted document's terms crowd out none.
   std::vector<std::string> expand(const schema::Field& field, std::string_view prefix, std::size_t most) const {
-    std::set<std::string, std::less<>> found;
-    if (most == 0) return {};
-    for (const auto& part : _parts) {
-      const auto number = same(part.segment, field);
-      if (!number) continue;
-      part.segment.walk(*number, prefix, [&](std::string_view term, std::uint32_t) {
-        if (found.size() == most && term > *found.rbegin()) return false;
-        if (found.contains(term)) return true;
-        const auto held = part.segment.documents(*number, term);
-        if (std::none_of(held.begin(), held.end(), [&](const Posting& posting) { return part.deleted.empty() || !part.deleted[posting.document]; }))
-          return true;
-        found.emplace(term);
-        if (found.size() > most) found.erase(std::prev(found.end()));
-        return true;
-      });
-    }
-    return {found.begin(), found.end()};
+    const auto& held = of(field);
+    const auto at = held.prefixes.find(prefix);
+    if (at == held.prefixes.end()) throw std::invalid_argument("statistics without a prefix of field " + field.name);
+    const auto& terms = at->second;
+    return {terms.begin(), std::next(terms.begin(), static_cast<std::ptrdiff_t>(std::min(most, terms.size())))};
   }
 
  private:
-  static std::optional<std::size_t> same(const Segment& segment, const schema::Field& field) {
-    const auto number = segment.field_number(field.name);
-    if (number && segment.fields()[*number].type != field.type) return std::nullopt;
-    return number;
+  const Statistics::Field& of(const schema::Field& field) const {
+    const auto at = _statistics.fields.find(key_of(field));
+    if (at == _statistics.fields.end()) throw std::invalid_argument("statistics without field " + field.name);
+    return at->second;
   }
 
-  const std::vector<Part>& _parts;
-};
-
-// An aggregation's counts over the parts so far: what finish() makes its result from.
-struct Counts {
-  std::map<query::SortValue, std::size_t> terms;
-  std::map<double, std::size_t> histogram;
-  query::Stats stats;
+  const Statistics& _statistics;
 };
 
 // One search's view of one segment: its live documents, its fields by name, and the shard's statistics.
 class Run {
  public:
-  Run(const Segment& segment, const std::vector<bool>& deleted, const Statistics& statistics) : _segment(segment), _deleted(deleted), _statistics(statistics) {}
+  Run(const Segment& segment, const std::vector<bool>& deleted, const Given& statistics) : _segment(segment), _deleted(deleted), _statistics(statistics) {}
 
   bool live(std::uint32_t document) const { return _deleted.empty() || !_deleted[document]; }
 
@@ -153,7 +236,7 @@ class Run {
   }
 
   Scores evaluate(const query::Query& query) const;
-  void count(const query::Aggregation& aggregation, const Scores& matched, Counts& counts) const;
+  void count(const query::Aggregation& aggregation, const Scores& matched, AggregationCounts& counts) const;
   std::vector<query::SortValue> sort_values(const std::vector<query::SortKey>& keys, const std::vector<std::optional<std::size_t>>& fields,
                                             std::uint32_t document, double score) const;
 
@@ -168,7 +251,7 @@ class Run {
 
   const Segment& _segment;
   const std::vector<bool>& _deleted;
-  const Statistics& _statistics;
+  const Given& _statistics;
 };
 
 Scores Run::every(const std::function<bool(std::uint32_t)>& matches) const {
@@ -341,10 +424,6 @@ Scores Run::evaluate_bool(const query::Bool& node) const {
 }
 
 Scores Run::evaluate(const query::Query& query) const {
-  const auto folded = [&](std::size_t field, std::string_view value) {
-    if (at(field).type != FieldType::kKeyword || !at(field).fold_keyword) return std::string(value);
-    return unicode::encode_utf8(unicode::nfkc_casefold(unicode::decode_utf8(value)));
-  };
   const auto terms_field = [&](const std::string& name, const char* kind) {
     return field(name, {FieldType::kText, FieldType::kKeyword}, std::string("a ") + kind + " query takes a text or keyword field, and ", " is neither");
   };
@@ -356,26 +435,20 @@ Scores Run::evaluate(const query::Query& query) const {
         } else if constexpr (std::is_same_v<Node, query::Term>) {
           const auto f = terms_field(node.field, "term");
           if (!f) return {};
-          return score_terms(*f, {folded(*f, node.value)});
+          return score_terms(*f, {folded(at(*f), node.value)});
         } else if constexpr (std::is_same_v<Node, query::Match>) {
           const auto f = terms_field(node.field, "match");
           if (!f) return {};
-          if (at(*f).type == FieldType::kKeyword) return score_terms(*f, {folded(*f, node.text)});
-          std::vector<std::string> terms;
-          for (auto& token : analysis::analyse(node.text, at(*f).analyser)) terms.push_back(std::move(token.term));
-          return score_terms(*f, terms);
+          if (at(*f).type == FieldType::kKeyword) return score_terms(*f, {folded(at(*f), node.text)});
+          return score_terms(*f, match_terms(at(*f), node.text));
         } else if constexpr (std::is_same_v<Node, query::Phrase>) {
           const auto f = terms_field(node.field, "phrase");
           if (!f) return {};
-          if (at(*f).type == FieldType::kKeyword) return score_terms(*f, {folded(*f, node.text)});
-          std::vector<std::uint32_t> positions;
+          if (at(*f).type == FieldType::kKeyword) return score_terms(*f, {folded(at(*f), node.text)});
+          auto words = phrase_words(at(*f), node.text);
           std::vector<std::vector<std::string>> terms;
-          for (auto& token : analysis::analyse(node.text, at(*f).analyser))
-            if (positions.empty() || positions.back() != token.position) {
-              positions.push_back(token.position);
-              terms.push_back({std::move(token.term)});
-            }
-          return score_phrase(*f, positions, terms);
+          for (auto& term : words.terms) terms.push_back({std::move(term)});
+          return score_phrase(*f, words.positions, terms);
         } else if constexpr (std::is_same_v<Node, query::PhrasePrefix>) {
           const auto f = terms_field(node.field, "phrase prefix");
           if (node.max_expansions > query::kMaxExpansions)
@@ -383,7 +456,7 @@ Scores Run::evaluate(const query::Query& query) const {
           if (!f) return {};
           if (at(*f).type == FieldType::kKeyword) {
             // One word, the whole value; a keyword keeps no positions, and each of a document's values is its own place.
-            const auto expanded = _statistics.expand(at(*f), folded(*f, node.text), node.max_expansions);
+            const auto expanded = _statistics.expand(at(*f), folded(at(*f), node.text), node.max_expansions);
             const FieldStatistics statistics = _statistics.field(at(*f));
             double idf_sum = 0;
             std::map<std::uint32_t, double> frequency;
@@ -396,26 +469,22 @@ Scores Run::evaluate(const query::Query& query) const {
             for (const auto& [document, held] : frequency) scores.push_back({document, idf_sum * saturation(*f, held, document, average_length(statistics))});
             return scores;
           }
-          std::vector<std::uint32_t> positions;
+          auto words = phrase_words(at(*f), node.text);
+          if (words.terms.empty()) return {};
           std::vector<std::vector<std::string>> terms;
-          for (auto& token : analysis::analyse(node.text, at(*f).analyser))
-            if (positions.empty() || positions.back() != token.position) {
-              positions.push_back(token.position);
-              terms.push_back({std::move(token.term)});
-            }
-          if (terms.empty()) return {};
+          for (auto& term : words.terms) terms.push_back({std::move(term)});
           terms.back() = _statistics.expand(at(*f), terms.back().front(), node.max_expansions);
           if (terms.back().empty()) return {};
-          return score_phrase(*f, positions, terms);
+          return score_phrase(*f, words.positions, terms);
         } else if constexpr (std::is_same_v<Node, query::Prefix>) {
           const auto f = terms_field(node.field, "prefix");
           if (!f) return {};
-          const std::string prefix = folded(*f, node.value);
+          const std::string prefix = folded(at(*f), node.value);
           return matching_terms(*f, prefix, [](std::string_view) { return true; });
         } else if constexpr (std::is_same_v<Node, query::Wildcard>) {
           const auto f = terms_field(node.field, "wildcard");
           if (!f) return {};
-          const std::string pattern = folded(*f, node.pattern);
+          const std::string pattern = folded(at(*f), node.pattern);
           query::wildcard_matches(pattern, "");  // refuses an overlong pattern even when no term is held
           return matching_terms(*f, "", [&](std::string_view term) { return query::wildcard_matches(pattern, term); });
         } else if constexpr (std::is_same_v<Node, query::Regexp>) {
@@ -428,7 +497,7 @@ Scores Run::evaluate(const query::Query& query) const {
           if (node.edits > query::kMaxEdits)
             throw std::invalid_argument("fuzzy edits " + std::to_string(node.edits) + " past " + std::to_string(query::kMaxEdits));
           if (!f) return {};
-          const std::u32string value = unicode::decode_utf8(folded(*f, node.value));
+          const std::u32string value = unicode::decode_utf8(folded(at(*f), node.value));
           const std::size_t fixed = std::min(node.prefix_length, value.size());
           const std::u32string prefix = value.substr(0, fixed);
           const std::string rest = unicode::encode_utf8(std::u32string_view(value).substr(fixed));
@@ -475,7 +544,7 @@ void check_size(const query::Aggregation& aggregation, std::size_t size) {
     throw std::invalid_argument("aggregation " + aggregation.name + " asks more than " + std::to_string(query::kMaxBuckets) + " buckets");
 }
 
-void Run::count(const query::Aggregation& aggregation, const Scores& matched, Counts& counts) const {
+void Run::count(const query::Aggregation& aggregation, const Scores& matched, AggregationCounts& counts) const {
   const auto field_for = [&](const std::string& name, std::initializer_list<FieldType> types) {
     return field(name, types, "aggregation " + aggregation.name + " cannot take field ", " of its type");
   };
@@ -531,16 +600,22 @@ void Run::count(const query::Aggregation& aggregation, const Scores& matched, Co
       aggregation.kind);
 }
 
+// Refuses a histogram whose buckets, the empty ones between included, are too many: one share's alone, or all of them.
+void check_span(const query::Aggregation& aggregation, const AggregationCounts& counts) {
+  if (counts.histogram.empty()) return;
+  if (counts.histogram.rbegin()->first - counts.histogram.begin()->first + 1 > static_cast<double>(query::kMaxBuckets))
+    throw std::invalid_argument("aggregation " + aggregation.name + " gives more than " + std::to_string(query::kMaxBuckets) + " buckets");
+}
+
 // The aggregation's result from its counts over every part; its checks again, for a search no part of which held the
 // field.
-query::AggregationResult finish(const query::Aggregation& aggregation, Counts counts) {
+query::AggregationResult finish(const query::Aggregation& aggregation, AggregationCounts counts) {
   const auto histogram = [&](double interval) {
     check_interval(aggregation, interval);
+    check_span(aggregation, counts);
     std::vector<query::Bucket> buckets;
     if (counts.histogram.empty()) return buckets;
     const double first = counts.histogram.begin()->first, last = counts.histogram.rbegin()->first;
-    if (last - first + 1 > static_cast<double>(query::kMaxBuckets))
-      throw std::invalid_argument("aggregation " + aggregation.name + " gives more than " + std::to_string(query::kMaxBuckets) + " buckets");
     for (double key = first; key <= last; key += 1) {
       const auto found = counts.histogram.find(key);
       buckets.push_back({key * interval, found == counts.histogram.end() ? 0 : found->second});
@@ -593,25 +668,125 @@ std::vector<query::SortValue> Run::sort_values(const std::vector<query::SortKey>
   return out;
 }
 
+void add_counts(AggregationCounts& sum, const AggregationCounts& more) {
+  for (const auto& [key, count] : more.terms) sum.terms[key] += count;
+  for (const auto& [key, count] : more.histogram) sum.histogram[key] += count;
+  if (more.stats.count == 0) return;
+  sum.stats.min = sum.stats.count == 0 ? more.stats.min : std::min(sum.stats.min, more.stats.min);
+  sum.stats.max = sum.stats.count == 0 ? more.stats.max : std::max(sum.stats.max, more.stats.max);
+  sum.stats.sum += more.stats.sum;
+  sum.stats.count += more.stats.count;
+}
+
+void check_deleted(const std::vector<Part>& parts) {
+  for (const auto& part : parts)
+    if (!part.deleted.empty() && part.deleted.size() != part.segment.size())
+      throw std::invalid_argument("a deleted set of " + std::to_string(part.deleted.size()) + " flags for a segment of " + std::to_string(part.segment.size()));
+}
+
+// The order of a request's hits, its window and cursor checked.
+class Order {
+ public:
+  explicit Order(const query::Request& request) : _keys(request.sort.empty() ? std::vector<query::SortKey>{{"", false, false}} : request.sort) {
+    constexpr std::size_t kMax = query::kMaxResultWindow;
+    if (request.search_after) {
+      if (request.from != 0) throw std::invalid_argument("a request with a cursor takes no from");
+      if (request.size > kMax) throw std::invalid_argument("size " + std::to_string(request.size) + " is past " + std::to_string(kMax));
+    } else if (request.from > kMax || request.size > kMax - request.from) {
+      throw std::invalid_argument("from + size is past " + std::to_string(kMax));
+    }
+    if (request.search_after && request.search_after->values.size() != _keys.size()) throw std::invalid_argument("a cursor gives one value per sort key");
+  }
+
+  const std::vector<query::SortKey>& keys() const { return _keys; }
+
+  int compare(const std::vector<query::SortValue>& a, std::string_view a_id, const std::vector<query::SortValue>& b, std::string_view b_id) const {
+    for (std::size_t k = 0; k < _keys.size(); ++k) {
+      const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
+      if (a_missing && b_missing) continue;
+      if (a_missing != b_missing) return (a_missing == _keys[k].missing_first) ? -1 : 1;
+      if (a[k] == b[k]) continue;
+      const bool less = a[k] < b[k];
+      return (less == _keys[k].ascending) ? -1 : 1;
+    }
+    return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
+  }
+
+  // Puts the first `end` hits in order and drops the rest; the order is total.
+  void first(std::vector<query::Hit>& hits, std::size_t end) const {
+    end = std::min(end, hits.size());
+    std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(end), hits.end(),
+                      [&](const query::Hit& a, const query::Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
+    hits.erase(hits.begin() + static_cast<std::ptrdiff_t>(end), hits.end());
+  }
+
+ private:
+  std::vector<query::SortKey> _keys;
+};
+
 }  // namespace
+
+void Statistics::add(const Statistics& other) {
+  for (const auto& [key, more] : other.fields) {
+    auto& sum = fields[key];
+    sum.totals.documents += more.totals.documents;
+    sum.totals.total_length += more.totals.total_length;
+    for (const auto& [term, frequency] : more.frequencies) sum.frequencies[term] += frequency;
+    for (const auto& [prefix, terms] : more.prefixes) sum.prefixes[prefix].insert(terms.begin(), terms.end());
+  }
+}
+
+Statistics gather(const std::vector<Part>& parts, const query::Query& query) {
+  check_deleted(parts);
+  std::map<FieldKey, Wanted> wanted;
+  for (const auto& part : parts) want(part.segment, query, wanted);
+  Statistics out;
+  for (const auto& [key, asked] : wanted) {
+    auto& field = out.fields[key];
+    for (const auto& term : asked.terms) field.frequencies[term] = 0;
+    for (const auto& part : parts) {
+      const auto number = number_of(part.segment, key);
+      if (!number) continue;
+      const auto held = part.segment.statistics(*number);
+      field.totals.documents += held.documents;
+      field.totals.total_length += held.total_length;
+      for (const auto& term : asked.terms) field.frequencies[term] += part.segment.document_frequency(*number, term);
+    }
+    for (const auto& [prefix, most] : asked.prefixes) {
+      auto& terms = field.prefixes[prefix];
+      terms = expand(parts, key, prefix, most);
+      // With its terms, those between them that only deleted documents hold here: live in another shard, such a term may
+      // be among the index's first, and its frequency counts these documents. With fewer terms than asked, any may be.
+      if (most == 0) continue;
+      std::map<std::string, std::uint64_t, std::less<>> frequencies;
+      for (const auto& part : parts)
+        if (const auto number = number_of(part.segment, key))
+          part.segment.walk(*number, prefix, [&](std::string_view term, std::uint32_t frequency) {
+            if (terms.size() == most && term > *terms.rbegin()) return false;
+            frequencies[std::string(term)] += frequency;
+            return true;
+          });
+      // Each is the term's whole frequency in these parts, so one asked for twice is not counted twice.
+      for (const auto& [term, frequency] : frequencies) field.frequencies[term] = frequency;
+    }
+  }
+  return out;
+}
 
 query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request) {
   return search(std::vector<Part>{{segment, deleted}}, request);
 }
 
 query::Results search(const std::vector<Part>& parts, const query::Request& request) {
-  for (const auto& part : parts)
-    if (!part.deleted.empty() && part.deleted.size() != part.segment.size())
-      throw std::invalid_argument("a deleted set of " + std::to_string(part.deleted.size()) + " flags for a segment of " + std::to_string(part.segment.size()));
-  constexpr std::size_t kMax = query::kMaxResultWindow;
-  if (request.search_after) {
-    if (request.from != 0) throw std::invalid_argument("a request with a cursor takes no from");
-    if (request.size > kMax) throw std::invalid_argument("size " + std::to_string(request.size) + " is past " + std::to_string(kMax));
-  } else if (request.from > kMax || request.size > kMax - request.from) {
-    throw std::invalid_argument("from + size is past " + std::to_string(kMax));
-  }
-  const std::vector<query::SortKey> keys = request.sort.empty() ? std::vector<query::SortKey>{{"", false, false}} : request.sort;
-  if (request.search_after && request.search_after->values.size() != keys.size()) throw std::invalid_argument("a cursor gives one value per sort key");
+  std::vector<Share> shares;
+  shares.push_back(share(parts, gather(parts, request.query), request));
+  return merge(std::move(shares), request);
+}
+
+Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request) {
+  check_deleted(parts);
+  const Order order(request);
+  const auto& keys = order.keys();
   // Each part's sort fields by number.
   std::vector<std::vector<std::optional<std::size_t>>> fields(parts.size());
   for (const auto& key : keys) {
@@ -623,47 +798,48 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
       fields[p].push_back(field);
     }
   }
-  const auto compare = [&](const std::vector<query::SortValue>& a, std::string_view a_id, const std::vector<query::SortValue>& b, std::string_view b_id) {
-    for (std::size_t k = 0; k < keys.size(); ++k) {
-      const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
-      if (a_missing && b_missing) continue;
-      if (a_missing != b_missing) return (a_missing == keys[k].missing_first) ? -1 : 1;
-      if (a[k] == b[k]) continue;
-      const bool less = a[k] < b[k];
-      return (less == keys[k].ascending) ? -1 : 1;
-    }
-    return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
-  };
 
-  const Statistics statistics(parts);
+  const Given given(statistics);
   std::vector<Run> runs;
   std::vector<Scores> matched;
-  std::vector<query::Hit> hits;
+  Share out;
   for (std::size_t p = 0; p < parts.size(); ++p) {
-    runs.emplace_back(parts[p].segment, parts[p].deleted, statistics);
+    runs.emplace_back(parts[p].segment, parts[p].deleted, given);
     matched.push_back(runs.back().evaluate(request.query));
     for (const auto& [document, score] : matched.back())
-      hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score)});
+      out.hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score)});
   }
-  query::Results results;
-  results.total = hits.size();
+  out.total = out.hits.size();
   for (const auto& aggregation : request.aggregations) {
-    Counts counts;
+    auto& counts = out.counts.emplace_back();
     for (std::size_t p = 0; p < parts.size(); ++p) runs[p].count(aggregation, matched[p], counts);
-    results.aggregations.push_back(finish(aggregation, std::move(counts)));
+    check_span(aggregation, counts);
   }
-  // Past the cursor, if any; then only the window is put in order, as the order is total.
+  // Past the cursor, if any; then only the window is put in order.
   if (request.search_after) {
     const auto& cursor = *request.search_after;
-    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const query::Hit& hit) { return compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; }),
-               hits.end());
+    std::erase_if(out.hits, [&](const query::Hit& hit) { return order.compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; });
   }
-  const std::size_t first = request.from, end = std::min(hits.size(), request.from + request.size);
-  if (first < end) {
-    std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(end), hits.end(),
-                      [&](const query::Hit& a, const query::Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
-    for (std::size_t i = first; i < end; ++i) results.hits.push_back(std::move(hits[i]));
+  order.first(out.hits, request.from + request.size);
+  return out;
+}
+
+query::Results merge(std::vector<Share> shares, const query::Request& request) {
+  const Order order(request);
+  query::Results results;
+  std::vector<AggregationCounts> counts(request.aggregations.size());
+  for (auto& one : shares) {
+    if (one.counts.size() != counts.size()) throw std::invalid_argument("a share with another number of aggregations than the request");
+    results.total += one.total;
+    for (std::size_t a = 0; a < counts.size(); ++a) add_counts(counts[a], one.counts[a]);
+    for (auto& hit : one.hits) {
+      if (hit.sort.size() != order.keys().size()) throw std::invalid_argument("a share's hit without one value per sort key");
+      results.hits.push_back(std::move(hit));
+    }
   }
+  for (std::size_t a = 0; a < counts.size(); ++a) results.aggregations.push_back(finish(request.aggregations[a], std::move(counts[a])));
+  order.first(results.hits, request.from + request.size);
+  results.hits.erase(results.hits.begin(), results.hits.begin() + static_cast<std::ptrdiff_t>(std::min(request.from, results.hits.size())));
   return results;
 }
 

@@ -534,30 +534,80 @@ TickReport Indexes::tick(std::int64_t now_ms) {
   return report;
 }
 
-std::optional<query::Results> Indexes::search(std::string_view name, const query::Request& request) {
+Indexes::Open* Indexes::open(std::string_view name) {
   const auto bytes = record(name);
   auto found = _open.find(name);
   if (found != _open.end() && (!bytes || found->second.record != *bytes)) {
     close(name);
     found = _open.end();
   }
-  if (!bytes) return std::nullopt;
+  if (!bytes) return nullptr;
   if (found == _open.end()) {
-    const auto decoded = decode_record(*bytes);  // a record not of its format is refused before a reader opens under it
+    auto decoded = decode_record(*bytes);  // a record not of its format is refused before a reader opens under it
     std::vector<ShardReader> readers;
     for (const auto& range : decoded.shards) readers.emplace_back(_objects, _registers, ShardName{std::string(name), range.shard});
     if (_open.size() == _bounds.readers) close(std::string(_recent.back()));
     _recent.emplace_front(name);
-    found = _open.emplace(std::string(name), Open{*bytes, std::move(readers), _recent.begin()}).first;
+    found = _open.emplace(std::string(name), Open{*bytes, decoded.incarnation, std::move(decoded.shards), std::move(readers), _recent.begin()}).first;
   } else {
     _recent.splice(_recent.begin(), _recent, found->second.recent);
   }
+  return &found->second;
+}
+
+ShardReader* Indexes::reader(Open& open, std::uint32_t shard) {
+  const auto at = std::find_if(open.shards.begin(), open.shards.end(), [&](const ShardRange& range) { return range.shard == shard; });
+  return at == open.shards.end() ? nullptr : &open.readers[static_cast<std::size_t>(at - open.shards.begin())];
+}
+
+std::optional<query::Results> Indexes::search(std::string_view name, const query::Request& request) {
+  auto* const found = open(name);
+  if (!found) return std::nullopt;
   std::vector<segment::Part> parts;
-  for (auto& reader : found->second.readers) {
+  for (auto& reader : found->readers) {
     reader.refresh();  // on a throw, each reader is as it was
     reader.parts(parts);
   }
   return segment::search(parts, request);
+}
+
+std::optional<Gathered> Indexes::gather(std::string_view name, std::uint64_t incarnation, const std::vector<std::uint32_t>& shards, const query::Query& query) {
+  auto* const found = open(name);
+  if (!found || found->incarnation != incarnation) return std::nullopt;
+  Gathered out;
+  std::vector<segment::Part> parts;
+  for (const auto shard : shards) {
+    auto* const held = reader(*found, shard);
+    if (!held) {
+      out.missing.push_back(shard);
+      continue;
+    }
+    held->refresh();
+    held->parts(parts);
+    out.read.push_back({shard, held->generation()});
+  }
+  out.statistics = segment::gather(parts, query);
+  return out;
+}
+
+std::optional<Shared> Indexes::share(std::string_view name, std::uint64_t incarnation, const std::vector<ShardRead>& shards,
+                                     const segment::Statistics& statistics, const query::Request& request) {
+  auto* const found = open(name);
+  if (!found || found->incarnation != incarnation) return std::nullopt;
+  Shared out;
+  std::vector<segment::Part> parts;
+  for (const auto& asked : shards) {
+    auto* const held = reader(*found, asked.shard);
+    // Not refreshed while it is the one asked for, though a later one may stand: the statistics are this one's.
+    if (held && held->generation() != asked.generation) held->refresh();
+    if (!held || held->generation() != asked.generation) {
+      out.missing.push_back(asked.shard);
+      continue;
+    }
+    held->parts(parts);
+  }
+  out.share = segment::share(parts, statistics, request);
+  return out;
 }
 
 }  // namespace fintan::index

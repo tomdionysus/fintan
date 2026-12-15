@@ -359,6 +359,81 @@ TEST(IndexesWriting, CommitsACursorPastAnotherShardsChanges) {
   EXPECT_EQ(ids_of(indexes.search("mail", everything())).size(), 5u);
 }
 
+// Two nodes each searching two of an index's four shards give the one search's answer, at the manifests they gathered
+// from.
+TEST(IndexesScattered, SharesOfTheShardsMakeTheWholeAnswer) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  Indexes on_b(b, b, b, source);
+  ASSERT_TRUE(on_a.create("mail", schema(), 4));
+  for (int i = 0; i < 40; ++i) source.put("mail", "d" + std::to_string(i));
+  on_a.changed("mail");
+  on_a.tick(0);
+  on_a.tick(1000);
+
+  query::Request request;
+  request.query.node = query::Match{"body", "fox"};
+  request.from = 3;
+  request.size = 20;
+  auto first = on_a.gather("mail", 1, {0, 2}, request.query);
+  const auto second = on_b.gather("mail", 1, {1, 3, 9}, request.query);
+  ASSERT_TRUE(first && second);
+  EXPECT_TRUE(first->missing.empty());
+  EXPECT_EQ(first->read.size(), 2u);
+  EXPECT_EQ(second->missing, (std::vector<std::uint32_t>{9}));
+  auto sums = first->statistics;
+  sums.add(second->statistics);
+  auto from_a = on_a.share("mail", 1, first->read, sums, request);
+  auto from_b = on_b.share("mail", 1, second->read, sums, request);
+  ASSERT_TRUE(from_a && from_b);
+  EXPECT_TRUE(from_a->missing.empty() && from_b->missing.empty());
+  EXPECT_LT(from_a->share.total, 40u);
+  const auto merged = fintan::segment::merge({from_a->share, from_b->share}, request);
+  const auto whole = on_a.search("mail", request);
+  ASSERT_TRUE(whole);
+  EXPECT_EQ(merged.total, 40u);
+  EXPECT_EQ(ids_of(merged), ids_of(whole));
+  ASSERT_EQ(merged.hits.size(), 20u);
+  EXPECT_EQ(merged.hits.front().score, whole->hits.front().score);
+}
+
+TEST(IndexesScattered, AShardPastItsManifestHasNoShare) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, source);
+  Indexes on_b(b, b, b, source);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  EXPECT_FALSE(on_a.gather("other", 1, {0}, everything().query));
+  EXPECT_FALSE(on_a.gather("mail", 2, {0}, everything().query));  // another incarnation
+  EXPECT_FALSE(on_a.share("mail", 2, {{0, 0}}, {}, everything()));
+  write(a, "mail", {"a", "b"}, "c1");
+  const auto before = on_a.gather("mail", 1, {0}, everything().query);
+  ASSERT_TRUE(before);
+  write(b, "mail", {"c"}, "c2");
+
+  // The reader that gathered still holds that manifest; another node's, opened now, holds the later one.
+  const auto held = on_a.share("mail", 1, before->read, before->statistics, everything());
+  ASSERT_TRUE(held);
+  EXPECT_TRUE(held->missing.empty());
+  EXPECT_EQ(held->share.total, 2u);
+  const auto moved = on_b.share("mail", 1, before->read, before->statistics, everything());
+  ASSERT_TRUE(moved);
+  EXPECT_EQ(moved->missing, (std::vector<std::uint32_t>{0}));
+  EXPECT_EQ(moved->share.total, 0u);
+
+  // A node whose reader is behind the manifest asked for takes the later one first.
+  const auto after = on_b.gather("mail", 1, {0}, everything().query);
+  ASSERT_TRUE(after);
+  const auto caught_up = on_a.share("mail", 1, after->read, after->statistics, everything());
+  ASSERT_TRUE(caught_up);
+  EXPECT_EQ(caught_up->share.total, 3u);
+}
+
 TEST(IndexesWriting, PullsInBatchesWithinATick) {
   FakeCluster cluster;
   FakeSource source;

@@ -2,6 +2,19 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11d, part 1, scattering in the library
+
+- Some shards' statistics for a query as a value, their sum, a share of the answer by given
+  sums, and the merge (`fintan/segment/searcher.h`); the same over named shards at the
+  manifests they were gathered from (`Indexes::gather`, `Indexes::share`). `segment::search`
+  is now these steps over one group, so there is one scorer.
+- Gate: 388 of 388 on corvus-jupiter (2 disabled), 5 of them new. The red run, with the sum,
+  the merge, the refusals and the shards stubbed, failed all 5. One compares 1,920 generated
+  requests, and each one's next page, over 1 to 4 groups, half with deletes, with one search:
+  scores and sort values to the bit.
+- Valgrind over the 11 tests of the two suites: no error and no leak.
+- Not run: TSan, the fuzz targets, the install and package test, or the search measurements.
+
 ## 2026-12-15: step 11c, cluster health and `_cat`
 
 - `_cluster/health`, with its waits answered from the API's tick, and `_cat/aliases` (always

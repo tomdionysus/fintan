@@ -223,6 +223,13 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
   a commit on another node is seen once this node's view has it (0.05 s or less on three
   in-process nodes; `docs/measurements.md`). The node holds at most `readers` indexes
   open (256), letting the least recently searched go.
+- A host that spreads one index's shards over several nodes searches in steps
+  (`fintan/segment/searcher.h`): each node `gather`s its shards' statistics for the query,
+  the asker adds them (`Statistics::add`), each node gives its shards' `share` by the sums,
+  and `segment::merge` makes the answer, the same as one search's score for score (a stats
+  sum may differ in its last bits). `gather` and `share` name the index's incarnation and
+  shards; a shard not held, or whose manifest has moved on since `gather`, comes back in
+  `missing` and has no part in the answer. Fintan does not carry the messages between nodes.
 
 ## Status
 

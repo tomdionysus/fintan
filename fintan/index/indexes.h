@@ -23,6 +23,7 @@
 #include "fintan/index/source.h"
 #include "fintan/query/search.h"
 #include "fintan/schema/schema.h"
+#include "fintan/segment/searcher.h"
 #include "fintan/store/store.h"
 
 // The indexes in one register space (design 4, "Many indexes"): each index a record at `/index/{name}`
@@ -108,6 +109,28 @@ struct IndexStatus {
   std::size_t merges_owed = 0;  // shards owing a merge
 };
 
+// A shard's manifest as a search read it: a later one holds other documents, and other statistics.
+struct ShardRead {
+  std::uint32_t shard = 0;
+  std::uint64_t generation = 0;  // 0 before its first flush
+  bool operator==(const ShardRead&) const = default;
+};
+
+// Some of an index's shards' statistics for a query, the manifests they are of, and the shards asked for that the index
+// does not hold here: split or dropped since the asker read its record, or not yet seen.
+struct Gathered {
+  segment::Statistics statistics;
+  std::vector<ShardRead> read;
+  std::vector<std::uint32_t> missing;
+};
+
+// Some of an index's shards' share of an answer, and the shards asked for whose manifest of that generation is not
+// held here, which have no part in it.
+struct Shared {
+  segment::Share share;
+  std::vector<std::uint32_t> missing;
+};
+
 // One caller at a time: the host serialises its calls. Each call reads this node's view of the space; a store that does
 // not answer throws store::Unavailable, and a record or manifest that is not of its format throws segment::FormatError.
 class Indexes {
@@ -141,6 +164,14 @@ class Indexes {
   // created again, since its reader was opened is read afresh.
   std::optional<query::Results> search(std::string_view name, const query::Request& request);
 
+  // search in steps, for an index whose shards several nodes search (fintan/segment/searcher.h): each node gathers its
+  // shards' statistics, whoever asks adds them, each node gives its shards' share by the sums, at the manifests it
+  // gathered from, and segment::merge makes the answer. Each names the index's incarnation as the asker's record gives
+  // it; none when this node does not see that incarnation. Each throws as search does.
+  std::optional<Gathered> gather(std::string_view name, std::uint64_t incarnation, const std::vector<std::uint32_t>& shards, const query::Query& query);
+  std::optional<Shared> share(std::string_view name, std::uint64_t incarnation, const std::vector<ShardRead>& shards, const segment::Statistics& statistics,
+                              const query::Request& request);
+
   // The cursor of each of the index's shards' standing manifests, in the record's order: every change the host's source
   // gave before a shard's cursor is committed and searchable if it is the shard's. The host acknowledges a change once
   // every shard's cursor is past it, in its own order of cursors. A shard's is empty before its first flush; none when
@@ -169,6 +200,8 @@ class Indexes {
  private:
   struct Open {
     std::string record;                // the record the readers were opened under
+    std::uint64_t incarnation = 0;     // the record's
+    std::vector<ShardRange> shards;    // the record's
     std::vector<ShardReader> readers;  // one per shard, in the record's order
     std::list<std::string>::iterator recent;
   };
@@ -205,6 +238,11 @@ class Indexes {
   // The record's bytes, read under a checked name; none for none.
   std::optional<std::string> record(std::string_view name);
   void close(std::string_view name);
+  // The index's readers, opened if they are not, under its record as it now is; nullptr when this node sees no such
+  // index. Valid until the next open or close.
+  Open* open(std::string_view name);
+  // The index's reader of the shard; nullptr when its record holds no such shard.
+  static ShardReader* reader(Open& open, std::uint32_t shard);
   // Commits the ops `change` makes from this node's view, under the index's lease, taken for it and let go after; false,
   // committing nothing, when it makes none. Throws store::Unavailable while another node holds the lease.
   bool change_record(std::string_view name, const std::function<std::optional<std::vector<store::RegisterOp>>()>& change);

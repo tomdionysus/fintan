@@ -58,6 +58,7 @@
 #include "server/http_api.h"
 #include "server/index_mappings.h"
 #include "server/mapping.h"
+#include "server/node_owners.h"
 #include "server/owner_leases.h"
 #include "server/plain_highlighter.h"
 #include "server/plugin_authenticator.h"
@@ -97,7 +98,10 @@ int main(int argc, char** argv) {
     }
   };
   std::unique_ptr<dagda::Node> dagda_node;
-  spec.prepare = [&](dannan::Node& built) { dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{}); };
+  spec.prepare = [&](dannan::Node& built) {
+    server::register_forwarding(built.context().routes());
+    dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{});
+  };
 
   // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by.
   const dannan::contract::SteadyTimeSource steady_time;
@@ -116,7 +120,10 @@ int main(int argc, char** argv) {
   std::unique_ptr<index::Indexes> indexes;
   // The engines a search may highlight with, by the type that names them; another is added here.
   const server::PlainHighlighter plain;
+  // The other nodes' side of a write: theirs asked, and what they ask of this one.
+  std::unique_ptr<server::NodeOwners> other_owners;
   std::unique_ptr<server::Api> api;
+  std::unique_ptr<server::ForwardedRequests> forwarded;
   // The helper's io threads reach these until its context ends, after on_stop: there they are stopped, not destroyed.
   std::unique_ptr<server::PluginLibrary> plugin;
   std::unique_ptr<server::PluginAuthenticator> authenticator;
@@ -126,14 +133,16 @@ int main(int argc, char** argv) {
 
   const auto serve = [&](dannan::supervise::Program& program) {
     auto log = program.logger("fintand");
-    // In reverse order of making, after the drain and before the node stops: the HTTP server and its listener stop; the
-    // plugin stops and its library is closed; the worker stops (a tick or a request under way finishes, one still queued
-    // is dropped). A request the drain left may lose its connection before its answer is written. Then the HTTP server, the listener, the API, the
-    // indexes, the document store, the roles, the mappings, the leases, the register spaces' adapters and the objects',
-    // then the store.
+    // In reverse order of making, after the drain and before the node stops: the HTTP server and its listener stop; other
+    // nodes' requests are taken no more; the plugin stops and its library is closed; the worker stops (a tick or a request
+    // under way finishes, one still queued is dropped). A request the drain left may lose its connection before its answer
+    // is written. Then the HTTP server, the listener, the handler of other nodes' requests, the API, its way to the other
+    // owners, the indexes, the document store, the roles, the mappings, the leases, the register spaces' adapters and the
+    // objects', then the store.
     program.on_stop([&] {
       if (http_server) http_server->stop();
       if (listener) listener->stop();
+      if (forwarded) forwarded->stop();
       if (authenticator) authenticator->stop();
       if (plugin) plugin->close();
       worker.stop();
@@ -141,7 +150,9 @@ int main(int argc, char** argv) {
       http_server.reset();
       listener.reset();
       certificates.reset();
+      forwarded.reset();
       api.reset();
+      other_owners.reset();
       indexes.reset();
       documents.reset();
       roles.reset();
@@ -199,8 +210,15 @@ int main(int argc, char** argv) {
     indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
-    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
-                                        new_id);
+    // A write for another node's index goes to it over the node's messages, and is waited for longer than a refresh is.
+    const server::ApiOptions api_options;
+    other_owners = std::make_unique<server::NodeOwners>(program.node().context(), dagda, "fintand",
+                                                        std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
+    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, *other_owners,
+                                        server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id, api_options);
+    forwarded = std::make_unique<server::ForwardedRequests>(
+        program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
+        [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });
 
     // The tick, every index.tick_ms on the worker; what it could not do is logged, and tried again at the next.
     timer.emplace(worker.executor());

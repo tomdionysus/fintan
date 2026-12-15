@@ -30,12 +30,15 @@ add_executable(fintan_tests
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_access_test.cpp
+  server_api_codec_test.cpp
   server_api_test.cpp
+  server_forwarding_test.cpp
   server_authenticator_test.cpp
   server_document_store_test.cpp
   server_http_api_test.cpp
   server_index_mappings_test.cpp
   server_mapping_test.cpp
+  server_node_owners_dagda_test.cpp
   server_owner_leases_test.cpp
   server_plugin_authenticator_test.cpp
   server_roles_test.cpp

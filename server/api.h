@@ -20,9 +20,11 @@
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
 #include "server/access.h"
+#include "server/api_request.h"
 #include "server/document_store.h"
 #include "server/highlight.h"
 #include "server/index_mappings.h"
+#include "server/owners.h"
 #include "server/roles.h"
 
 // fintand's Elasticsearch API, its index, document and search APIs (design 9, steps 9c and 10), apart from HTTP: a request is its
@@ -38,11 +40,13 @@
 // caller may see. Creating an index, by writing to a missing one too, needs manage; a source that adds fields to the
 // mapping needs write only. The roles themselves, under _security/role, are an administrator's alone to read and change.
 //
-// Writes are made on the index's owner: on another node they are answered 503 until forwarding comes (design 9.1).
+// Writes are made on the index's owner (design 9.1). On another node the request, once its caller's access is checked, is
+// sent to the owner (server/owners.h) and the owner's answer given: a document's write, update or delete, a mapping's
+// change, an index's creation or drop, and a _refresh. A _bulk is split by owner and its items answered in their order.
+// A request sent here by another node is never sent on: if this one does not own the index either, it is answered 503.
+// An owner that does not answer is a 503 too, which says that the write may have been made.
 
 namespace fintan::server {
-
-namespace json = dannan::json;
 
 struct ApiOptions {
   std::string node_name = "fintand";
@@ -56,19 +60,6 @@ struct ApiOptions {
 // The version fintand answers as: the Elasticsearch API it serves.
 inline constexpr std::string_view kEsVersion = "8.15.0";
 
-struct ApiRequest {
-  dannan::http::Verb method = dannan::http::Verb::get;
-  std::vector<std::string> segments;  // the path's, decoded; none for "/"
-  std::multimap<std::string, std::string> query;
-  std::string body;
-  Access access;  // the caller's; nothing granted until it is set
-};
-
-struct ApiReply {
-  dannan::http::Status status = dannan::http::Status::ok;
-  std::optional<json::value> body;  // none for HEAD
-};
-
 class Api {
  public:
   using Respond = std::function<void(ApiReply)>;
@@ -76,12 +67,13 @@ class Api {
   using NewId = std::function<std::string()>;
 
   // `highlighters` names the engines a search may highlight with; each outlives the API.
-  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Highlighters highlighters, NewId new_id,
+  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Highlighters highlighters, NewId new_id,
       ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
         _roles(roles),
+        _owners(owners),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
         _options(std::move(options)) {}
@@ -126,8 +118,12 @@ class Api {
   void delete_document(const ApiRequest& request, const Respond& respond, const std::string& id);
   void update_document(const ApiRequest& request, const Respond& respond, const std::string& id);
   void put_mapping(const ApiRequest& request, const Respond& respond);
-  void refresh(const std::vector<std::string>& names, const Respond& respond);
-  ApiReply bulk(const ApiRequest& request, const std::string& default_index, Writes& writes);
+  void refresh(const ApiRequest& request, const std::vector<std::string>& names, const Respond& respond);
+  void bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond);
+  // The other node this request's part on `index` is for; none when it is done here.
+  std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
+  // Sends the request to the index's owner, to be answered from there; false when it is done here.
+  bool forward(const ApiRequest& request, const std::string& index, const Respond& respond);
   // One index's search or count, the body read under its mapping. Throws as handle() catches.
   json::object search_index(const Access& access, const std::string& index, const json::value& body, bool typed_keys, bool total_as_int);
   json::object count_index(const Access& access, const std::string& index, const json::value& body);
@@ -150,6 +146,7 @@ class Api {
   DocumentStore& _documents;
   IndexMappings& _mappings;
   Roles& _roles;
+  Owners& _owners;
   Highlighters _highlighters;
   NewId _new_id;
   ApiOptions _options;

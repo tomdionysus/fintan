@@ -1,0 +1,66 @@
+//
+// Fintan - The Full-Text Index
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "fintan/test/fake_store.h"
+#include "server/api_codec.h"
+#include "server/owners.h"
+
+// The owners' port in memory, for tests: the nodes that can be asked, and one node's view of them. A request and its
+// answer go through the codec, as between real nodes. Faults to step: a node that does not answer.
+
+namespace fintan::test {
+
+struct FakePeers {
+  using Handle = std::function<void(const server::ApiRequest&, std::function<void(server::ApiReply)>)>;
+  std::map<std::string, Handle> nodes;
+  std::set<std::string> silent;
+  std::size_t asked = 0;
+};
+
+class FakeOwners : public server::Owners {
+ public:
+  // With no peers, every index is this node's to try.
+  FakeOwners(FakeCluster& leases, std::string id, FakePeers* peers) : _leases(leases), _id(std::move(id)), _peers(peers) {}
+
+  std::optional<std::string> elsewhere(std::string_view index) override {
+    if (_peers == nullptr) return std::nullopt;
+    auto holder = _leases.holder(index);
+    if (!holder || *holder == _id || !_peers->nodes.contains(*holder)) return std::nullopt;
+    return holder;
+  }
+
+  void ask(const std::string& node, const server::ApiRequest& request, Done done) override {
+    ++_peers->asked;
+    if (_peers->silent.contains(node)) {
+      done(server::OwnerAnswer{std::nullopt, "no reply in time"});
+      return;
+    }
+    const auto sent = server::decode_request(server::encode_request(request));
+    if (!sent) {
+      done(server::OwnerAnswer{std::nullopt, "not a forwarded request"});
+      return;
+    }
+    _peers->nodes.at(node)(*sent, [done](server::ApiReply reply) { done(server::OwnerAnswer{server::decode_reply(server::encode_reply(reply)), ""}); });
+  }
+
+ private:
+  FakeCluster& _leases;
+  std::string _id;
+  FakePeers* _peers;
+};
+
+}  // namespace fintan::test

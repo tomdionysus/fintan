@@ -50,6 +50,15 @@ class FakeCluster {
     return record;
   }
 
+  // Who holds the lease; none when it is free.
+  std::optional<std::string> holder(std::string_view name) const {
+    const auto found = _leases.find(std::string(name));
+    if (found == _leases.end()) return std::nullopt;
+    const auto released = _released.find(std::string(name));
+    if (released != _released.end() && released->second) return std::nullopt;
+    return found->second.holder;
+  }
+
   std::size_t object_count() const { return _objects.size(); }
   std::size_t commits() const { return _commits; }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }

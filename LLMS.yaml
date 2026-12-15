@@ -151,7 +151,8 @@ interfaces:
       the URL's q, and the terms, histogram, date_histogram and metric
       aggregations, and highlighting by the plain highlighter), and the
       _security/role routes, whose roles say what each caller may do once an
-      authenticator plugin is configured. Other highlighters and searches
+      authenticator plugin is configured. Any node takes any request: a write
+      goes to the node that owns its index. Other highlighters and searches
       across indexes are planned.
     availability: unreleased
     versions: ["8"]

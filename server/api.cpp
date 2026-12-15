@@ -11,6 +11,8 @@
 #include <charconv>
 #include <exception>
 #include <initializer_list>
+#include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -64,6 +66,11 @@ Failure classify() {
   } catch (const std::exception& e) {
     return {Status::internal_server_error, "exception", e.what()};
   }
+}
+
+// An owner that did not answer. What it was asked may have been done.
+Failure silent(const std::string& why) {
+  return {Status::service_unavailable, "unavailable_shards_exception", "the index's owner did not answer, and the write may have been made: " + why};
 }
 
 json::value num(std::uint64_t value) { return static_cast<std::int64_t>(value); }
@@ -405,10 +412,7 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
   } else if (segments.size() == 1 && segments[0] == "_bulk") {
     if (method == Verb::post || method == Verb::put) {
       allow(request, {"refresh", "timeout", "wait_for_active_shards"});
-      Writes writes;
-      auto reply = bulk(request, "", writes);
-      const auto mode = param(request, "refresh");
-      finish(std::move(reply), !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), respond);
+      bulk(request, "", respond);
       return;
     }
   } else if (segments.size() == 1 && segments[0] == "_msearch") {
@@ -423,7 +427,7 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
       allow(request, {});
       auto names = _indexes.list();
       std::erase_if(names, [&](const std::string& name) { return !may_refresh(request.access, name); });
-      refresh(names, respond);
+      refresh(request, names, respond);
       return;
     }
   } else if (segments[0] == "_security") {
@@ -486,6 +490,7 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
     case Verb::put: {
       require(request.access, Privilege::manage, name);
       allow(request, {"timeout", "master_timeout", "wait_for_active_shards"});
+      if (forward(request, name, respond)) return true;
       auto shards = _options.shards;
       Mapping mapping;
       if (!request.body.empty()) {
@@ -524,6 +529,7 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
     case Verb::delete_:
       require(request.access, Privilege::manage, name);
       allow(request, {"timeout", "master_timeout"});
+      if (forward(request, name, respond)) return true;
       drop_index(name);
       respond(answer(Status::ok, json::object{{"acknowledged", true}}));
       return true;
@@ -556,16 +562,14 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
     if (kind == "_refresh" && (method == Verb::get || method == Verb::post)) {
       if (!may_refresh(request.access, index)) throw forbidden(request.access, "write or manage", index);
       allow(request, {});
+      if (forward(request, index, respond)) return true;
       if (!_indexes.schema(index)) throw index_missing(index);
-      refresh({index}, respond);
+      refresh(request, {index}, respond);
       return true;
     }
     if (kind == "_bulk" && (method == Verb::post || method == Verb::put)) {
       allow(request, {"refresh", "timeout", "wait_for_active_shards"});
-      Writes writes;
-      auto reply = bulk(request, index, writes);
-      const auto mode = param(request, "refresh");
-      finish(std::move(reply), !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), respond);
+      bulk(request, index, respond);
       return true;
     }
     if (kind == "_search" && (method == Verb::get || method == Verb::post)) {
@@ -663,6 +667,7 @@ void Api::index_document(const ApiRequest& request, const Respond& respond, cons
   }
   if (create) expect.create = true;
   const auto& index = request.segments[0];
+  if (forward(request, index, respond)) return;
   const auto source = parse_body(request.body);
   auto outcome = wrote(index, id, write(request.access, index, id, source, request.body, expect));
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
@@ -710,6 +715,7 @@ void Api::delete_document(const ApiRequest& request, const Respond& respond, con
   const auto expect = expect_of(request);
   const auto mode = refresh_param(request);
   const auto& index = request.segments[0];
+  if (forward(request, index, respond)) return;
   if (!_indexes.schema(index)) throw index_missing(index);
   auto outcome = wrote(index, id, _documents.remove(index, id, expect));
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
@@ -723,6 +729,7 @@ void Api::update_document(const ApiRequest& request, const Respond& respond, con
   const auto expect = expect_of(request);
   const auto mode = refresh_param(request);
   const auto& index = request.segments[0];
+  if (forward(request, index, respond)) return;
   auto outcome = update(request.access, index, id, parse_body(request.body), expect);
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
   if (refresh == Refresh::forced && outcome.seq) outcome.body["forced_refresh"] = true;
@@ -733,6 +740,7 @@ void Api::put_mapping(const ApiRequest& request, const Respond& respond) {
   require(request.access, Privilege::manage, request.segments[0]);
   allow(request, {"timeout", "master_timeout"});
   const auto& index = request.segments[0];
+  if (forward(request, index, respond)) return;
   if (!_indexes.schema(index)) throw index_missing(index);
   const auto body = parse_body(request.body);
   object_of(body, "put mapping");
@@ -748,18 +756,111 @@ void Api::put_mapping(const ApiRequest& request, const Respond& respond) {
   respond(answer(Status::ok, json::object{{"acknowledged", true}}));
 }
 
-void Api::refresh(const std::vector<std::string>& names, const Respond& respond) {
-  std::uint64_t shards = 0;
-  Writes writes;
-  for (const auto& name : names) {
-    if (const auto status = _indexes.status(name)) shards += status->shards.size();
-    if (const auto last = _last.find(name); last != _last.end()) writes.emplace_back(name, last->second);
+std::optional<std::string> Api::owner_of(const ApiRequest& request, const std::string& index) {
+  if (request.forwarded) return std::nullopt;
+  try {
+    index::check_index_name(index);
+  } catch (const std::invalid_argument&) {
+    return std::nullopt;  // nobody's: refused here, as its request says
   }
-  finish(answer(Status::ok, json::object{{"_shards", shards_json(shards)}}), Refresh::wait, std::move(writes), respond);
+  return _owners.elsewhere(index);
 }
 
-ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, Writes& writes) {
+bool Api::forward(const ApiRequest& request, const std::string& index, const Respond& respond) {
+  const auto node = owner_of(request, index);
+  if (!node) return false;
+  _owners.ask(*node, request, [respond](OwnerAnswer got) { respond(got.reply ? std::move(*got.reply) : failure_reply(silent(got.why))); });
+  return true;
+}
+
+void Api::refresh(const ApiRequest& request, const std::vector<std::string>& names, const Respond& respond) {
+  struct Gather {
+    std::size_t left;
+    std::uint64_t shards;
+    std::uint64_t failed;
+  };
+  std::uint64_t shards = 0;
+  Writes writes;
+  std::map<std::string, std::uint64_t> others;  // each other owner, and its indexes' shards
+  for (const auto& name : names) {
+    const auto status = _indexes.status(name);
+    const auto count = status ? status->shards.size() : 0;
+    shards += count;
+    if (const auto node = owner_of(request, name))
+      others[*node] += count;
+    else if (const auto last = _last.find(name); last != _last.end())
+      writes.emplace_back(name, last->second);
+  }
+  const auto gather = std::make_shared<Gather>(Gather{others.size() + 1, shards, 0});
+  const auto settle = [gather, respond](std::uint64_t failed) {
+    gather->failed += failed;
+    if (--gather->left != 0) return;
+    auto counts = shards_json(gather->shards);
+    counts["successful"] = num(gather->shards - gather->failed);
+    counts["failed"] = num(gather->failed);
+    respond(answer(Status::ok, json::object{{"_shards", std::move(counts)}}));
+  };
+  // Each refreshes what it wrote, whatever else the caller may refresh.
+  for (const auto& [node, count] : others)
+    _owners.ask(node, request, [settle, count](OwnerAnswer got) { settle(got.reply && got.reply->status == Status::ok ? 0 : count); });
+  finish(ApiReply{}, Refresh::wait, std::move(writes), [settle](ApiReply) { settle(0); });
+}
+
+namespace {
+
+// A _bulk being answered from several nodes: its items in the order of its actions, those of nodes yet to answer null.
+struct Gathered {
   struct Action {
+    std::string kind, index, id;
+  };
+  std::vector<Action> actions;
+  json::array items;
+  std::size_t left;  // the parts not yet answered
+  std::function<void(ApiReply)> respond;
+
+  void fail(std::size_t at, const Failure& failure) {
+    const auto& action = actions[at];
+    items[at] = json::object{{action.kind, json::object{{"_index", action.index},
+                                                        {"_id", action.id},
+                                                        {"status", code(failure.status)},
+                                                        {"error", json::object{{"type", failure.type}, {"reason", failure.reason}}}}}};
+  }
+
+  // Another node's part: its items, or its failure for each of them.
+  void take(const std::vector<std::size_t>& positions, OwnerAnswer got) {
+    auto failure = silent(got.reply ? "its answer to a _bulk was not one" : got.why);
+    if (got.reply && got.reply->body && got.reply->body->is_object()) {
+      auto& body = got.reply->body->as_object();
+      auto* given = body.if_contains("items");
+      if (given != nullptr && given->is_array() && given->as_array().size() == positions.size()) {
+        for (std::size_t at = 0; at < positions.size(); ++at) items[positions[at]] = std::move(given->as_array()[at]);
+        return;
+      }
+      if (const auto* error = body.if_contains("error"); error != nullptr && error->is_object()) {
+        const auto* type = error->as_object().if_contains("type");
+        const auto* reason = error->as_object().if_contains("reason");
+        if (type != nullptr && type->is_string() && reason != nullptr && reason->is_string())
+          failure = Failure{got.reply->status, std::string(type->as_string()), std::string(reason->as_string())};
+      }
+    }
+    for (const auto at : positions) fail(at, failure);
+  }
+
+  void settle() {
+    if (--left != 0) return;
+    const auto errors = std::any_of(items.begin(), items.end(), [](const json::value& item) {
+      const auto& outcome = item.as_object().begin()->value();
+      return outcome.is_object() && outcome.as_object().contains("error");
+    });
+    respond(answer(Status::ok, json::object{{"took", 0}, {"errors", errors}, {"items", std::move(items)}}));
+  }
+};
+
+}  // namespace
+
+void Api::bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+  struct Action {
+    std::string_view line;
     std::string kind;
     std::string index;
     std::optional<std::string> id;
@@ -789,7 +890,7 @@ ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, 
     if (kind != "index" && kind != "create" && kind != "update" && kind != "delete")
       throw std::invalid_argument("Malformed action/metadata line [" + at + "], expected one of [create, delete, index, update] but found [" + kind + "]");
     if (!meta.is_object()) throw std::invalid_argument("Malformed action/metadata line [" + at + "], expected an object of its parameters");
-    Action action{kind, default_index, std::nullopt, Expect{}, {}};
+    Action action{*text, kind, default_index, std::nullopt, Expect{}, {}};
     for (const auto& [name, value] : meta.as_object()) {
       if (name == "_index" && value.is_string()) {
         action.index = std::string(value.as_string());
@@ -813,10 +914,45 @@ ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, 
   }
   if (actions.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: no requests added;");
 
-  json::array items;
-  auto errors = false;
-  for (auto& action : actions) {
-    auto id = action.id.value_or("");
+  // Each action here, or with those of its index's owner. One its caller may not do is refused here.
+  std::map<std::string, std::optional<std::string>> owners;
+  std::map<std::string, std::vector<std::size_t>> others;
+  std::vector<std::size_t> here;
+  for (std::size_t at = 0; at < actions.size(); ++at) {
+    const auto& index = actions[at].index;
+    auto found = owners.find(index);
+    if (found == owners.end()) found = owners.emplace(index, request.access.may(Privilege::write, index) ? owner_of(request, index) : std::nullopt).first;
+    if (found->second)
+      others[*found->second].push_back(at);
+    else
+      here.push_back(at);
+  }
+
+  const auto gathered = std::make_shared<Gathered>();
+  for (const auto& action : actions) gathered->actions.push_back({action.kind, action.index, action.id.value_or("")});
+  gathered->items.resize(actions.size());
+  gathered->left = others.size() + 1;
+  gathered->respond = respond;
+  for (const auto& [node, positions] : others) {
+    ApiRequest part;
+    part.method = request.method;
+    part.segments = request.segments;
+    part.query = request.query;
+    part.access = request.access;
+    for (const auto at : positions) {
+      part.body.append(actions[at].line).append("\n");
+      if (actions[at].kind != "delete") part.body.append(actions[at].source).append("\n");
+    }
+    _owners.ask(node, part, [gathered, positions](OwnerAnswer got) {
+      gathered->take(positions, std::move(got));
+      gathered->settle();
+    });
+  }
+
+  Writes writes;
+  for (const auto at : here) {
+    auto& action = actions[at];
+    auto& id = gathered->actions[at].id;
     json::object item;
     try {
       if (action.index.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: index is missing;");
@@ -842,15 +978,13 @@ ApiReply Api::bulk(const ApiRequest& request, const std::string& default_index, 
       item = std::move(outcome.body);
       item["status"] = code(outcome.status);
       if (outcome.seq) add_write(writes, action.index, *outcome.seq);
+      gathered->items[at] = json::object{{action.kind, std::move(item)}};
     } catch (const std::exception&) {
-      const auto failure = classify();
-      errors = true;
-      item = json::object{
-          {"_index", action.index}, {"_id", id}, {"status", code(failure.status)}, {"error", json::object{{"type", failure.type}, {"reason", failure.reason}}}};
+      gathered->fail(at, classify());
     }
-    items.push_back(json::object{{action.kind, std::move(item)}});
   }
-  return answer(Status::ok, json::object{{"took", 0}, {"errors", errors}, {"items", std::move(items)}});
+  const auto mode = param(request, "refresh");
+  finish(ApiReply{}, !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), [gathered](ApiReply) { gathered->settle(); });
 }
 
 void Api::create_index(const std::string& name, const Mapping& mapping, std::size_t shards) {

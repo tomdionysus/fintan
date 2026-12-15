@@ -17,16 +17,11 @@ Steps 1 to 10 of the order of work are done (COMPLETED): the library and its mea
 over HTTP or TLS.
 
 Next, in order, each part red then green:
-1. Step 11, through the server (design 9.4, a draft; no code yet), in parts:
-   - 11a, forwarding: a write arriving at a node that does not own its index goes to the owner.
-     The design is settled (9.4) and the code and tests are drafted, never compiled, and not
-     in the tree: the script `w11a.py` in the session's scratchpad writes them. New:
-     `server/api_request.h` (the request and reply, out of `api.h`), `owners.h` (the port),
-     `api_codec`, `node_owners` (the adapter), `fintan/test/fake_owners.h`, and the tests
-     `server_api_codec`, `server_forwarding` (two `ApiNode`s) and `server_node_owners_dagda`.
-     Next: apply it, see the forwarding tests fail with `forward` stubbed, then green, then
-     the whole suite and Valgrind; then `LLMS.yaml`, and COMPLETED with the counts;
-   - 11b, searches over several indexes, lists and patterns, `_all` and no index at all;
+1. Step 11, through the server (design 9.4), in parts:
+   - 11a, forwarding writes to the owner, is done (COMPLETED);
+   - 11b, next: searches over several indexes, lists and patterns, `_all` and no index at
+     all. They are refused today in `check_one_index`, in `route` (`/_search` and `/_count`
+     with no index) and in the `_msearch` header (`server/api.cpp`);
    - 11c, cluster health and the common `_cat` endpoints;
    - 11d, scattering a large index's search over the nodes that hold it (design 5), then the
      interop gate with the official clients, by hand.

@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: step 11a, forwarding writes to the owner
+
+- A write arriving at a node that does not own its index is answered by the owner (design 9.4):
+  document writes, updates and deletes, mappings, an index's creation and drop, `_refresh` and
+  `_bulk`, which is split by owner. New in `server/`: `api_request.h`, `owners.h` (the port),
+  `api_codec`, and `node_owners`, the adapter over Dannan's messages and Dagda's lease read,
+  listed in the IoC check and wired in `tools/fintand.cpp`.
+- Gate: 348 of 348 on corvus-jupiter (2 disabled), 13 of them new; the new ones also 30 times
+  over. The red run, with stubs, failed 11 of the 13. The other two passed under the stubs and
+  so were not seen to fail: `ARequestIsForwardedOnce` and `AnOwnerThatHoldsItsAnswerIsGivenUpOn`.
+- Valgrind over the 13: no error and no leak.
+- Not run: TSan, or two real `fintand` processes forwarding to each other. The message was
+  tried between in-process nodes, with a 3 MiB body.
+
 ## 2026-12-15: authentication, part 7, a token's groups in the Lugh plugin
 
 - `plugins/auth_lugh/` (design 9.3): `token_groups`, the call to Lugh's API, the cache and the

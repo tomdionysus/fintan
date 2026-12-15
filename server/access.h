@@ -65,6 +65,8 @@ class Access {
   // Whether the caller may read and change the roles themselves: never by a role.
   bool administers() const { return _everything; }
   const std::string& subject() const { return _subject; }
+  // What it was made with; none for everything().
+  const std::vector<Grant>& grants() const { return _grants; }
 
  private:
   std::string _subject;

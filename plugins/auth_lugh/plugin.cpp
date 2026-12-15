@@ -5,12 +5,15 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
+#include <algorithm>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,14 +26,17 @@
 #include "dannan/contract/time_source.h"
 #include "dannan/identity/crypto.h"
 #include "fintand/plugin/authenticator.h"
+#include "lugh/client/https.h"
 #include "lugh/client/relying_party.h"
 #include "plugins/auth_lugh/basic_check.h"
+#include "plugins/auth_lugh/key_file.h"
 #include "plugins/auth_lugh/ldaps_directory.h"
 #include "plugins/auth_lugh/settings.h"
 #include "plugins/auth_lugh/token_check.h"
+#include "plugins/auth_lugh/token_groups.h"
 
 // The Lugh authenticator plugin's root: the C ABI's one entry, and what it makes and stops. One thread runs the io context
-// the keys are fetched and users signed in on; a token is checked on the caller's thread, as that waits on nothing. No exception leaves a
+// the keys and groups are fetched and users signed in on; a token is checked on the caller's thread, as that waits on nothing. No exception leaves a
 // function the host calls.
 
 namespace fintan::auth_lugh {
@@ -85,6 +91,9 @@ void answer(const Host& host, std::uint64_t request, const Answer& given) {
   host.answer(host.context, request, &out);
 }
 
+// The longest a token waits for its groups: without them it is still good.
+constexpr std::chrono::milliseconds kGroupsWithin{2000};
+
 class Plugin {
  public:
   Plugin(const Host& host, Settings settings)
@@ -92,7 +101,9 @@ class Plugin {
         _time(host),
         _wall(host),
         _work(boost::asio::make_work_guard(_io)),
-        _tokens(_io, {.issuers = std::move(settings.issuers), .audience = std::move(settings.audience), .ca_path = settings.ca, .keys = {}}, _time, _wall) {
+        _https(_io, settings.ca),
+        _tokens(_https, _io.get_executor(), {.issuers = settings.issuers, .audience = std::move(settings.audience), .ca_path = {}, .keys = {}}, _time, _wall) {
+    if (settings.client) read_groups(*settings.client, settings.issuers);
     if (settings.ldap) {
       _directory.emplace(_io, _time, std::move(settings.ldap->host), settings.ldap->port, settings.ca);
       _basic.emplace(*_directory, _time, std::move(settings.ldap->base_dn), dannan::identity::random_bytes(32));
@@ -104,9 +115,11 @@ class Plugin {
     _table.check_basic = &Plugin::check_basic;
     _table.stop = &Plugin::stop;
     _tokens.start();
+    for (const auto& own : _own) own->start();
     _thread = std::thread([this] { run(); });
   }
   ~Plugin() {
+    for (const auto& own : _own) own->stop();
     _tokens.stop();
     _work.reset();
     // A fetch or a sign-in under way is dropped, not waited for.
@@ -119,6 +132,27 @@ class Plugin {
   const fintand_authenticator_plugin* table() const { return &_table; }
 
  private:
+  // One token of the plugin's own for each issuer, as each knows only its own users.
+  void read_groups(const Client& client, const std::vector<std::string>& issuers) {
+    lugh::client::ClientIdentity identity;
+    identity.client_id = client.id;
+    identity.method = lugh::client::ClientIdentity::Method::private_key_jwt;
+    identity.key = std::make_shared<const dannan::identity::SigningKey>(read_key(client.key));
+    identity.kid = client.kid;
+    std::map<std::string, TokenGroups::OwnToken> tokens;
+    for (const auto& issuer : issuers) {
+      const auto source = lugh::client::TokenSource::make(_https, _io.get_executor(),
+                                                          {.issuers = {issuer}, .identity = identity, .scopes = {"lugh:directory.read"}}, _time, _wall);
+      _own.push_back(source);
+      tokens.emplace(issuer, [source]() -> std::variant<std::string, TokenGroups::None> {
+        if (auto token = source->current()) return std::move(*token);
+        const auto why = source->status().last_error;
+        return TokenGroups::None{why.empty() ? "the plugin's own token has not come yet" : "the plugin has no token of its own: " + why};
+      });
+    }
+    _groups.emplace(_https, _io.get_executor(), _time, _wall, std::move(tokens), [this](const std::string& why) { log(_host, FINTAND_LOG_WARNING, why); });
+  }
+
   void run() {
     for (;;) {
       try {
@@ -136,10 +170,23 @@ class Plugin {
     host.answer(host.context, request, &failed);
   }
 
-  static void check_token(void* instance, std::uint64_t request, fintand_str token, std::uint32_t) noexcept {
-    const auto& self = *static_cast<Plugin*>(instance);
+  static void check_token(void* instance, std::uint64_t request, fintand_str token, std::uint32_t deadline_ms) noexcept {
+    auto& self = *static_cast<Plugin*>(instance);
     try {
-      answer(self._host, request, auth_lugh::check_token(self._tokens, text(token)));
+      auto checked = auth_lugh::check_token(self._tokens, text(token));
+      if (!self._groups || !checked.person) return answer(self._host, request, checked.answer);
+      // Half, so the answer is back before the host gives up on it.
+      const auto within = std::min(kGroupsWithin, std::chrono::milliseconds(deadline_ms / 2));
+      boost::asio::post(self._io, [&self, request, within, checked = std::move(checked)] {
+        try {
+          self._groups->find(checked.issuer, checked.answer.subject, within, [&self, request, found = checked.answer](std::vector<std::string> groups) mutable {
+            found.groups = std::move(groups);
+            answer(self._host, request, found);
+          });
+        } catch (...) {
+          unavailable(self._host, request);
+        }
+      });
     } catch (...) {
       unavailable(self._host, request);
     }
@@ -174,7 +221,11 @@ class Plugin {
   const HostWall _wall;
   boost::asio::io_context _io;
   boost::asio::executor_work_guard<boost::asio::io_context::executor_type> _work;
+  lugh::client::HttpsClient _https;
   lugh::client::RelyingParty _tokens;
+  // Made together when a client is set; the groups are read on the thread alone.
+  std::vector<std::shared_ptr<lugh::client::TokenSource>> _own;
+  std::optional<TokenGroups> _groups;
   // Both or neither; used on the thread alone.
   std::optional<LdapsDirectory> _directory;
   std::optional<BasicCheck> _basic;

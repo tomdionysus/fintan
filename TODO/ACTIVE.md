@@ -27,13 +27,9 @@ Next, in order, each part red then green:
      installed, so add `-DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`;
    - done (COMPLETED, part 6): HTTP basic by LDAPS bind. Dannan 0.14.2, the pin, is older than
      `../dannan`: read its headers in `/usr/include` on the cluster;
-   - next: a token's groups, through Lugh's API. With it, a test of the built library fetching
-     keys from a real HTTPS server: no test has done so (Decisions, Asio's symbols). Planned in
-     design 9.3, no code yet. First check in `../lugh`: the group's name field
-     (`lugh/api/representations.h`), and which scope name a client registers for. Then settings,
-     the port and its adapter (the IoC check's list), and `check_token` in `plugin.cpp`, which
-     must then answer from the io thread when it has to ask;
-2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
+   - done (COMPLETED, part 7): a token's groups, through Lugh's API. Not tried against a real
+     Lugh, nor has the real `fintand` run with this plugin;
+2. Next: step 11, forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
 
 Waiting:
@@ -70,6 +66,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **A token's groups in the Lugh plugin** (this session, 2026-12-15; Tom has not ruled on it):
+  when they cannot be read within two seconds the token is accepted without them, not answered
+  "unavailable", because its scopes are proven and losing groups only takes access away. The
+  failure is logged and kept 5 s, or a silent Lugh would delay every request. There is no groups
+  port: Lugh's `Https` is one, with its own fake.
 - **The Lugh plugin exports Asio's symbols beside its entry** (this session, 2026-12-15): hidden,
   its thread and Dannan's sockets held two copies of Asio's state, and the first connection
   crashed the process. The bearer half as first committed (f1afd56) has the same fault. Dannan

@@ -67,33 +67,36 @@ std::optional<std::string> claimed_issuer(std::string_view token) {
 
 }  // namespace
 
-Answer check_token(const lugh::client::RelyingParty& tokens, std::string_view token) {
-  Answer out;
+CheckedToken check_token(const lugh::client::RelyingParty& tokens, std::string_view token) {
+  CheckedToken checked_token;
+  auto& out = checked_token.answer;
   auto checked = tokens.verify(token);
   if (auto* why = std::get_if<std::string>(&checked)) {
     out.verdict = Answer::Verdict::refused;
     out.why = std::move(*why);
     const auto issuer = claimed_issuer(token);
-    if (!issuer) return out;
+    if (!issuer) return checked_token;
     const auto states = tokens.status();
     const auto waiting =
         std::find_if(states.begin(), states.end(), [&](const auto& state) { return state.issuer == *issuer && state.state == State::waiting; });
-    if (waiting == states.end()) return out;
+    if (waiting == states.end()) return checked_token;
     out.verdict = Answer::Verdict::unavailable;
     out.why = "the keys of " + waiting->issuer + " have not come yet";
     if (!waiting->last_error.empty()) out.why += ": " + waiting->last_error;
-    return out;
+    return checked_token;
   }
   auto& access = std::get<lugh::client::AccessToken>(checked);
   if (access.jkt || access.x5t) {
     out.verdict = Answer::Verdict::refused;
     out.why = "the token is bound to a key or certificate, whose proof this plugin cannot see";
-    return out;
+    return checked_token;
   }
   out.verdict = Answer::Verdict::accepted;
+  checked_token.person = access.subject != access.client_id;
+  checked_token.issuer = std::move(access.issuer);
   out.subject = std::move(access.subject);
   out.scopes = std::move(access.scopes);
-  return out;
+  return checked_token;
 }
 
 }  // namespace fintan::auth_lugh

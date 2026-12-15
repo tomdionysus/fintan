@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -30,10 +31,12 @@
 #include "fintan/test/certificate.h"
 #include "lugh/client/testing.h"
 #include "plugins/auth_lugh/basic_check.h"
+#include "plugins/auth_lugh/key_file.h"
 #include "plugins/auth_lugh/ldap.h"
 #include "plugins/auth_lugh/ldaps_directory.h"
 #include "plugins/auth_lugh/settings.h"
 #include "plugins/auth_lugh/token_check.h"
+#include "plugins/auth_lugh/token_groups.h"
 #include "server/plugin_authenticator.h"
 #include "server/plugin_library.h"
 
@@ -90,6 +93,22 @@ TEST(AuthLughSettings, LdapNamesAHostAndABase) {
   EXPECT_NE(why_not(good + "ldap: {host: a, base_dn: 'dc=a', starttls: true}").find("no setting \"ldap.starttls\""), std::string::npos);
 }
 
+TEST(AuthLughSettings, AClientNamesItsKeyAndKid) {
+  const std::string good = "issuers: [https://a.example]\naudience: fintan\n";
+  const auto read = read_settings(good + "client: {id: fintan-groups, key: /etc/key.pem, kid: k1}");
+  const auto* settings = std::get_if<Settings>(&read);
+  ASSERT_NE(settings, nullptr);
+  ASSERT_TRUE(settings->client);
+  EXPECT_EQ(settings->client->id, "fintan-groups");
+  EXPECT_EQ(settings->client->key, "/etc/key.pem");
+  EXPECT_EQ(settings->client->kid, "k1");
+  EXPECT_NE(why_not(good + "client: x").find("client is a map"), std::string::npos);
+  EXPECT_NE(why_not(good + "client: {key: a, kid: b}").find("client.id is required"), std::string::npos);
+  EXPECT_NE(why_not(good + "client: {id: a, kid: b}").find("client.key is required"), std::string::npos);
+  EXPECT_NE(why_not(good + "client: {id: a, key: b}").find("client.kid is required"), std::string::npos);
+  EXPECT_NE(why_not(good + "client: {id: a, key: b, kid: c, secret: d}").find("no setting \"client.secret\""), std::string::npos);
+}
+
 TEST(AuthLughSettings, WhatCannotBeUsedIsRefusedWithItsReason) {
   const std::string good = "issuers: [https://a.example]\naudience: fintan\n";
   EXPECT_EQ(why_not(good), "(read)");
@@ -130,7 +149,7 @@ struct Fixture {
     return {{"iss", issuer},     {"sub", "user-1"}, {"aud", "fintan"}, {"client_id", "app"},
             {"exp", kNow + 300}, {"iat", kNow},     {"jti", "j1"},     {"scope", "search logs"}};
   }
-  Answer check(const boost::json::object& with, const std::string& kid = "k1") { return check_token(tokens, fake::sign_access_token(key, kid, with)); }
+  Answer check(const boost::json::object& with, const std::string& kid = "k1") { return check_token(tokens, fake::sign_access_token(key, kid, with)).answer; }
 };
 
 TEST(AuthLughToken, AGoodTokenGivesItsSubjectAndScopes) {
@@ -142,6 +161,20 @@ TEST(AuthLughToken, AGoodTokenGivesItsSubjectAndScopes) {
   EXPECT_EQ(got.subject, "user-1");
   EXPECT_EQ(got.scopes, (std::vector<std::string>{"search", "logs"}));
   EXPECT_TRUE(got.groups.empty());
+}
+
+TEST(AuthLughToken, AnApplicationsOwnTokenIsNotAPersons) {
+  Fixture f;
+  f.serve();
+  f.run();
+  const auto person = check_token(f.tokens, fake::sign_access_token(f.key, "k1", Fixture::claims()));
+  EXPECT_TRUE(person.person);
+  EXPECT_EQ(person.issuer, kIssuer);
+  auto own = Fixture::claims();
+  own["sub"] = "app";
+  const auto application = check_token(f.tokens, fake::sign_access_token(f.key, "k1", own));
+  EXPECT_EQ(application.answer.verdict, Verdict::accepted);
+  EXPECT_FALSE(application.person);
 }
 
 TEST(AuthLughToken, ATokenNotForFintanOrNotInTimeOrNotSignedByItsIssuerIsRefused) {
@@ -157,11 +190,11 @@ TEST(AuthLughToken, ATokenNotForFintanOrNotInTimeOrNotSignedByItsIssuerIsRefused
   EXPECT_EQ(f.check(Fixture::claims(), "k2").verdict, Verdict::refused);
   EXPECT_EQ(f.check(Fixture::claims("https://unknown.example")).verdict, Verdict::refused);
   const auto forger = SigningKey::generate(SigningAlgorithm::ed25519);
-  const auto forged = check_token(f.tokens, fake::sign_access_token(forger, "k1", Fixture::claims()));
+  const auto forged = check_token(f.tokens, fake::sign_access_token(forger, "k1", Fixture::claims())).answer;
   EXPECT_EQ(forged.verdict, Verdict::refused);
   EXPECT_TRUE(forged.subject.empty());
   EXPECT_TRUE(forged.scopes.empty());
-  for (const auto* junk : {"junk", "a.b", "a.b.c", "..", "a.!!.c", "a.e30.c"}) EXPECT_EQ(check_token(f.tokens, junk).verdict, Verdict::refused) << junk;
+  for (const auto* junk : {"junk", "a.b", "a.b.c", "..", "a.!!.c", "a.e30.c"}) EXPECT_EQ(check_token(f.tokens, junk).answer.verdict, Verdict::refused) << junk;
 }
 
 TEST(AuthLughToken, ATokenBoundToAKeyOrCertificateIsRefused) {
@@ -184,8 +217,152 @@ TEST(AuthLughToken, UntilItsIssuersKeysComeATokenIsUnavailableAndOthersAreStillR
   const auto waiting = f.check(Fixture::claims(kOther));
   EXPECT_EQ(waiting.verdict, Verdict::unavailable);
   EXPECT_NE(waiting.why.find(kOther), std::string::npos) << waiting.why;
-  EXPECT_EQ(check_token(f.tokens, "junk").verdict, Verdict::refused);
+  EXPECT_EQ(check_token(f.tokens, "junk").answer.verdict, Verdict::refused);
   EXPECT_EQ(f.check(Fixture::claims(), "k2").verdict, Verdict::refused);
+}
+
+struct Groups {
+  dannan::test::SteppedTime time;
+  dannan::test::SteppedWall wall{kNow * 1000};
+  boost::asio::io_context io;
+  fake::FakeHttps https;
+  std::variant<std::string, TokenGroups::None> own = "own-token";
+  std::vector<std::string> warnings;
+  TokenGroups groups{
+      https, io.get_executor(), time, wall, {{kIssuer, [this] { return own; }}, {kOther, [] { return "other-token"; }}}, [this](const std::string& why) {
+        warnings.push_back(why);
+      }};
+  std::vector<std::vector<std::string>> answers;
+
+  static std::string url(const std::string& subject, const std::string& issuer = kIssuer) { return issuer + "/api/v1/users/" + subject + "/groups"; }
+  static boost::json::object listed(const std::string& name) { return {{"groups", boost::json::array{{{"id", "g-1"}, {"name", name}}}}}; }
+  void find(const std::string& subject = "user-1", const std::string& issuer = kIssuer) {
+    groups.find(issuer, subject, 5s, [this](std::vector<std::string> found) { answers.push_back(std::move(found)); });
+  }
+  void run() {
+    io.restart();
+    io.run_for(20ms);
+  }
+};
+using Names = std::vector<std::string>;
+
+TEST(AuthLughGroups, AreReadAtTheTokensIssuerWithThePluginsOwnToken) {
+  Groups f;
+  f.https.answer(Groups::url("user-1"), 200, Groups::listed("ops"));
+  f.https.answer(Groups::url("user-1", kOther), 200, Groups::listed("guests"));
+  f.find();
+  f.run();
+  f.find("user-1", kOther);
+  f.run();
+  EXPECT_EQ(f.answers, (std::vector<Names>{{"ops"}, {"guests"}}));
+  EXPECT_EQ(f.https.header(0, "Authorization"), "Bearer own-token");
+  EXPECT_EQ(f.https.header(1, "Authorization"), "Bearer other-token");
+  EXPECT_TRUE(f.warnings.empty());
+}
+
+TEST(AuthLughGroups, AreKeptForTheirTime) {
+  Groups f;
+  f.https.answer(Groups::url("user-1"), 200, Groups::listed("ops"));
+  f.find();
+  f.run();
+  f.time.advance(TokenGroups::kKept - 1ms);
+  f.find();
+  EXPECT_EQ(f.answers, (std::vector<Names>{{"ops"}, {"ops"}}));
+  EXPECT_EQ(f.https.sent().size(), 1u);
+  f.time.advance(1ms);
+  f.find();
+  f.run();
+  EXPECT_EQ(f.https.sent().size(), 2u);
+  EXPECT_EQ(f.answers.size(), 3u);
+}
+
+TEST(AuthLughGroups, CallersAskingForOnePersonAtOnceShareOneCall) {
+  Groups f;
+  f.https.hold(Groups::url("user-1"));
+  for (int i = 0; i < 3; ++i) f.find();
+  f.run();
+  EXPECT_EQ(f.https.sent().size(), 1u);
+  EXPECT_TRUE(f.answers.empty());
+  f.https.release(lugh::Outcome<fake::FakeHttps::Response>::success(fake::FakeHttps::json(200, Groups::listed("ops"))));
+  f.run();
+  EXPECT_EQ(f.answers, (std::vector<Names>{{"ops"}, {"ops"}, {"ops"}}));
+}
+
+TEST(AuthLughGroups, AFailureGivesNoneIsToldOnceAndKeptBriefly) {
+  Groups f;
+  f.find();
+  f.run();
+  f.find();
+  EXPECT_EQ(f.answers, (std::vector<Names>{{}, {}}));
+  EXPECT_EQ(f.https.sent().size(), 1u);
+  ASSERT_EQ(f.warnings.size(), 1u);
+  EXPECT_NE(f.warnings[0].find("user-1 at " + kIssuer), std::string::npos) << f.warnings[0];
+  f.https.answer(Groups::url("user-1"), 200, Groups::listed("ops"));
+  f.time.advance(TokenGroups::kFailureKept);
+  f.find();
+  f.run();
+  EXPECT_EQ(f.answers.back(), (Names{"ops"}));
+}
+
+TEST(AuthLughGroups, AnAnswerThatIsNotAListOfGroupsGivesNone) {
+  Groups f;
+  const std::vector<boost::json::value> bad{boost::json::object{},
+                                            boost::json::array{},
+                                            {{"groups", "ops"}},
+                                            {{"groups", boost::json::array{"ops"}}},
+                                            {{"groups", boost::json::array{{{"id", "g"}}}}}};
+  for (std::size_t i = 0; i < bad.size(); ++i) {
+    const auto subject = "user-" + std::to_string(i);
+    f.https.answer(Groups::url(subject), 200, bad[i]);
+    f.find(subject);
+    f.run();
+    ASSERT_EQ(f.answers.size(), i + 1);
+    EXPECT_TRUE(f.answers.back().empty()) << i;
+    EXPECT_EQ(f.warnings.size(), i + 1) << i;
+  }
+}
+
+TEST(AuthLughGroups, NothingIsAskedWithoutATokenAnIssuerOrAUserId) {
+  Groups f;
+  f.own = TokenGroups::None{"no such client"};
+  f.find();
+  f.find("user-1", "https://unknown.example");
+  for (const auto* subject : {"", "..", "a/b", "a?b", "a%2fb", "a b"}) f.find(subject);
+  f.run();
+  EXPECT_TRUE(f.https.sent().empty());
+  EXPECT_EQ(f.answers, std::vector<Names>(8));
+  ASSERT_EQ(f.warnings.size(), 8u);
+  EXPECT_NE(f.warnings[0].find("no such client"), std::string::npos);
+}
+
+TEST(AuthLughGroups, WhatIsKeptIsBounded) {
+  Groups f;
+  f.own = TokenGroups::None{"none"};
+  for (std::size_t i = 0; i <= TokenGroups::kMostKept; ++i) f.find("user-" + std::to_string(i));
+  const auto before = f.warnings.size();
+  f.find("user-0");
+  EXPECT_EQ(f.warnings.size(), before + 1);
+  f.find("user-" + std::to_string(TokenGroups::kMostKept));
+  EXPECT_EQ(f.warnings.size(), before + 1);
+}
+
+std::string refusal(const std::string& path) {
+  try {
+    read_key(path);
+    return "(read)";
+  } catch (const std::runtime_error& error) {
+    return error.what();
+  }
+}
+
+TEST(AuthLughKey, AP256KeyIsReadAndAnythingElseRefusedByName) {
+  dannan::test::TempDir directory;
+  const auto paths = test::certificate(directory.path(), false);
+  EXPECT_EQ(read_key(paths.key.string()).algorithm(), SigningAlgorithm::es256);
+  EXPECT_NE(refusal(paths.chain.string()).find(paths.chain.string()), std::string::npos);
+  EXPECT_NE(refusal("/nonexistent/key.pem").find("/nonexistent/key.pem cannot be opened"), std::string::npos);
+  dannan::test::TempDir other;
+  EXPECT_NE(refusal(test::certificate(other.path(), true).key.string()).find("neither P-256 nor Ed25519"), std::string::npos);
 }
 
 // One BER element, encoded here by hand so the codec is not checked against itself; contents under 128 bytes.
@@ -471,6 +648,62 @@ TEST(AuthLughLdaps, NoPasswordIsSentToAServerThatCannotProveItsName) {
   EXPECT_TRUE(trusted.server.requests.empty());
 }
 
+// Lugh's HTTPS on loopback: each path's answer, and what was asked.
+struct LughServer {
+  explicit LughServer(boost::asio::io_context& on) : io(on), listener(io, config(), &time) {
+    listener.start(io.get_executor(), [this](std::shared_ptr<dannan::listen::Stream> stream) { read(std::move(stream), {}); });
+    issuer = "https://localhost:" + std::to_string(listener.port());
+    answers["/.well-known/openid-configuration"] = {
+        {"issuer", issuer}, {"jwks_uri", issuer + "/jwks"}, {"authorization_endpoint", issuer + "/authorize"}, {"token_endpoint", issuer + "/token"}};
+    answers["/jwks"] = fake::jwks(key, "k1");
+    answers["/token"] = {{"access_token", "own-token"}, {"token_type", "Bearer"}, {"expires_in", 300}};
+    answers["/api/v1/users/user-1/groups"] = Groups::listed("ops");
+  }
+  ~LughServer() {
+    boost::asio::post(io, [this] { listener.stop(); });
+    io.restart();
+    io.run_for(100ms);
+  }
+  dannan::listen::ListenerConfig config() const {
+    dannan::listen::ListenerConfig out;
+    out.name = "lugh";
+    out.host = "127.0.0.1";
+    out.certificates = std::make_shared<dannan::listen::Certificates>(paths);
+    return out;
+  }
+  void read(std::shared_ptr<dannan::listen::Stream> stream, std::string held) {
+    auto& from = *stream;
+    const auto chunk = std::make_shared<std::array<char, 4096>>();
+    from.async_read_some(boost::asio::buffer(*chunk), [this, chunk, stream = std::move(stream), held = std::move(held)](boost::system::error_code error,
+                                                                                                                        std::size_t size) mutable {
+      if (error) return;
+      held.append(chunk->data(), size);
+      const auto end = held.find("\r\n\r\n");
+      // A token request's body ends with its form, whose length the head gives.
+      const auto length = held.find("Content-Length: ");
+      const auto body = length < end ? std::stoul(held.substr(length + 16)) : 0;
+      if (end == std::string::npos || held.size() < end + 4 + body) return read(std::move(stream), std::move(held));
+      const auto path = held.substr(held.find(' ') + 1, held.find(" HTTP/") - held.find(' ') - 1);
+      requests[path] = held;
+      const auto found = answers.find(path);
+      const auto text = found == answers.end() ? "{}" : boost::json::serialize(found->second);
+      stream->send(std::string("HTTP/1.1 ") + (found == answers.end() ? "404 Not Found" : "200 OK") +
+                   "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + std::to_string(text.size()) + "\r\n\r\n" + text);
+      stream->close();
+    });
+  }
+
+  boost::asio::io_context& io;
+  dannan::contract::SteadyTimeSource time;
+  dannan::test::TempDir directory;
+  dannan::listen::CertificatePaths paths = test::certificate(directory.path(), false);
+  SigningKey key = SigningKey::generate(SigningAlgorithm::ed25519);
+  std::string issuer;
+  std::map<std::string, boost::json::object> answers;
+  std::map<std::string, std::string> requests;
+  dannan::listen::StreamListener listener;
+};
+
 struct Loaded {
   dannan::contract::SteadyTimeSource time;
   dannan::contract::SystemWallClock wall;
@@ -528,6 +761,38 @@ TEST(AuthLughPlugin, AUserAndPasswordAreCheckedOverLdaps) {
   f.plugin->stop();
 }
 
+TEST(AuthLughPlugin, ATokenIsCheckedAndItsGroupsReadOverHttps) {
+  Loaded f;
+  LughServer server(f.io);
+  const auto settings = "issuers: ['" + server.issuer + "']\naudience: fintan\nca: " + server.paths.chain.string();
+  ASSERT_EQ(f.start(settings + "\nclient: {id: fintan-groups, key: " + server.paths.key.string() + ", kid: c1}"), "");
+  // Long enough for the keys and the plugin's own token to come.
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (!server.requests.contains("/token") && std::chrono::steady_clock::now() < until) {
+    f.io.restart();
+    f.io.run_for(20ms);
+  }
+  ASSERT_TRUE(server.requests.contains("/token"));
+  f.io.restart();
+  f.io.run_for(200ms);
+  auto claims = Fixture::claims(server.issuer);
+  const auto now = f.wall.unix_ms() / 1000;
+  claims["iat"] = now;
+  claims["exp"] = now + 300;
+  EXPECT_EQ(f.ask({server::Credentials::Kind::bearer, "", fake::sign_access_token(server.key, "k1", claims)}), server::Verdict::accepted);
+  EXPECT_EQ(f.got.principal.subject, "user-1");
+  EXPECT_EQ(f.got.principal.scopes, (std::set<std::string>{"logs", "search"}));
+  EXPECT_EQ(f.got.principal.groups, (std::set<std::string>{"ops"}));
+  EXPECT_NE(server.requests["/token"].find("directory.read"), std::string::npos) << server.requests["/token"];
+  EXPECT_NE(server.requests["/api/v1/users/user-1/groups"].find("Bearer own-token"), std::string::npos);
+  // An application's own token is good and has no groups to ask for.
+  claims["sub"] = "app";
+  EXPECT_EQ(f.ask({server::Credentials::Kind::bearer, "", fake::sign_access_token(server.key, "k1", claims)}), server::Verdict::accepted);
+  EXPECT_TRUE(f.got.principal.groups.empty());
+  EXPECT_FALSE(server.requests.contains("/api/v1/users/app/groups"));
+  f.plugin->stop();
+}
+
 TEST(AuthLughPlugin, SettingsItCannotUseStopItStartingAndSayWhy) {
   using dannan::status::LogLevel;
   Loaded unnamed;
@@ -536,6 +801,9 @@ TEST(AuthLughPlugin, SettingsItCannotUseStopItStartingAndSayWhy) {
   Loaded roots;
   EXPECT_NE(roots.start("issuers: [https://a.example]\naudience: fintan\nca: /nonexistent/ca.pem"), "");
   EXPECT_EQ(roots.sink->count(LogLevel::error, "/nonexistent/ca.pem"), 1u);
+  Loaded keyless;
+  EXPECT_NE(keyless.start("issuers: [https://a.example]\naudience: fintan\nclient: {id: a, key: /nonexistent/key.pem, kid: b}"), "");
+  EXPECT_EQ(keyless.sink->count(LogLevel::error, "/nonexistent/key.pem"), 1u);
 }
 
 }  // namespace

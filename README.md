@@ -64,12 +64,22 @@ auth:
       ldap:                            # left out, a user and password are refused
         host: lugh.example             # port is 636 unless set; TLS 1.3 only
         base_dn: dc=lugh,dc=example    # Lugh's own ldap.base_dn
+      client:                          # left out, a token brings no groups
+        id: fintan-groups              # the plugin's own client_id, the same at each issuer
+        key: /etc/fintan/lugh-key.pem  # its private key, P-256 or Ed25519, with no password
+        kid: fintan-1                  # that key's kid, as registered
 ```
 
 A plain user name is a person's, and `service/NAME` is a service's. Grant these callers access
-by group: a user and password bring groups and no scopes, and a token brings scopes and, until
-they are built, no groups. A sign-in that succeeds is kept for 30 seconds, so a changed
-password or a disabled user may work that much longer.
+by group: a user and password bring groups and no scopes, and a token brings scopes and, with
+`client` set, its person's groups. A sign-in that succeeds is kept for 30 seconds, and so are a
+token's groups, so a changed password, a disabled user or a person taken out of a group may work
+that much longer.
+
+Register that client at each Lugh as a `service` that authenticates by `private_key_jwt`, with
+the grant type `client_credentials`, the audience `lugh` and the client scope
+`lugh:directory.read`. If the groups cannot be read within two seconds, the token is taken
+without them and the log says why. An application's own token never has groups.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
 [`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part

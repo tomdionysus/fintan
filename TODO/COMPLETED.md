@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 7, a token's groups in the Lugh plugin
+
+- `plugins/auth_lugh/` (design 9.3): `token_groups`, the call to Lugh's API, the cache and the
+  shared calls; `key_file`, the plugin's own key from a PEM file, an adapter in the IoC check;
+  `client` in the settings. `check_token` says whether the subject is a person. The keys and
+  the groups share one `HttpsClient`.
+- The built library now fetches keys, its own token and groups from an HTTPS server on
+  loopback in a test: the gap part 6 left.
+- Gate: 335 of 335 on corvus-jupiter (2 disabled), the plugin's and the groups' tests also 30
+  times over. The red run, with stubs, failed all 11 new tests and the start-up test that was
+  extended. The library exports its entry and Asio's symbols only.
+- Valgrind over the 35 tests: no memory error; the same 8 bytes a load as in part 5.
+- Not run: TSan, a real Lugh, or the real `fintand` with this plugin.
+
 ## 2026-12-15: authentication, part 6, HTTP basic in the Lugh plugin
 
 - `plugins/auth_lugh/` (design 9.3): `ldap`, the codec; `directory.h`, the port, and

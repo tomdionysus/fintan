@@ -9,7 +9,8 @@
 find_package(lugh 0.8.0 CONFIG REQUIRED)
 
 # Everything but the entry, for the plugin and its tests.
-add_library(fintan_auth_lugh_parts STATIC basic_check.cpp ldap.cpp ldaps_directory.cpp settings.cpp token_check.cpp)
+add_library(fintan_auth_lugh_parts STATIC basic_check.cpp key_file.cpp ldap.cpp ldaps_directory.cpp settings.cpp token_check.cpp
+            token_groups.cpp)
 set_target_properties(fintan_auth_lugh_parts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(fintan_auth_lugh_parts PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(fintan_auth_lugh_parts PUBLIC lugh::client dannan::dannan PRIVATE fintan_warnings)

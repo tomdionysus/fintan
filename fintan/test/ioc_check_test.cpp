@@ -103,9 +103,10 @@ std::vector<Pattern> patterns() {
 // Exempt from every pattern: the composition root, and the adapters, whose job is to be the one place that names the
 // real thing. Add each adapter here in the commit that writes it.
 const std::set<std::string> kAdapters = {
-    "tools/fintand.cpp",             // the server's composition root
-    "fintan/store/dagda_store.h",    // the store's ports over Dagda
-    "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
+    "tools/fintand.cpp",               // the server's composition root
+    "fintan/store/dagda_store.h",      // the store's ports over Dagda
+    "fintan/store/dagda_store.cpp",    // the store's ports over Dagda
+    "plugins/auth_lugh/key_file.cpp",  // the Lugh plugin's own key, from its file
     "plugins/auth_lugh/ldaps_directory.h",
     "plugins/auth_lugh/ldaps_directory.cpp",  // Lugh over LDAPS
     "plugins/auth_lugh/plugin.cpp",           // the Lugh plugin's root: its thread, over the host's clocks

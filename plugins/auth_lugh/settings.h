@@ -25,6 +25,14 @@ struct Ldap {
   std::string base_dn;
 };
 
+// The plugin's own client at each issuer, which may read the directory there.
+struct Client {
+  std::string id;
+  // A PEM file: the private key its assertions are signed with, and that key's kid as registered.
+  std::string key;
+  std::string kid;
+};
+
 struct Settings {
   // Each trusted Lugh, as its tokens name it (iss): an https URL.
   std::vector<std::string> issuers;
@@ -34,6 +42,8 @@ struct Settings {
   std::string ca;
   // None: a user and password are refused.
   std::optional<Ldap> ldap;
+  // None: a token brings no groups.
+  std::optional<Client> client;
 };
 
 // The settings, or why they cannot be used. A key it does not know is refused: a misspelt one would otherwise be a check

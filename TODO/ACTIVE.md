@@ -21,8 +21,11 @@ Next, in order, each part red then green:
    - 11a, forwarding writes to the owner, is done (COMPLETED);
    - 11b, searches over several indexes, is done (COMPLETED);
    - 11c, cluster health and the common `_cat` endpoints, is done (COMPLETED);
-   - 11d, next: scattering a large index's search over the nodes that hold it (design 5), then the
-     interop gate with the official clients, by hand.
+   - 11d, next: scattering a large index's search over the nodes (design 9.4, settled, no code
+     yet), in order: in the library, the statistics of some shards as a value, their sum, and a
+     search of some shards by given sums, with the merge, each compared with one whole search;
+     then the messages, their codec and the deadline in `server/`; then the interop gate with
+     the official clients, by hand.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
@@ -65,6 +68,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
+  rounds, the first for the statistics, because design 5 took term frequencies to be in the
+  manifests and they are not, and scores by each shard alone would differ from one node's and
+  break paging; each shard to a node by rendezvous hashing rather than by `copies()`, which
+  asks every node at each search.
 - **Health and `_cat`** (this session, 2026-12-15; Tom has not ruled on it; design 9.4): an
   index is green or red, never yellow, because Dagda keeps the copies and fintand has no
   replicas to lack. Any signed-in caller may ask, and is told only of the indexes it may see:

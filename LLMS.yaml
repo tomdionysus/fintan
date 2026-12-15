@@ -165,6 +165,22 @@ interfaces:
         section: 9. The server, fintand
         authority: normative
     standards: [Elasticsearch REST API]
+  - name: Authenticator plugin ABI
+    kind: api
+    direction: provides
+    description: >-
+      A C ABI for a shared library that says who a bearer token, or a user and
+      password, names: the subject, its scopes and its groups. The header, the
+      host and the loader are built; fintand has no setting that loads a plugin
+      yet.
+    availability: unreleased
+    versions: ["1"]
+    specification:
+      - path: server/include/fintand/plugin/authenticator.h
+        authority: normative
+      - path: TODO/2026-12-14-design.md
+        section: 9.2 Authentication and permissions
+        authority: informative
   - name: HTTP server and client
     direction: consumes
     provided_by:

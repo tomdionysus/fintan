@@ -37,6 +37,7 @@ add_executable(fintan_tests
   server_index_mappings_test.cpp
   server_mapping_test.cpp
   server_owner_leases_test.cpp
+  server_plugin_authenticator_test.cpp
   server_roles_test.cpp
   server_search_test.cpp
   server_settings_test.cpp
@@ -58,5 +59,18 @@ target_link_libraries(fintan_tests PRIVATE fintan fintan_server fintan_fuzz_targ
 # The IoC and dependency checks read the sources they check; the version test compares with the project and its pins.
 target_compile_definitions(fintan_tests PRIVATE FINTAN_SOURCE_DIR="${PROJECT_SOURCE_DIR}" FINTAN_PROJECT_VERSION="${PROJECT_VERSION}"
                                                 FINTAN_DANNAN_MINIMUM="${FINTAN_DANNAN_MINIMUM}" FINTAN_DAGDA_MINIMUM="${FINTAN_DAGDA_MINIMUM}")
+# The authenticator plugin the tests load through the real loader, in C to prove the ABI's header is C, and a shared
+# library that is not a plugin.
+enable_language(C)
+add_library(fintan_test_authenticator_plugin MODULE plugin/test_authenticator_plugin.c)
+target_include_directories(fintan_test_authenticator_plugin PRIVATE ${PROJECT_SOURCE_DIR}/server/include)
+add_library(fintan_test_not_a_plugin MODULE plugin/not_a_plugin.c)
+foreach(plugin fintan_test_authenticator_plugin fintan_test_not_a_plugin)
+  set_target_properties(${plugin} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_link_libraries(${plugin} PRIVATE fintan_warnings)
+endforeach()
+add_dependencies(fintan_tests fintan_test_authenticator_plugin fintan_test_not_a_plugin)
+target_compile_definitions(fintan_tests PRIVATE FINTAN_TEST_PLUGIN="$<TARGET_FILE:fintan_test_authenticator_plugin>"
+                                                FINTAN_TEST_NOT_A_PLUGIN="$<TARGET_FILE:fintan_test_not_a_plugin>")
 # Tests write only inside the build tree.
 target_compile_definitions(fintan_tests PRIVATE DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")

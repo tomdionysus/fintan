@@ -73,6 +73,10 @@ std::vector<Pattern> patterns() {
        std::regex(R"((?:^|[^\w.>:])::(?:open|creat|write|unlink|rename|link|mkdir|fsync|ftruncate)\s*\()"),
        "const auto put = ::write(fd, data, size);"},
       {"terminal", {"isatty", "tcgetattr", "tcsetattr"}, std::regex(R"(\b(?:isatty|tcgetattr|tcsetattr)\b)"), "if (::isatty(1) == 1) {"},
+      {"shared library",
+       {"dlopen", "dlmopen", "dlsym", "dlclose"},
+       std::regex(R"(\b(?:dlopen|dlmopen|dlsym|dlclose)\s*\()"),
+       "void* handle = dlopen(path, RTLD_NOW);"},
       // The process's own memory: locking, mapping and limits.
       {"process memory",
        {"CRYPTO_secure_malloc_init", "mlock", "mmap", "setrlimit"},
@@ -104,6 +108,7 @@ const std::set<std::string> kAdapters = {
     "fintan/store/dagda_store.cpp",  // the store's ports over Dagda
     "server/http_api.h",             // the Elasticsearch API over Dannan's HTTP server
     "server/http_api.cpp",           // the Elasticsearch API over Dannan's HTTP server
+    "server/plugin_library.cpp",     // the authenticator plugin's shared library, over dlopen
     "tools/ucd_gen.cpp",             // the build tool that writes the Unicode tables, its own root
     "tools/fintan_measure.cpp",      // the measurement tool, its own root over the in-memory store
 };

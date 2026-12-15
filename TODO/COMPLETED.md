@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2026-12-15: authentication, part 3, the authenticator plugin's boundary
+
+- `server/include/fintand/plugin/authenticator.h`: the C ABI (design 9.2), installed with the
+  server for plugins to be built against.
+- `server/plugin_authenticator.{h,cpp}`: the authenticator port over a plugin's table. Each
+  request is answered once, within its deadline, whatever the plugin does; a table that
+  cannot be used is refused at start.
+- `server/plugin_library.{h,cpp}`: the loader, the one caller of `dlopen`; the IoC check has
+  a pattern for it and lists the adapter.
+- `fintan/test/plugin/`: a plugin in C99 that misbehaves when asked, and a library that is
+  not a plugin. `-Wthread-safety` is now given to C++ only, as gcc compiles the C.
+- Not wired in `tools/fintand.cpp` yet: there are no settings to name a plugin.
+- Gate: 292 of 292 on corvus-jupiter (2 disabled), the 13 new tests also 200 times over; not
+  run under TSan. The red run, the authenticator and loader stubbed, failed 11 of the 13: a
+  stub that always answers unavailable, once, passes the late-answer and many-threads tests.
+
 ## 2026-12-15: authentication, part 2, the stored roles
 
 - `server/roles.{h,cpp}`: Elasticsearch's role bodies checked and kept in

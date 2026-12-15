@@ -53,7 +53,7 @@ add_library(fintan_warnings INTERFACE)
 target_compile_options(fintan_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   # The lock annotations are checked, not decorative.
-  target_compile_options(fintan_warnings INTERFACE -Wthread-safety)
+  target_compile_options(fintan_warnings INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Wthread-safety>)
 endif()
 if(FINTAN_WARNINGS_AS_ERRORS)
   target_compile_options(fintan_warnings INTERFACE -Werror)
@@ -67,6 +67,8 @@ if(FINTAN_BUILD_SERVER OR FINTAN_BUILD_TESTING)
 endif()
 if(FINTAN_BUILD_SERVER)
   add_subdirectory(tools)
+  # The authenticator plugin's C header, which plugins are built against.
+  install(DIRECTORY server/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 endif()
 
 if(FINTAN_BUILD_TESTING)

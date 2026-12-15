@@ -22,17 +22,16 @@ Next, in order, each part red then green:
      against a fake. The root passes no authenticator yet, so `fintand` still lets every
      caller do everything, on loopback only;
    - done (COMPLETED): the roles' store and the `_security/role` routes;
-   - next, designed and not started: the C ABI and its loader (design 9.2, "The plugin's
-     boundary"), tested with a plugin built for the tests. Four pieces: the C header
-     `server/include/fintand/plugin/authenticator.h`; `server/plugin_authenticator.*`, the
-     port over a plugin's table; `server/plugin_library.*`, the one caller of `dlopen`, an
-     adapter in the IoC check, which gains a `dlopen` pattern; and a plugin written in C
-     under `fintan/test/plugin/`. The models are Anghammarad's `auth/plugin_identity.cpp`,
-     `node/plugin_library.cpp` and `test/plugin/test_identity_plugin.c`;
-   - then the settings (the administrators' scopes and groups, the plugin's path and its own
-     settings) and the root's wiring, which lift loopback-only. Open: whether an address
-     off loopback also needs TLS, as basic passwords and bearer tokens cross it (this
-     session's view: yes, refused at start without it);
+   - done (COMPLETED): the plugin's C ABI (`server/include/fintand/plugin/authenticator.h`),
+     `PluginAuthenticator` over it and its loader, `PluginLibrary`, tested with a plugin in C.
+     The root makes neither yet;
+   - next: the settings (the administrators' scopes and groups, the plugin's path and its own
+     settings, the deadline, shorter than the HTTP route's 30 s idle bound) and the root's
+     wiring: open the library, start the plugin and stop `fintand` if either cannot; in
+     on_stop, stop the plugin after the HTTP server and before the library closes. This
+     lifts loopback-only. Open: whether an address off loopback also needs TLS, as basic
+     passwords and bearer tokens cross it (this session's view: yes, refused at start
+     without it);
    - `plugins/auth_lugh/`: bearer tokens, then HTTP basic by LDAPS bind, then groups.
 2. Step 11: forwarding writes to the owner, scatter-gather (searches over several indexes
    and patterns), cluster health and `_cat`.
@@ -398,6 +397,9 @@ Owed to siblings (their trees, not edited from here):
   asks, which is who a token or a user and password names. Its host table gives the log, the
   clocks, the settings and the answer, and no HTTP client or posted tasks: the Lugh plugin
   binds over LDAPS, so it has its own sockets and thread in any case.
+- A plugin's table that is refused at start is never called, not even its `stop()` (this
+  session, 2026-12-15): a table of another version cannot be trusted to have one where this
+  version does. `fintand` does not start then, so nothing is left running.
 - An `ApiRequest` carries its caller's `Access`, which grants nothing until set, so a path
   that forgets it is refused; and an empty basic password is refused before any directory
   sees it, as an LDAP bind with one succeeds as anonymous (RFC 4513 5.1.2).

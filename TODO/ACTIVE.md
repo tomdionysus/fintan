@@ -27,8 +27,23 @@ Next, in order, each part red then green:
         `Indexes::gather` and `Indexes::share` over named shards (`fintan/index/indexes.h`).
         Not measured: whether one node's search, now made of these steps, is as fast as before.
      2. The server part is done (COMPLETED, parts 2a to 2d): the API searches a large index
-        over the nodes. Not tried: two real `fintand` processes searching one index together.
-     3. Next: the interop gate with the official clients, by hand.
+        over the nodes. Three real `fintand` searched one index alike (3, below).
+     3. In progress: the interop gate, by hand. First run, 2026-12-15 on `019b5ab`: three
+        `fintand` on one machine's loopback (Jupiter, `/root/fintan-work/interop`: `up.sh`,
+        `gate.py`, `bulk.py`; copies in the scratchpad's `interop/`), the official Python
+        client 8.19.3, `search.scatter_documents` 100. 30 of 37 steps passed, among them seven
+        kinds of search on a 1,000-document index, the same answer from all three nodes. To
+        fix, in order:
+        a. **A request that takes over 30 s loses its connection** (seen at 30.0 s, twice, with
+           bulks of 1,000 and 2,000): `HttpApiOptions::idle` runs while the API is at work.
+        b. **A bulk is slow**: 30 to 50 ms a document, by one `_bulk` of 10 to 200 to a
+           one-shard index, so about 600 to 1,000 documents is the most one request can hold
+           before (a). Cause not found; all three processes were at 70 to 100% of a core.
+           Read how `Api::bulk` writes: whether one after another, and what each waits for.
+        c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
+        d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
+        The gate's `count` and `search_after` steps failed only for the bulk's missing
+        documents; run them again after (a) and (b). Other official clients: not run.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
@@ -42,9 +57,8 @@ Waiting:
   store is single-threaded.
 - Each test in `server_http_api_test.cpp` that makes a `Wire` takes 5 s once, whatever it asks.
   Not looked into; it may be the server's stop, so `fintand`'s own stop is to be timed too.
-- A refresh waits up to 30 s (`refresh_wait_ms`) and a forwarded write up to 45 s, while an HTTP
-  connection closes after 30 s idle (`HttpApiOptions::idle`): from reading the code, such an
-  answer may be lost. Not tried; a long `_msearch` is open to the same.
+- A refresh waits up to 30 s (`refresh_wait_ms`) and a forwarded write up to 45 s, over the
+  30 s at which an HTTP connection is closed: covered by the interop gate's (a), above.
 - The pins move to Dagda 0.8.6 and Dannan 0.15.0 or later together (four pins, CLAUDE.md).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then

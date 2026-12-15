@@ -24,8 +24,10 @@
 // A search body in Elasticsearch's words (design 9, step 10), read under the index's mapping into the library's
 // request, with what the answer's shape needs beside it. Pure: nothing is searched or fetched here.
 //
-// The Query DSL taken: match_all, match_none, bool, term, terms, match, match_phrase, multi_match (best_fields over
-// fields without boosts, or phrase), prefix, wildcard, regexp, fuzzy, range, exists, ids, constant_score. A field's
+// The Query DSL taken: match_all, match_none, bool, term, terms, match, match_phrase, match_phrase_prefix, multi_match
+// (best_fields over fields without boosts, or phrase), prefix, wildcard, regexp, fuzzy, range, exists, ids,
+// constant_score, and query_string and simple_query_string, read as Lucene's classic and simple parsers read them
+// (several fields as any of them, summed as multi_match; a syntax error is query_shard_exception). A field's
 // type, from the mapping, decides the library's query: on a number or date field, term and match are an equality
 // range and a date's value is read as strict_date_optional_time or milliseconds; on a boolean field a term is "true"
 // or "false". A field the mapping lacks passes as written, and the library matches nothing on it.
@@ -36,8 +38,8 @@
 // Refused with EsError, so that nothing given is silently ignored: parsing_exception for a body or query not shaped as
 // Elasticsearch's (an unknown query or key, two queries in one object); illegal_argument_exception for what fintand
 // cannot answer exactly yet: a boost other than 1, match's operator and, minimum_should_match as a percentage, date
-// math (now), a range's format or time_zone, query_string and simple_query_string, match_phrase_prefix, highlighting,
-// sorting by _doc, sub-aggregations, calendar intervals past a day, and anything past the library's bounds (the result
+// math (now), a range's format or time_zone, a query string's slop, field patterns, analyzer and ranges over text or
+// keyword fields, highlighting, sorting by _doc, sub-aggregations, calendar intervals past a day, and anything past the library's bounds (the result
 // window, kMaxBuckets).
 
 namespace fintan::server {

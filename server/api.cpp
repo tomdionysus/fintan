@@ -11,8 +11,10 @@
 #include <charconv>
 #include <exception>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "fintan/schema/schema.h"
 #include "fintan/version.h"
@@ -250,8 +252,16 @@ bool switch_of(const ApiRequest& request, const std::string& name) {
   throw std::invalid_argument("Failed to parse value [" + *value + "] as only [true] or [false] are allowed.");
 }
 
-void refuse_q(const ApiRequest& request) {
-  if (param(request, "q")) throw std::invalid_argument("[q], a query in Lucene's syntax, is not supported by fintand yet: give a query in the body");
+// The URL's q, a query in Lucene's syntax, as the query_string query Elasticsearch reads it as, with df,
+// default_operator, lenient and analyze_wildcard; none without q.
+std::optional<json::value> q_query(const ApiRequest& request) {
+  const auto q = param(request, "q");
+  if (!q) return std::nullopt;
+  json::object options{{"query", json::value(std::string_view(*q))}};
+  for (const auto& [name, key] :
+       {std::pair{"df", "default_field"}, {"default_operator", "default_operator"}, {"lenient", "lenient"}, {"analyze_wildcard", "analyze_wildcard"}})
+    if (const auto value = param(request, name)) options[key] = json::value(std::string_view(*value));
+  return json::value(json::object{{"query_string", std::move(options)}});
 }
 
 json::array list_of(std::string_view text) {
@@ -266,7 +276,6 @@ json::array list_of(std::string_view text) {
 
 // A search's body with its URL parameters put in, as Elasticsearch lets them stand for the body's.
 json::value search_body(const ApiRequest& request) {
-  refuse_q(request);
   auto body = request.body.empty() ? json::value() : parse_body(request.body);
   const auto with = [&]() -> json::object& {
     if (body.is_null()) body = json::object{};
@@ -279,6 +288,7 @@ json::value search_body(const ApiRequest& request) {
       if (!number) throw std::invalid_argument("Failed to parse value [" + *value + "] of [" + name + "]");
       with()[name] = num(*number);
     }
+  if (auto query = q_query(request)) with()["query"] = std::move(*query);
   if (const auto value = param(request, "sort")) {
     json::array keys;
     for (const auto& item : list_of(*value)) {
@@ -495,6 +505,10 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
                       "_source_includes",
                       "_source_excludes",
                       "q",
+                      "df",
+                      "default_operator",
+                      "lenient",
+                      "analyze_wildcard",
                       "typed_keys",
                       "rest_total_hits_as_int",
                       "track_total_hits",
@@ -514,9 +528,15 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
       return true;
     }
     if (kind == "_count" && (method == Verb::get || method == Verb::post)) {
-      allow(request, {"q", "ignore_unavailable", "allow_no_indices", "expand_wildcards", "preference"});
-      refuse_q(request);
-      respond(answer(Status::ok, count_index(index, request.body.empty() ? json::value() : parse_body(request.body))));
+      allow(request,
+            {"q", "df", "default_operator", "lenient", "analyze_wildcard", "ignore_unavailable", "allow_no_indices", "expand_wildcards", "preference"});
+      auto body = request.body.empty() ? json::value() : parse_body(request.body);
+      if (auto query = q_query(request)) {
+        if (body.is_null()) body = json::object{};
+        object_of(body, "count");
+        body.as_object()["query"] = std::move(*query);
+      }
+      respond(answer(Status::ok, count_index(index, body)));
       return true;
     }
     if (kind == "_msearch" && (method == Verb::get || method == Verb::post)) {

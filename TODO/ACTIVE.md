@@ -23,60 +23,14 @@ Next, in order, each part red then green:
      the `_source` filter and the hit flags (`Search`).
    - 10b, done (COMPLETED): the answer (`search_reply`) and the routes, `_search`,
      `_count` and `_msearch` on one index each.
-   - 10c, in progress, one commit each: (i) match_phrase_prefix and match_all scoring 1,
-     done (COMPLETED).
+   - 10c, in progress, one commit each. Done (COMPLETED): (i) match_phrase_prefix and
+     match_all scoring 1; (ii) query_string, simple_query_string and the URL's q.
      Next, in this order:
-     a. query_string and simple_query_string (ii). Tests are drafted and fixed, set aside
-        in the scratchpad as `query_string_tests.cpp` (to go back into
-        `server_search_test.cpp` before `ReadsTheSortTheWindowAndTheCursor`; if the
-        scratchpad is gone, rewrite them from these rules). `a && b || c` gives must=[a,b]
-        should=[c]; syntax errors are `query_shard_exception`; `*` and `*:*` are match_all;
-        the simple parser's `-x` is should=[match_all], must_not=[x]; plain words join.
-        Rules worked out from Lucene's QueryParser.jj and Elasticsearch:
-        classic splits on operators only (consecutive plain TERMs join, unless followed by
-        `: * ~ ^ AND OR`); addClause's AND/OR rules; `>=x` etc. are ranges; `_exists_:f`
-        and `f:*` exist; a bare `~` takes `fuzziness` (AUTO), `~N` up to 2; phrase `~N`
-        and `^N` refused unless 0 and 1; prefix, wildcard and fuzzy on a folding text
-        field fold (a wildcard's escapes and wildcards kept); a regexp is refused there if
-        folding changes it. Default fields `*` = every mapped field, lenient (a value
-        that does not parse is skipped; a range over text or keyword is refused). Several
-        fields = should msm=1 (best_fields as a sum, as multi_match). With AND a text
-        word giving several tokens is a must of each; the simple parser refuses that.
-        The simple parser (Lucene SimpleQueryParser): whitespace splits, `+ | - " * ( ) ~ \`,
-        never fails, operator changes wrap the tree, `word~` alone is 2 edits. Empty
-        query, or every word analysed away: match none. Then the URL's `q` (`df`,
-        `default_operator`, `lenient`, `analyze_wildcard`), which replaces the body's query.
-        Refinements settled 2026-12-15 (supersede the above where they differ):
-        - Structure: in `server/search.cpp`, a lexer (Lucene's token kinds, longest match,
-          ties by declaration order; states default, Boost after `^` needing a NUMBER at
-          once, Range after `[`/`{` with TO, GOOP, QUOTED) then recursive descent as
-          QueryParser.jj; MultiTerm iff TERM TERM and the third token is not `: * ~ ^ AND
-          OR`. Queries are built as parsed (nullopt for Lucene's null). Per-field builder
-          `on_field(field, piece)`, over fields by `over_fields` (1 result bare, several
-          should msm=1, lenient failures skipped, only failures gives match none).
-        - Text field, unquoted: one position Match(field, text); several positions a Bool
-          of Match per position's word (should under OR, must under AND), in both parsers
-          (Elasticsearch's simple parser analyses with default_operator too: no refusal).
-          A MultiTerm on one field splices that Bool's clauses into the clause list, as
-          Lucene's addMultiTermClauses; over several fields it is one clause. So "quick
-          fox" on [title, tag] is should[bool(should[title:quick, title:fox]),
-          match(tag,quick fox)] msm=1: fix the drafted test to that.
-        - Prefix, wildcard and fuzzy fold on a folding text field (analyse_keyword); a
-          regexp is passed as given, never folded or refused. On number, date or boolean
-          fields they are refused, or skipped under lenient; unmapped fields pass.
-        - Range on text, keyword or boolean is refused even under lenient; on an unmapped
-          field match none. `>x` lower exclusive, `>=x` inclusive, `<x`, `<=x` likewise.
-        - `escape: true` escapes the whole text; allow_leading_wildcard false refuses a
-          leading `*`/`?` (query_shard_exception); `\uXXXX` escapes decode; a trailing `\`
-          is a syntax error. Simple parser: unclosed quote is ignored (parsing resumes after
-          it), `+`/`|` set the operator only when a tree exists, `-` counts until any other
-          character (whitespace too) resets it; simple takes no default_field.
-        - URL `q` (+ df, default_operator, lenient, analyze_wildcard) replaces the body's
-          query in `search_body` and `count_index`; replace `refuse_q`.
-     b. Date ranges round up as Elasticsearch does: an inclusive upper bound or an
+     a. Date ranges round up as Elasticsearch does: an inclusive upper bound or an
         exclusive lower one fills missing time with 23:59:59.999 (month and day with 1),
-        for the DSL range and query_string alike.
-     c. Highlighting (iii), by re-analysing the stored source text.
+        for the DSL range, query_string and a date's equality alike.
+     b. Highlighting (iii), by re-analysing the stored source text: `<em>` tags, and
+        "highlight" leaves kBodyNotYet.
 2. Later: the authenticator (the Lugh plugin, design 9), which lifts the loopback-only
    rule; forwarding writes to the owner (step 11); step 11's scatter-gather, health, `_cat`.
 
@@ -114,6 +68,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **The query strings are read as Lucene's own parsers read them** (2026-12-15):
+  query_string as the classic QueryParser (its lexer states and addClause), and
+  simple_query_string as SimpleQueryParser, so a string means what it means to
+  Elasticsearch, operator precedence and quirks included. Several fields are a should with
+  minimum_should_match 1, summed as multi_match is (Elasticsearch takes the best). A syntax
+  error is query_shard_exception, as Elasticsearch answers it. A range reaching a text,
+  keyword or boolean field is refused (the library has no term ranges), and slop, field
+  patterns and `analyzer` are refused rather than ignored. A regexp is never folded, as in
+  the DSL. A text field's words, split by its analyser, are asked for one by one (must
+  under AND). The URL's q is a query_string replacing the body's query, with `df`,
+  `default_operator`, `lenient` and `analyze_wildcard`.
 - **A phrase prefix expands only to terms a live document holds** (2026-12-15). Lucene's
   dictionary keeps a deleted document's terms until a merge, so which terms fill the
   max_expansions slots would depend on merge timing; skipping them keeps the expansion

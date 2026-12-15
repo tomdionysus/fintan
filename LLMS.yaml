@@ -147,9 +147,10 @@ interfaces:
       or TLS 1.3 (an ECDSA or Ed25519 certificate): the root, the index APIs, the
       document APIs, _bulk and refresh, and _search, _count and _msearch on
       one index each (the Query DSL's common queries, sort, from and size,
-      search_after, _source filtering, and the terms, histogram,
-      date_histogram and metric aggregations). Highlighting, query_string,
-      searches across indexes and authentication are planned.
+      search_after, _source filtering, query_string, simple_query_string and
+      the URL's q, and the terms, histogram, date_histogram and metric
+      aggregations). Highlighting, searches across indexes and authentication
+      are planned.
     availability: unreleased
     versions: ["8"]
     transports: [http, tls, tcp]

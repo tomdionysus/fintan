@@ -425,6 +425,15 @@ TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/absent/_search")), "index_not_found_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m,n/_search")), "illegal_argument_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_search")), "illegal_argument_exception");
-  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search?q=fox")), "illegal_argument_exception");
+  // The URL's q is a query_string query, and replaces the body's query.
+  const auto q = call(a.api, Verb::get, "/m/_search?q=fox", R"({"query": {"term": {"tag": "y"}}})");
+  ASSERT_TRUE(q && q->body);
+  EXPECT_EQ(number(q->body->at("hits").at("total"), "value"), 2);
+  EXPECT_EQ(number(*call(a.api, Verb::get, "/m/_count?q=x&df=tag")->body, "count"), 2);
+  EXPECT_EQ(number(*call(a.api, Verb::get, "/m/_count?q=lazy", R"({"query": {"term": {"tag": "x"}}})")->body, "count"), 1);
+  EXPECT_EQ(number(*call(a.api, Verb::get, "/m/_count?q=fox,again&df=title")->body, "count"), 2);
+  EXPECT_EQ(number(*call(a.api, Verb::get, "/m/_count?q=fox,again&df=title&default_operator=AND")->body, "count"), 1);
+  EXPECT_EQ(error_type(*call(a.api, Verb::get, "/m/_search?q=fox&analyzer=standard")), "illegal_argument_exception");
+  EXPECT_EQ(error_type(*call(a.api, Verb::get, "/m/_search?q=title:(fox")), "query_shard_exception");
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search", R"({"query": {"term": {"title": {"value": "a", "boost": 3}}}})")), "illegal_argument_exception");
 }

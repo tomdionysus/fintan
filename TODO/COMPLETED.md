@@ -2,6 +2,24 @@
 
 The record, newest first.
 
+## 2026-12-15: step 10, part 10c (ii), query_string, simple_query_string and q
+
+- `server/search.cpp`: query_string read as Lucene's classic parser (QueryParser.jj): a lexer
+  with its token kinds and states (longest match, ties by declaration order), then its
+  grammar and addClause, MultiTerm joining plain words, `field:`, `(...)`, `+ - NOT AND OR
+  && ||`, phrases, prefix, wildcard, regexp, `~` fuzzy (bare `~` takes `fuzziness`),
+  `[a TO b}` ranges and `>=x`, `_exists_:f`, `f:*`, `*` and `*:*` as match_all, escapes
+  and `\uXXXX`, `escape`, `allow_leading_wildcard`. simple_query_string read as Lucene's
+  SimpleQueryParser (never a syntax error; a change of operator wraps the tree). Both: no
+  field named means every mapped field, leniently; several fields are should msm=1; a text
+  field's words split by its analyser are asked for one by one (must under AND);
+  prefix, wildcard and fuzzy fold on a folding text field. Syntax errors are
+  query_shard_exception.
+- `server/api.cpp`: the URL's `q` (with `df`, `default_operator`, `lenient`,
+  `analyze_wildcard`) is a query_string query replacing the body's, in _search and _count.
+- Gate: 261 of 261 on corvus-jupiter (2 disabled); the red run, the parsers and q stubbed,
+  failed the 3 tests that name them.
+
 ## 2026-12-15: step 10, part 10c, match_all scores 1
 
 - Library: `query::MatchAll{}`, every live document scoring 1, as Lucene's MatchAllDocsQuery;

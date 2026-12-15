@@ -20,6 +20,8 @@
 #include <variant>
 #include <vector>
 
+#include "fintan/analysis/analyser.h"
+
 namespace fintan::server {
 
 namespace {
@@ -40,9 +42,7 @@ std::string text_of(const json::value& value) {
 }
 
 // The queries Elasticsearch has that fintand does not answer yet: refused as unsupported, not as unknown.
-constexpr std::string_view kNotYet[] = {"query_string",
-                                        "simple_query_string",
-                                        "match_bool_prefix",
+constexpr std::string_view kNotYet[] = {"match_bool_prefix",
                                         "combined_fields",
                                         "dis_max",
                                         "function_score",
@@ -282,6 +282,221 @@ unsigned edits_of(const json::value& fuzziness, std::string_view value) {
   return static_cast<unsigned>(*edits);
 }
 
+// A query string's syntax error, as Elasticsearch names it.
+EsError syntax_error(std::string_view text, const std::string& reason) {
+  return EsError("query_shard_exception", "Failed to parse query [" + std::string(text) + "]: " + reason);
+}
+
+// The tokens of Lucene's classic query parser (QueryParser.jj), and the range and boost tokens of its lexical states.
+enum class Lex {
+  kAnd,
+  kOr,
+  kNot,
+  kPlus,
+  kMinus,
+  kBareOper,
+  kOpen,
+  kClose,
+  kColon,
+  kStar,
+  kCarat,
+  kQuoted,
+  kTerm,
+  kFuzzySlop,
+  kPrefixTerm,
+  kWildTerm,
+  kRegexpTerm,
+  kRangeStart,
+  kRangeTo,
+  kRangeEnd,
+  kRangeQuoted,
+  kRangeGoop,
+  kNumber,
+  kEnd
+};
+
+struct Lexeme {
+  Lex kind = Lex::kEnd;
+  std::string image;
+  bool inclusive = false;  // a range's bracket is [ or ], not { or }
+};
+
+// The bytes of Lucene's whitespace at `at` (space, tab, newline, return, U+3000), or 0.
+std::size_t space_at(std::string_view text, std::size_t at) {
+  if (at >= text.size()) return 0;
+  const char c = text[at];
+  if (c == ' ' || c == '\t' || c == '\n' || c == '\r') return 1;
+  return text.substr(at, 3) == "\xE3\x80\x80" ? 3 : 0;
+}
+
+// The bytes of one term character at `at`: an escaped byte (with its backslash), or a byte that is no operator; inside
+// a term also - and +, and in a wildcard term * and ?. 0 when there is none.
+std::size_t term_char(std::string_view text, std::size_t at, bool inner, bool wild) {
+  if (at >= text.size() || space_at(text, at) != 0) return 0;
+  const char c = text[at];
+  if (c == '\\') return at + 1 < text.size() ? 2 : 0;
+  if (wild && (c == '*' || c == '?')) return 1;
+  if (inner && (c == '-' || c == '+')) return 1;
+  return std::string_view("+-!():^[]\"{}~*?\\/").find(c) == std::string_view::npos ? 1 : 0;
+}
+
+std::size_t term_run(std::string_view text, std::size_t at, bool wild) {
+  auto end = at + term_char(text, at, false, wild);
+  if (end == at) return 0;
+  while (const auto more = term_char(text, end, true, wild)) end += more;
+  return end - at;
+}
+
+std::size_t digits_at(std::string_view text, std::size_t at) {
+  auto end = at;
+  while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+  return end - at;
+}
+
+// The text as Lucene's classic parser reads it into tokens: the longest token wins, and of two as long the one
+// QueryParser.jj declares first. After ^ a number must follow at once; after [ or { the range's own tokens are read.
+std::vector<Lexeme> lex_classic(std::string_view text) {
+  enum class State { kDefault, kBoost, kRange };
+  std::vector<Lexeme> out;
+  auto state = State::kDefault;
+  std::size_t at = 0;
+  while (true) {
+    if (state != State::kBoost)
+      while (const auto n = space_at(text, at)) at += n;
+    if (at >= text.size()) break;
+    const auto rest = text.substr(at);
+    if (state == State::kBoost) {
+      auto n = digits_at(text, at);
+      if (n > 0 && n + 1 < rest.size() && rest[n] == '.' && digits_at(text, at + n + 1) > 0) n += 1 + digits_at(text, at + n + 1);
+      if (n == 0) throw syntax_error(text, "a boost needs a number at " + std::to_string(at));
+      out.push_back({Lex::kNumber, std::string(rest.substr(0, n)), false});
+      at += n;
+      state = State::kDefault;
+      continue;
+    }
+    if (state == State::kRange) {
+      if (rest[0] == ']' || rest[0] == '}') {
+        out.push_back({Lex::kRangeEnd, std::string(rest.substr(0, 1)), rest[0] == ']'});
+        ++at;
+        state = State::kDefault;
+        continue;
+      }
+      std::size_t quoted = 0;
+      if (rest[0] == '"') {
+        std::size_t i = 1;
+        while (i < rest.size() && rest[i] != '"') i += rest[i] == '\\' && i + 1 < rest.size() && rest[i + 1] == '"' ? 2 : 1;
+        if (i < rest.size() && i > 1) quoted = i + 1;
+      }
+      std::size_t goop = 0;
+      while (goop < rest.size() && rest[goop] != ' ' && rest[goop] != ']' && rest[goop] != '}') ++goop;
+      const auto kind = rest.starts_with("TO") && goop == 2 ? Lex::kRangeTo : quoted > 0 && quoted >= goop ? Lex::kRangeQuoted : Lex::kRangeGoop;
+      const auto n = kind == Lex::kRangeTo ? std::size_t{2} : kind == Lex::kRangeQuoted ? quoted : goop;
+      out.push_back({kind, std::string(rest.substr(0, n)), false});
+      at += n;
+      continue;
+    }
+    auto best = Lex::kEnd;
+    std::size_t length = 0;
+    const auto consider = [&](Lex kind, std::size_t n) {
+      if (n > length) {
+        best = kind;
+        length = n;
+      }
+    };
+    const auto first = rest[0];
+    consider(Lex::kAnd, rest.starts_with("AND") ? 3 : rest.starts_with("&&") ? 2 : 0);
+    consider(Lex::kOr, rest.starts_with("OR") || rest.starts_with("||") ? 2 : 0);
+    consider(Lex::kNot, rest.starts_with("NOT") ? 3 : first == '!' ? 1 : 0);
+    consider(Lex::kPlus, first == '+' ? 1 : 0);
+    consider(Lex::kMinus, first == '-' ? 1 : 0);
+    if (first == '+' || first == '-' || first == '!')
+      if (const auto n = space_at(text, at + 1)) consider(Lex::kBareOper, 1 + n);
+    consider(Lex::kOpen, first == '(' ? 1 : 0);
+    consider(Lex::kClose, first == ')' ? 1 : 0);
+    consider(Lex::kColon, first == ':' ? 1 : 0);
+    consider(Lex::kStar, first == '*' ? 1 : 0);
+    consider(Lex::kCarat, first == '^' ? 1 : 0);
+    if (first == '"') {
+      std::size_t i = 1;
+      while (i < rest.size() && rest[i] != '"') i += rest[i] == '\\' ? 2 : 1;
+      if (i < rest.size()) consider(Lex::kQuoted, i + 1);
+    }
+    const auto term = term_run(text, at, false);
+    consider(Lex::kTerm, term);
+    if (first == '~') {
+      std::size_t n = 1;
+      while (const auto more = term_char(text, at + n, true, false)) n += more;
+      consider(Lex::kFuzzySlop, n);
+    }
+    consider(Lex::kPrefixTerm, first == '*' ? 1 : term > 0 && term < rest.size() && rest[term] == '*' ? term + 1 : 0);
+    consider(Lex::kWildTerm, term_run(text, at, true));
+    if (first == '/') {
+      std::size_t i = 1;
+      while (i < rest.size() && rest[i] != '/') i += rest[i] == '\\' && i + 1 < rest.size() && rest[i + 1] == '/' ? 2 : 1;
+      if (i >= rest.size()) i = rest.find('/', 1);
+      if (i != std::string_view::npos && i < rest.size()) consider(Lex::kRegexpTerm, i + 1);
+    }
+    consider(Lex::kRangeStart, first == '[' || first == '{' ? 1 : 0);
+    if (length == 0) throw syntax_error(text, "cannot read the query at " + std::to_string(at));
+    out.push_back({best, std::string(rest.substr(0, length)), first == '['});
+    at += length;
+    if (best == Lex::kCarat) state = State::kBoost;
+    if (best == Lex::kRangeStart) state = State::kRange;
+  }
+  out.push_back({Lex::kEnd, "", false});
+  return out;
+}
+
+// A term's text with Lucene's escapes taken out: a backslash keeps the byte after it, and \uXXXX is that code unit.
+std::string unescape(std::string_view text, std::string_view query) {
+  std::string out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '\\') {
+      out += text[i];
+      continue;
+    }
+    if (++i == text.size()) throw syntax_error(query, "a term cannot end with an escape character");
+    if (text[i] != 'u') {
+      out += text[i];
+      continue;
+    }
+    if (i + 4 >= text.size()) throw syntax_error(query, "a truncated unicode escape sequence");
+    unsigned unit = 0;
+    for (std::size_t k = 1; k <= 4; ++k) {
+      const char c = text[i + k];
+      const auto digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+      if (digit < 0) throw syntax_error(query, "a non-hex character in a unicode escape sequence");
+      unit = unit * 16 + static_cast<unsigned>(digit);
+    }
+    i += 4;
+    if (unit >= 0xD800 && unit <= 0xDFFF) unit = 0xFFFD;
+    if (unit < 0x80) {
+      out += static_cast<char>(unit);
+    } else if (unit < 0x800) {
+      out += static_cast<char>(0xC0 | (unit >> 6));
+      out += static_cast<char>(0x80 | (unit & 0x3F));
+    } else {
+      out += static_cast<char>(0xE0 | (unit >> 12));
+      out += static_cast<char>(0x80 | ((unit >> 6) & 0x3F));
+      out += static_cast<char>(0x80 | (unit & 0x3F));
+    }
+  }
+  return out;
+}
+
+// The text with every character Lucene's classic parser reads as an operator escaped (its QueryParser.escape).
+std::string escaped(std::string_view text) {
+  std::string out;
+  for (const auto c : text) {
+    if (std::string_view("\\+-!():^[]\"{}~*?|&/").find(c) != std::string_view::npos) out += '\\';
+    out += c;
+  }
+  return out;
+}
+
+// A JSON string holding the text.
+json::value json_string(std::string_view text) { return json::value(json::string(text.data(), text.size())); }
+
 class QueryReader {
  public:
   explicit QueryReader(const Mapping& mapping) : _mapping(mapping) {}
@@ -375,6 +590,8 @@ class QueryReader {
       return query::Query{std::move(ids)};
     }
     if (name == "bool") return boolean(body, depth);
+    if (name == "query_string") return query_string(body);
+    if (name == "simple_query_string") return simple_query_string(body);
     if (name == "constant_score") {
       const auto& object = object_of(body, name);
       check_options(&object, name, {"filter", "_name"});
@@ -525,8 +742,671 @@ class QueryReader {
     return query::Query{std::move(out)};
   }
 
+  // query_string and simple_query_string: what a term asks of a field, before it meets one.
+  enum class Shape { kText, kPhrase, kPrefix, kWildcard, kRegexp, kFuzzy, kRange, kStar };
+
+  struct Piece {
+    Shape shape = Shape::kText;
+    std::string text;
+    unsigned edits = 0;                // a fuzzy term's
+    std::optional<std::string> lower;  // a range's bounds; none is open
+    std::optional<std::string> upper;
+    bool lower_inclusive = true;
+    bool upper_inclusive = true;
+  };
+
+  static Piece piece_of(Shape shape, std::string text) {
+    Piece out;
+    out.shape = shape;
+    out.text = std::move(text);
+    return out;
+  }
+
+  static std::string_view shape_name(Shape shape) {
+    switch (shape) {
+      case Shape::kPrefix:
+        return "prefix";
+      case Shape::kWildcard:
+        return "wildcard";
+      case Shape::kRegexp:
+        return "regexp";
+      default:
+        return "fuzzy";
+    }
+  }
+
+  // The options both parsers share.
+  struct StringOptions {
+    std::vector<std::string> fields;  // empty: every mapped field
+    bool conjunctive = false;         // default_operator AND
+    std::optional<bool> lenient;
+    bool leading_wildcard = true;
+    json::value fuzziness = json::value("AUTO");
+    std::size_t prefix_length = 0;
+    bool transpositions = true;
+  };
+
+  enum class Occur { kMust, kShould, kNot };
+
+  struct Clause {
+    query::Query query;
+    Occur occur = Occur::kShould;
+  };
+
+  // A term's query over its fields, and whether it is one field's words as the analyser split them, whose clauses
+  // Lucene's MultiTerm adds one by one.
+  struct Built {
+    query::Query query;
+    bool split = false;
+  };
+
+  static bool conjunctive(const json::value& value) {
+    auto text = string_of(value, "default_operator");
+    std::transform(text.begin(), text.end(), text.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    if (text != "or" && text != "and") throw unsupported("default_operator [" + text + "]: OR or AND");
+    return text == "and";
+  }
+
+  static std::vector<std::string> default_fields(const json::value* one, const json::value* many, std::string_view name) {
+    std::vector<std::string> out;
+    if (one != nullptr) {
+      out.push_back(string_of(*one, "default_field"));
+    } else if (many != nullptr) {
+      if (!many->is_array()) throw parsing("[" + std::string(name) + "] [fields] must be an array");
+      for (const auto& entry : many->as_array()) out.push_back(string_of(entry, "fields"));
+    }
+    if (std::find(out.begin(), out.end(), "*") != out.end()) return {};
+    for (const auto& field : out)
+      if (field.find('*') != std::string::npos || field.find('^') != std::string::npos)
+        throw unsupported("[" + std::string(name) + "] field [" + field + "]: boosts and patterns are not supported by fintand yet");
+    return out;
+  }
+
+  query::Query query_string(const json::value& body) {
+    const auto& object = object_of(body, "query_string");
+    StringOptions options;
+    const json::value* text = nullptr;
+    const json::value* default_field = nullptr;
+    const json::value* fields = nullptr;
+    auto escape = false;
+    for (const auto& [key, value] : object) {
+      if (key == "query") {
+        text = &value;
+      } else if (key == "default_field") {
+        default_field = &value;
+      } else if (key == "fields") {
+        fields = &value;
+      } else if (key == "default_operator") {
+        options.conjunctive = conjunctive(value);
+      } else if (key == "lenient") {
+        options.lenient = flag(value, key);
+      } else if (key == "analyze_wildcard") {
+        if (flag(value, key)) throw unsupported("[query_string] analyze_wildcard is not supported by fintand yet");
+      } else if (key == "allow_leading_wildcard") {
+        options.leading_wildcard = flag(value, key);
+      } else if (key == "fuzziness") {
+        options.fuzziness = value;
+      } else if (key == "fuzzy_prefix_length") {
+        options.prefix_length = static_cast<std::size_t>(count(value, key));
+      } else if (key == "fuzzy_transpositions") {
+        options.transpositions = flag(value, key);
+      } else if (key == "phrase_slop") {
+        if (count(value, key) != 0) throw unsupported("[query_string] phrase_slop [" + text_of(value) + "] is not supported by fintand yet");
+      } else if (key == "escape") {
+        escape = flag(value, key);
+      } else if (key == "boost") {
+        check_boost(value);
+      } else if (key == "type") {
+        const auto type = string_of(value, key);
+        if (type != "best_fields" && type != "most_fields") throw unsupported("[query_string] type [" + type + "] is not supported by fintand yet");
+      } else if (among(key,
+                       {"fuzzy_max_expansions", "auto_generate_synonyms_phrase_query", "max_determinized_states", "enable_position_increments", "_name"})) {
+      } else if (among(key,
+                       {"time_zone", "rewrite", "fuzzy_rewrite", "minimum_should_match", "quote_field_suffix", "analyzer", "quote_analyzer", "tie_breaker"})) {
+        throw unsupported("[query_string] query's [" + std::string(key) + "] is not supported by fintand yet");
+      } else {
+        throw parsing("[query_string] query does not support [" + std::string(key) + "]");
+      }
+    }
+    if (text == nullptr) throw parsing("[query_string] must be provided with a [query]");
+    options.fields = default_fields(default_field, fields, "query_string");
+    _string = std::move(options);
+    _source = string_of(*text, "query");
+    if (escape) _source = escaped(_source);
+    _tokens = lex_classic(_source);
+    _at = 0;
+    if (peek(0) == Lex::kEnd) return nothing();
+    auto out = classic_query(std::nullopt, 0);
+    if (peek(0) != Lex::kEnd) throw syntax_error(_source, "unexpected [" + _tokens[_at].image + "]");
+    return out ? std::move(*out) : nothing();
+  }
+
+  Lex peek(std::size_t ahead) const { return _tokens[std::min(_at + ahead, _tokens.size() - 1)].kind; }
+
+  static bool begins_clause(Lex kind) {
+    switch (kind) {
+      case Lex::kAnd:
+      case Lex::kOr:
+      case Lex::kNot:
+      case Lex::kPlus:
+      case Lex::kMinus:
+      case Lex::kBareOper:
+      case Lex::kOpen:
+      case Lex::kStar:
+      case Lex::kQuoted:
+      case Lex::kTerm:
+      case Lex::kPrefixTerm:
+      case Lex::kWildTerm:
+      case Lex::kRegexpTerm:
+      case Lex::kRangeStart:
+      case Lex::kNumber:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // Whether a token may follow a word that joins the words before it (Lucene's allowedPostMultiTerm).
+  static bool after_multi_term(Lex kind) {
+    return kind != Lex::kColon && kind != Lex::kStar && kind != Lex::kFuzzySlop && kind != Lex::kCarat && kind != Lex::kAnd && kind != Lex::kOr;
+  }
+
+  enum class Conj { kNone, kAnd, kOr };
+  enum class Mod { kNone, kRequired, kNot };
+
+  // Lucene's QueryParser.jj Query: clauses, each joined by AND, OR or nothing and marked by +, - or NOT; plain words
+  // in a row are one query.
+  std::optional<query::Query> classic_query(const std::optional<std::string>& field, std::size_t depth) {
+    if (depth > kMaxNesting) throw parsing("the query string nests deeper than " + std::to_string(kMaxNesting));
+    std::vector<Clause> clauses;
+    std::optional<query::Query> first;
+    for (auto start = true;; start = false) {
+      if (peek(0) == Lex::kTerm && peek(1) == Lex::kTerm && after_multi_term(peek(2))) {
+        multi_term(field, clauses);
+        continue;
+      }
+      if (!start && !begins_clause(peek(0))) break;
+      auto conj = Conj::kNone;
+      if (!start && (peek(0) == Lex::kAnd || peek(0) == Lex::kOr)) conj = _tokens[_at++].kind == Lex::kAnd ? Conj::kAnd : Conj::kOr;
+      auto mod = Mod::kNone;
+      if (peek(0) == Lex::kPlus) mod = Mod::kRequired;
+      if (peek(0) == Lex::kMinus || peek(0) == Lex::kNot) mod = Mod::kNot;
+      if (mod != Mod::kNone) ++_at;
+      auto one = classic_clause(field, depth);
+      if (start && mod == Mod::kNone) first = one;
+      add_clause(clauses, conj, mod, std::move(one));
+    }
+    if (clauses.size() == 1 && first) return first;
+    return bool_of(std::move(clauses));
+  }
+
+  // Lucene's addClause.
+  void add_clause(std::vector<Clause>& clauses, Conj conj, Mod mod, std::optional<query::Query> one) const {
+    if (!clauses.empty() && conj == Conj::kAnd && clauses.back().occur != Occur::kNot) clauses.back().occur = Occur::kMust;
+    if (!clauses.empty() && _string.conjunctive && conj == Conj::kOr && clauses.back().occur != Occur::kNot) clauses.back().occur = Occur::kShould;
+    if (!one) return;
+    const auto prohibited = mod == Mod::kNot;
+    const auto required = _string.conjunctive ? !prohibited && conj != Conj::kOr : mod == Mod::kRequired || (conj == Conj::kAnd && !prohibited);
+    clauses.push_back({std::move(*one), prohibited ? Occur::kNot : required ? Occur::kMust : Occur::kShould});
+  }
+
+  // The clauses as one query: none is no query, and one that is not negated is itself.
+  static std::optional<query::Query> bool_of(std::vector<Clause> clauses) {
+    if (clauses.empty()) return std::nullopt;
+    if (clauses.size() == 1 && clauses.front().occur != Occur::kNot) return std::move(clauses.front().query);
+    query::Bool out;
+    for (auto& clause : clauses)
+      (clause.occur == Occur::kMust ? out.must : clause.occur == Occur::kShould ? out.should : out.must_not).push_back(std::move(clause.query));
+    return query::Query{std::move(out)};
+  }
+
+  void multi_term(const std::optional<std::string>& field, std::vector<Clause>& clauses) {
+    auto text = _tokens[_at++].image;
+    while (peek(0) == Lex::kTerm && after_multi_term(peek(1))) text += " " + _tokens[_at++].image;
+    auto built = over_fields(field, piece_of(Shape::kText, unescape(text, _source)));
+    if (!built) return;
+    const auto occur = _string.conjunctive ? Occur::kMust : Occur::kShould;
+    if (!built->split) {
+      clauses.push_back({std::move(built->query), occur});
+      return;
+    }
+    auto& words = std::get<query::Bool>(built->query.node);
+    for (auto& word : _string.conjunctive ? words.must : words.should) clauses.push_back({std::move(word), occur});
+  }
+
+  std::optional<query::Query> classic_clause(std::optional<std::string> field, std::size_t depth) {
+    if ((peek(0) == Lex::kTerm || peek(0) == Lex::kStar) && peek(1) == Lex::kColon) {
+      field = peek(0) == Lex::kStar ? std::string("*") : unescape(_tokens[_at].image, _source);
+      _at += 2;
+    }
+    if (peek(0) == Lex::kOpen) {
+      ++_at;
+      auto out = classic_query(field, depth + 1);
+      if (peek(0) != Lex::kClose) throw syntax_error(_source, "a ( without its )");
+      ++_at;
+      if (peek(0) == Lex::kCarat) classic_boost();
+      return out;
+    }
+    return classic_term(field);
+  }
+
+  void classic_boost() {
+    ++_at;
+    if (peek(0) != Lex::kNumber) throw syntax_error(_source, "a ^ without its number");
+    check_boost(json_string(_tokens[_at++].image));
+  }
+
+  // A term's optional ^boost and ~slop, in either order.
+  std::optional<std::string> boost_and_slop() {
+    std::optional<std::string> slop;
+    if (peek(0) == Lex::kCarat) {
+      classic_boost();
+      if (peek(0) == Lex::kFuzzySlop) slop = _tokens[_at++].image;
+    } else if (peek(0) == Lex::kFuzzySlop) {
+      slop = _tokens[_at++].image;
+      if (peek(0) == Lex::kCarat) classic_boost();
+    }
+    return slop;
+  }
+
+  std::optional<query::Query> classic_term(const std::optional<std::string>& field) {
+    const auto token = _tokens[_at];
+    Piece piece;
+    switch (token.kind) {
+      case Lex::kTerm:
+      case Lex::kStar:
+      case Lex::kPrefixTerm:
+      case Lex::kWildTerm:
+      case Lex::kRegexpTerm:
+      case Lex::kBareOper: {
+        ++_at;
+        const auto slop = boost_and_slop();
+        const auto image = token.kind == Lex::kBareOper ? token.image.substr(0, 1) : token.image;
+        if (token.kind == Lex::kStar || token.kind == Lex::kWildTerm) {
+          if (image == "*") {
+            piece.shape = Shape::kStar;
+          } else {
+            if (!_string.leading_wildcard && (image[0] == '*' || image[0] == '?')) throw syntax_error(_source, "a leading wildcard is not allowed: " + image);
+            piece.shape = Shape::kWildcard;
+            piece.text = image;
+          }
+        } else if (token.kind == Lex::kPrefixTerm) {
+          piece.shape = Shape::kPrefix;
+          piece.text = unescape(std::string_view(image).substr(0, image.size() - 1), _source);
+        } else if (token.kind == Lex::kRegexpTerm) {
+          piece.shape = Shape::kRegexp;
+          piece.text = image.substr(1, image.size() - 2);
+        } else if (slop) {
+          piece.shape = Shape::kFuzzy;
+          piece.text = unescape(image, _source);
+          piece.edits = edits_of(slop->size() == 1 ? _string.fuzziness : json_string(std::string_view(*slop).substr(1)), piece.text);
+        } else {
+          piece.text = unescape(image, _source);
+        }
+        break;
+      }
+      case Lex::kRangeStart: {
+        ++_at;
+        piece.shape = Shape::kRange;
+        piece.lower_inclusive = token.inclusive;
+        piece.lower = range_bound();
+        if (peek(0) == Lex::kRangeTo) ++_at;
+        piece.upper = range_bound();
+        if (peek(0) != Lex::kRangeEnd) throw syntax_error(_source, "a range without its ] or }");
+        piece.upper_inclusive = _tokens[_at++].inclusive;
+        if (peek(0) == Lex::kCarat) classic_boost();
+        break;
+      }
+      case Lex::kQuoted: {
+        ++_at;
+        const auto slop = boost_and_slop();
+        if (slop && slop->size() > 1) {
+          double distance = 0;
+          const auto text = std::string_view(*slop).substr(1);
+          const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), distance);
+          if (error == std::errc() && end == text.data() + text.size() && distance != 0)
+            throw unsupported("a phrase's slop [" + std::string(text) + "] is not supported by fintand yet");
+        }
+        piece.shape = Shape::kPhrase;
+        piece.text = unescape(std::string_view(token.image).substr(1, token.image.size() - 2), _source);
+        break;
+      }
+      default:
+        throw syntax_error(_source, token.kind == Lex::kEnd ? std::string("the query ends too soon") : "unexpected [" + token.image + "]");
+    }
+    auto built = over_fields(field, std::move(piece));
+    if (!built) return std::nullopt;
+    return std::move(built->query);
+  }
+
+  // A range's bound: quoted, as given; * is open.
+  std::optional<std::string> range_bound() {
+    const auto kind = peek(0);
+    if (kind != Lex::kRangeGoop && kind != Lex::kRangeQuoted && kind != Lex::kRangeTo) throw syntax_error(_source, "a range without its bounds");
+    const auto image = _tokens[_at++].image;
+    if (kind == Lex::kRangeQuoted) return unescape(std::string_view(image).substr(1, image.size() - 2), _source);
+    if (image == "*") return std::nullopt;
+    return unescape(image, _source);
+  }
+
+  bool all_fields(const std::optional<std::string>& named) const { return named ? *named == "*" : _string.fields.empty(); }
+
+  // A term's query over the fields it is asked of: one field's alone, several fields' as any of them; a value a field
+  // cannot take is skipped when lenient, and when every field skipped it, matches nothing.
+  std::optional<Built> over_fields(const std::optional<std::string>& named, Piece piece) {
+    if (piece.shape == Shape::kStar && all_fields(named)) return Built{query::Query{query::MatchAll{}}, false};
+    if (named && *named == "_exists_") return Built{query::Query{query::Exists{piece.text}}, false};
+    if (piece.shape == Shape::kText && piece.text.size() > 1 && (piece.text[0] == '>' || piece.text[0] == '<')) {
+      const auto inclusive = piece.text[1] == '=';
+      auto bound = piece.text.substr(inclusive ? 2 : 1);
+      if (piece.text[0] == '>') {
+        piece.lower = std::move(bound);
+        piece.lower_inclusive = inclusive;
+      } else {
+        piece.upper = std::move(bound);
+        piece.upper_inclusive = inclusive;
+      }
+      piece.shape = Shape::kRange;
+    }
+    std::vector<std::string> fields;
+    auto lenient = _string.lenient.value_or(false);
+    if (all_fields(named)) {
+      for (const auto& field : _mapping.fields) fields.push_back(field.name);
+      lenient = _string.lenient.value_or(true);
+    } else if (named) {
+      if (named->find('*') != std::string::npos) throw unsupported("the field pattern [" + *named + "] is not supported by fintand yet");
+      fields.push_back(*named);
+    } else {
+      fields = _string.fields;
+    }
+    std::vector<Built> found;
+    auto failed = false;
+    for (const auto& field : fields) {
+      if (++_clauses > kMaxClauses) throw unsupported("the search holds more than " + std::to_string(kMaxClauses) + " queries");
+      const auto kind = kind_of(_mapping, field);
+      if (piece.shape == Shape::kRange && (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean))
+        throw unsupported("a range on the " + field_in(_mapping, field)->type + " field [" + field + "] is not supported by fintand yet");
+      try {
+        auto split = false;
+        if (auto one = on_field(field, piece, split)) found.push_back(Built{std::move(*one), split});
+      } catch (const EsError&) {
+        if (!lenient) throw;
+        failed = true;
+      }
+    }
+    if (found.empty()) return failed ? std::optional<Built>(Built{nothing(), false}) : std::nullopt;
+    if (found.size() == 1) return std::move(found.front());
+    query::Bool any{.must = {}, .filter = {}, .should = {}, .must_not = {}, .minimum_should_match = 1};
+    for (auto& one : found) any.should.push_back(std::move(one.query));
+    return Built{query::Query{std::move(any)}, false};
+  }
+
+  // A term's query on one field, as Elasticsearch's query string parsers build it; none when the analyser leaves no
+  // word. `split` is set when a text field's words are asked of one by one.
+  std::optional<query::Query> on_field(const std::string& field, const Piece& piece, bool& split) {
+    const auto* mapped = field_in(_mapping, field);
+    const auto kind = kind_of(_mapping, field);
+    const auto value_kind = kind == Kind::kNumber || kind == Kind::kDate || kind == Kind::kBoolean;
+    switch (piece.shape) {
+      case Shape::kStar:
+        return query::Query{query::Exists{field}};
+      case Shape::kRange: {
+        if (kind == Kind::kNone) return nothing();
+        const auto bound = [&](const std::optional<std::string>& text, bool inclusive) -> std::optional<query::Bound> {
+          if (!text) return std::nullopt;
+          const auto value = json_string(*text);
+          return query::Bound{kind == Kind::kDate ? date_value(value, field) : number_value(value, field), inclusive};
+        };
+        return query::Query{query::Range{field, bound(piece.lower, piece.lower_inclusive), bound(piece.upper, piece.upper_inclusive)}};
+      }
+      case Shape::kText:
+      case Shape::kPhrase: {
+        const auto value = json_string(piece.text);
+        if (value_kind) return value_query(_mapping, field, value);
+        if (kind != Kind::kText) return text_query(field, value, piece.shape == Shape::kPhrase);
+        const auto tokens = analysis::analyse(piece.text, field_of(*mapped).analyser);
+        if (tokens.empty()) return std::nullopt;
+        if (piece.shape == Shape::kPhrase) return query::Query{query::Phrase{field, piece.text}};
+        std::vector<std::string> words;
+        for (std::size_t i = 0; i < tokens.size(); ++i)
+          if (i == 0 || tokens[i].position != tokens[i - 1].position) words.push_back(piece.text.substr(tokens[i].begin, tokens[i].end - tokens[i].begin));
+        if (words.size() == 1) return query::Query{query::Match{field, piece.text}};
+        split = true;
+        query::Bool out;
+        for (auto& word : words) (_string.conjunctive ? out.must : out.should).push_back(query::Query{query::Match{field, std::move(word)}});
+        return query::Query{std::move(out)};
+      }
+      default:
+        break;
+    }
+    if (value_kind)
+      throw unsupported("a [" + std::string(shape_name(piece.shape)) + "] query on the " + mapped->type + " field [" + field + "] is not supported");
+    auto value = piece.text;
+    if (kind == Kind::kText && piece.shape != Shape::kRegexp && field_of(*mapped).analyser.fold) value = analysis::analyse_keyword(value, true);
+    switch (piece.shape) {
+      case Shape::kPrefix:
+        return query::Query{query::Prefix{field, std::move(value)}};
+      case Shape::kWildcard:
+        return query::Query{query::Wildcard{field, std::move(value)}};
+      case Shape::kRegexp:
+        return query::Query{query::Regexp{field, std::move(value)}};
+      default:
+        return query::Query{query::Fuzzy{
+            .field = field, .value = std::move(value), .edits = piece.edits, .prefix_length = _string.prefix_length, .transpositions = _string.transpositions}};
+    }
+  }
+
+  // Lucene's SimpleQueryParser, which never refuses its text: whitespace splits it, + and | join, - negates, "..." is
+  // a phrase, a trailing * a prefix, ~N fuzzy, and (...) groups; a change of operator wraps what came before.
+  query::Query simple_query_string(const json::value& body) {
+    const auto& object = object_of(body, "simple_query_string");
+    StringOptions options;
+    const json::value* text = nullptr;
+    const json::value* fields = nullptr;
+    for (const auto& [key, value] : object) {
+      if (key == "query") {
+        text = &value;
+      } else if (key == "fields") {
+        fields = &value;
+      } else if (key == "default_operator") {
+        options.conjunctive = conjunctive(value);
+      } else if (key == "lenient") {
+        options.lenient = flag(value, key);
+      } else if (key == "analyze_wildcard") {
+        if (flag(value, key)) throw unsupported("[simple_query_string] analyze_wildcard is not supported by fintand yet");
+      } else if (key == "flags") {
+        if (!value.is_string() || value.as_string() != "ALL")
+          throw unsupported("[simple_query_string] flags [" + text_of(value) + "] are not supported by fintand yet");
+      } else if (key == "fuzzy_prefix_length") {
+        options.prefix_length = static_cast<std::size_t>(count(value, key));
+      } else if (key == "fuzzy_transpositions") {
+        options.transpositions = flag(value, key);
+      } else if (key == "boost") {
+        check_boost(value);
+      } else if (among(key, {"fuzzy_max_expansions", "auto_generate_synonyms_phrase_query", "_name"})) {
+      } else if (among(key, {"minimum_should_match", "quote_field_suffix", "analyzer"})) {
+        throw unsupported("[simple_query_string] query's [" + std::string(key) + "] is not supported by fintand yet");
+      } else {
+        throw parsing("[simple_query_string] query does not support [" + std::string(key) + "]");
+      }
+    }
+    if (text == nullptr) throw parsing("[simple_query_string] requires query value");
+    options.fields = default_fields(nullptr, fields, "simple_query_string");
+    _string = std::move(options);
+    _source = string_of(*text, "query");
+    auto out = simple_part(0, _source.size(), 0);
+    return out ? std::move(*out) : nothing();
+  }
+
+  struct SimpleTree {
+    std::optional<query::Query> top;
+    std::optional<Occur> current;
+    std::optional<Occur> previous;
+    unsigned negations = 0;
+  };
+
+  static bool ends_simple_token(char c) { return c == '"' || c == '|' || c == '+' || c == '(' || c == ')' || c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+  std::optional<query::Query> simple_part(std::size_t at, std::size_t end, std::size_t depth) {
+    if (depth > kMaxNesting) throw parsing("the query string nests deeper than " + std::to_string(kMaxNesting));
+    const std::string_view data(_source);
+    SimpleTree tree;
+    while (at < end) {
+      const auto c = data[at];
+      if (c == '(') {
+        const auto start = ++at;
+        std::size_t open = 1;
+        auto escaping = false;
+        for (; at < end; ++at) {
+          if (escaping) {
+            escaping = false;
+          } else if (data[at] == '\\') {
+            escaping = true;
+          } else if (data[at] == '(') {
+            ++open;
+          } else if (data[at] == ')' && --open == 0) {
+            break;
+          }
+        }
+        if (at >= end) {
+          at = start;
+        } else if (at == start) {
+          tree.current.reset();
+          ++at;
+        } else {
+          simple_branch(tree, simple_part(start, at, depth + 1));
+          ++at;
+        }
+      } else if (c == ')') {
+        ++at;
+      } else if (c == '"') {
+        const auto start = ++at;
+        std::string text;
+        auto escaping = false;
+        auto slop = false;
+        for (; at < end; ++at) {
+          if (!escaping && data[at] == '\\') {
+            escaping = true;
+            continue;
+          }
+          if (!escaping && data[at] == '"') {
+            if (at + 1 < end && data[at + 1] == '~') {
+              ++at;
+              slop = at + 1 < end;
+            }
+            break;
+          }
+          escaping = false;
+          text += data[at];
+        }
+        if (at >= end) {
+          at = start;
+        } else if (at == start) {
+          tree.current.reset();
+          ++at;
+        } else {
+          if (slop && simple_fuzziness(at, end) != 0) throw unsupported("a phrase's slop is not supported by fintand yet");
+          simple_branch(tree, simple_query(piece_of(Shape::kPhrase, std::move(text))));
+          ++at;
+        }
+      } else if (c == '+' || c == '|') {
+        if (!tree.current && tree.top) tree.current = c == '+' ? Occur::kMust : Occur::kShould;
+        ++at;
+      } else if (c == '-') {
+        ++tree.negations;
+        ++at;
+        continue;
+      } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        ++at;
+      } else {
+        std::string token;
+        auto escaping = false;
+        auto prefix = false;
+        auto fuzzy = false;
+        for (; at < end; ++at) {
+          if (!escaping) {
+            if (data[at] == '\\') {
+              escaping = true;
+              prefix = false;
+              continue;
+            }
+            if (ends_simple_token(data[at])) break;
+            if (!token.empty() && data[at] == '~') {
+              fuzzy = true;
+              break;
+            }
+            prefix = !token.empty() && data[at] == '*';
+          }
+          escaping = false;
+          token += data[at];
+        }
+        if (!token.empty()) {
+          auto piece = piece_of(Shape::kText, std::move(token));
+          if (fuzzy) {
+            piece.edits = std::min(simple_fuzziness(at, end), 2u);
+            if (piece.edits != 0) piece.shape = Shape::kFuzzy;
+          } else if (prefix) {
+            piece.shape = Shape::kPrefix;
+            piece.text.pop_back();
+          }
+          simple_branch(tree, simple_query(std::move(piece)));
+        }
+      }
+      tree.negations = 0;
+    }
+    return std::move(tree.top);
+  }
+
+  // The number after a ~ at `at`, up to the token's end, which `at` is left on: none is 2, and what does not read as
+  // a whole number 0 or more is 0 (Lucene's parseFuzziness).
+  unsigned simple_fuzziness(std::size_t& at, std::size_t end) const {
+    const std::string_view data(_source);
+    if (at >= end || data[at] != '~') return 0;
+    const auto start = ++at;
+    while (at < end && !ends_simple_token(data[at])) ++at;
+    const auto text = data.substr(start, at - start);
+    if (text.empty()) return 2;
+    int out = 0;
+    const auto [last, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+    if (error != std::errc() || last != text.data() + text.size() || out < 0) return 0;
+    return static_cast<unsigned>(std::min(out, 2));
+  }
+
+  std::optional<query::Query> simple_query(Piece piece) {
+    auto built = over_fields(std::nullopt, std::move(piece));
+    if (!built) return std::nullopt;
+    return std::move(built->query);
+  }
+
+  // Lucene's buildQueryTree.
+  void simple_branch(SimpleTree& tree, std::optional<query::Query> branch) const {
+    if (!branch) return;
+    if (tree.negations % 2 == 1)
+      branch = query::Query{
+          query::Bool{.must = {}, .filter = {}, .should = {query::Query{query::MatchAll{}}}, .must_not = {std::move(*branch)}, .minimum_should_match = {}}};
+    if (!tree.top) {
+      tree.top = std::move(branch);
+    } else {
+      if (!tree.current) tree.current = _string.conjunctive ? Occur::kMust : Occur::kShould;
+      const auto occur = *tree.current;
+      if (tree.previous != tree.current) {
+        query::Bool wrapped;
+        (occur == Occur::kMust ? wrapped.must : wrapped.should).push_back(std::move(*tree.top));
+        tree.top = query::Query{std::move(wrapped)};
+      }
+      auto& top = std::get<query::Bool>(tree.top->node);
+      (occur == Occur::kMust ? top.must : top.should).push_back(std::move(*branch));
+      tree.previous = tree.current;
+    }
+    tree.current.reset();
+  }
+
   const Mapping& _mapping;
   std::size_t _clauses = 0;
+  StringOptions _string;  // the query string being read
+  std::string _source;
+  std::vector<Lexeme> _tokens;
+  std::size_t _at = 0;
 };
 
 query::SortKey sort_key(std::string_view name, const json::value* options) {

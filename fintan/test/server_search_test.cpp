@@ -182,6 +182,81 @@ TEST(ServerSearch, RefusesWhatItCannotAnswerExactly) {
   EXPECT_EQ(query(R"({"match_bool_prefix": {"title": "a"}})"), "illegal_argument_exception");
 }
 
+TEST(ServerSearch, ReadsAQueryStringAsLucenesClassicParser) {
+  const auto qs = [](std::string_view options) { return translated(std::string(R"({"query_string": {)") + std::string(options) + "}}"); };
+  EXPECT_EQ(qs(R"("query": "fox", "default_field": "title")"), "match(title,fox)");
+  EXPECT_EQ(qs(R"("query": "fox", "fields": ["title", "tag"])"), "bool(should=[match(title,fox),match(tag,fox)];msm=1)");
+  // With no field named, every text and keyword field (Elasticsearch's default_field of *).
+  EXPECT_EQ(qs(R"("query": "fox")"), "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox)];msm=1)");
+  EXPECT_EQ(qs(R"("query": "tag:red count:5 flag:true")"), "bool(should=[match(tag,red),range(count,[5,5]),term(flag,true)])");
+  EXPECT_EQ(qs(R"("query": "tag:red AND tag:blue")"), "bool(must=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(qs(R"("query": "tag:red && tag:blue || tag:green")"), "bool(must=[match(tag,red),match(tag,blue)];should=[match(tag,green)])");
+  EXPECT_EQ(qs(R"("query": "+tag:red -tag:blue tag:green")"), "bool(must=[match(tag,red)];should=[match(tag,green)];must_not=[match(tag,blue)])");
+  EXPECT_EQ(qs(R"("query": "NOT tag:red")"), "bool(must_not=[match(tag,red)])");
+  EXPECT_EQ(qs(R"("query": "tag:red tag:blue", "default_operator": "AND")"), "bool(must=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(qs(R"("query": "tag:red OR tag:blue", "default_operator": "and")"), "bool(should=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(qs(R"("query": "title:(quick OR fox) tag:x")"), "bool(should=[bool(should=[match(title,quick),match(title,fox)]),match(tag,x)])");
+  EXPECT_EQ(qs(R"("query": "title:\"quick fox\"")"), "phrase(title,quick fox)");
+  EXPECT_EQ(qs(R"("query": "tag:re*")"), "prefix(tag,re)");
+  EXPECT_EQ(qs(R"("query": "tag:r?d*")"), "wildcard(tag,r?d*)");
+  EXPECT_EQ(qs(R"("query": "tag:re\\*")"), "match(tag,re*)");
+  EXPECT_EQ(qs(R"("query": "tag:red~")"), "fuzzy(tag,red,1,0,t)");
+  EXPECT_EQ(qs(R"("query": "tag:reddish~2")"), "fuzzy(tag,reddish,2,0,t)");
+  EXPECT_EQ(qs(R"("query": "tag:/r.d/")"), "regexp(tag,r.d)");
+  EXPECT_EQ(qs(R"("query": "count:[1 TO 5}")"), "range(count,[1,5))");
+  EXPECT_EQ(qs(R"("query": "count:{* TO 5]")"), "range(count,(*,5])");
+  EXPECT_EQ(qs(R"("query": "count:>=3")"), "range(count,[3,*))");
+  EXPECT_EQ(qs(R"("query": "at:<2024-01-02")"), "range(at,(*,1704153600000))");
+  EXPECT_EQ(qs(R"("query": "_exists_:tag")"), "exists(tag)");
+  EXPECT_EQ(qs(R"("query": "tag:*")"), "exists(tag)");
+  EXPECT_EQ(qs(R"("query": "*")"), "all()");
+  EXPECT_EQ(qs(R"("query": "*:*", "fields": ["tag"])"), "all()");
+  // Consecutive plain words are one query per field, as Lucene's MultiTerm joins them; a text field asks for each word.
+  EXPECT_EQ(qs(R"("query": "quick fox", "fields": ["title", "tag"])"),
+            "bool(should=[bool(should=[match(title,quick),match(title,fox)]),match(tag,quick fox)];msm=1)");
+  // Under AND a word the analyser splits must match in each of its parts.
+  EXPECT_EQ(qs(R"("query": "wi-fi", "default_field": "title", "default_operator": "AND")"), "bool(must=[match(title,wi),match(title,fi)])");
+  EXPECT_EQ(qs(R"("query": "tag:wi-fi^1")"), "match(tag,wi-fi)");
+  EXPECT_EQ(qs(R"("query": "")"), "bool(must_not=[bool()])");
+
+  const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
+  EXPECT_EQ(query(R"({"query_string": {"query": "tag:(red"}})"), "query_shard_exception");
+  EXPECT_EQ(query(R"x({"query_string": {"query": "tag:red)"}})x"), "query_shard_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "tag:\"red"}})"), "query_shard_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "AND tag:red"}})"), "query_shard_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "tag:red^2"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "title:\"a b\"~2"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "a", "fields": ["ti*"]}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "a", "time_zone": "+01:00"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"query_string": {"query": "a", "nonsense": 1}})"), "parsing_exception");
+  EXPECT_EQ(query(R"({"query_string": {}})"), "parsing_exception");
+}
+
+TEST(ServerSearch, ReadsASimpleQueryStringAsLucenesSimpleParser) {
+  const auto sqs = [](std::string_view text, std::string_view more = "") {
+    return translated(std::string(R"({"simple_query_string": {"fields": ["tag"], "query": )") + std::string(text) + std::string(more) + "}}");
+  };
+  EXPECT_EQ(sqs(R"("red")"), "match(tag,red)");
+  EXPECT_EQ(sqs(R"("red blue")"), "bool(should=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(sqs(R"("red + blue")"), "bool(must=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(sqs(R"("red | blue")"), "bool(should=[match(tag,red),match(tag,blue)])");
+  EXPECT_EQ(sqs(R"("red blue", "default_operator": "and")"), "bool(must=[match(tag,red),match(tag,blue)])");
+  // A change of operator wraps what came before, as Lucene's SimpleQueryParser does.
+  EXPECT_EQ(sqs(R"("red + blue | green")"), "bool(should=[bool(must=[match(tag,red),match(tag,blue)]),match(tag,green)])");
+  EXPECT_EQ(sqs(R"("-red")"), "bool(should=[all()];must_not=[match(tag,red)])");
+  EXPECT_EQ(sqs(R"("\"quick fox\"")"), "phrase(tag,quick fox)");
+  EXPECT_EQ(sqs(R"("re*")"), "prefix(tag,re)");
+  EXPECT_EQ(sqs(R"("red~1")"), "fuzzy(tag,red,1,0,t)");
+  EXPECT_EQ(sqs(R"("(red | blue) + green")"), "bool(must=[bool(should=[match(tag,red),match(tag,blue)]),match(tag,green)])");
+  EXPECT_EQ(sqs(R"("wi-fi")"), "match(tag,wi-fi)");
+  EXPECT_EQ(translated(R"({"simple_query_string": {"query": "fox"}})"), "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox)];msm=1)");
+
+  const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
+  EXPECT_EQ(query(R"({"simple_query_string": {"query": "\"a b\"~2", "fields": ["title"]}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"simple_query_string": {"query": "a", "flags": "AND|OR"}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"simple_query_string": {"query": "a", "fields": ["title^3"]}})"), "illegal_argument_exception");
+}
+
 TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {
   const auto search = parse_search(parsed(R"({"query": {"match": {"title": "fox"}}, "from": 5, "size": 20,
                                               "sort": ["tag", {"count": "desc"}, {"at": {"order": "asc", "missing": "_first"}}, "_score"],

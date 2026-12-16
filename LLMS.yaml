@@ -149,7 +149,7 @@ interfaces:
       _search with the common Query DSL, sorting and paging, highlighting and
       the main aggregations. Built so far, over plain HTTP
       or TLS 1.3 (an ECDSA or Ed25519 certificate): the root, the index APIs, the
-      document APIs, _bulk and refresh, and _search, _count and _msearch over
+      document APIs, _mget, _bulk and refresh, and _search, _count and _msearch over
       one index, a list, patterns, _all or none named (the Query DSL's common queries, sort, from and size,
       search_after, _source filtering, query_string, simple_query_string and
       the URL's q, and the terms, histogram, date_histogram and metric

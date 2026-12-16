@@ -253,6 +253,75 @@ TEST(ServerApi, IndexesGetsAndDeletesADocument) {
   EXPECT_EQ(error_type(*call(a.api, Verb::delete_, "/none/_doc/1")), "index_not_found_exception");
 }
 
+TEST(ServerApi, AGetGivesTheSourceFieldsAskedFor) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mail/_doc/1", R"({"title": "hi", "from": {"name": "ann", "box": "x"}, "n": 1})");
+  const auto source = [&](const std::string& query) { return call(a.api, Verb::get, "/mail/_doc/1?" + query)->body->at("_source"); };
+  EXPECT_EQ(source("_source"), parsed(R"({"title": "hi", "from": {"name": "ann", "box": "x"}, "n": 1})"));
+  EXPECT_EQ(source("_source=title,n"), parsed(R"({"title": "hi", "n": 1})"));
+  EXPECT_EQ(source("_source_includes=from&_source_excludes=*.box"), parsed(R"({"from": {"name": "ann"}})"));
+  EXPECT_EQ(*call(a.api, Verb::get, "/mail/_source/1?_source_excludes=from,n")->body, parsed(R"({"title": "hi"})"));
+}
+
+TEST(ServerApi, AnMgetAnswersEachDocumentByItself) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  call(a.api, Verb::put, "/mail/_doc/1", R"({"title": "hi", "n": 1})");
+  call(a.api, Verb::put, "/mail/_doc/2", R"({"title": "ho", "n": 2})");
+  call(a.api, Verb::put, "/news/_doc/1", R"({"title": "late"})");
+
+  const auto listed = call(a.api, Verb::post, "/mail/_mget?_source=n", R"({"ids": ["2", 1, "9"]})");
+  ASSERT_TRUE(listed);
+  EXPECT_EQ(listed->status, Status::ok);
+  EXPECT_EQ(*listed->body, parsed(R"({"docs": [
+    {"_index": "mail", "_id": "2", "_version": 1, "_seq_no": 2, "_primary_term": 1, "found": true, "_source": {"n": 2}},
+    {"_index": "mail", "_id": "1", "_version": 1, "_seq_no": 1, "_primary_term": 1, "found": true, "_source": {"n": 1}},
+    {"_index": "mail", "_id": "9", "found": false}]})"));
+
+  const auto mixed = call(a.api, Verb::get, "/_mget", R"({"docs": [{"_index": "news", "_id": "1", "_source": false}, {"_index": "none", "_id": "1"},
+    {"_index": "mail", "_id": "1", "_source": {"excludes": ["n"]}}, {"_index": "mail", "_id": "1", "_source": ["n"]}]})");
+  const auto& docs = mixed->body->at("docs").as_array();
+  ASSERT_EQ(docs.size(), 4u);
+  EXPECT_TRUE(docs[0].at("found").as_bool());
+  EXPECT_FALSE(docs[0].as_object().contains("_source"));
+  EXPECT_EQ(text(docs[1].at("error"), "type"), "index_not_found_exception");
+  EXPECT_FALSE(docs[1].as_object().contains("found"));
+  EXPECT_EQ(docs[2].at("_source"), parsed(R"({"title": "hi"})"));
+  EXPECT_EQ(docs[3].at("_source"), parsed(R"({"n": 1})"));
+
+  const auto refused = [&](std::string_view target, std::string body) {
+    const auto reply = call(a.api, Verb::post, target, std::move(body));
+    EXPECT_EQ(reply->status, Status::bad_request);
+    return error_type(*reply);
+  };
+  EXPECT_EQ(refused("/_mget", R"({"ids": ["1"]})"), "action_request_validation_exception");
+  EXPECT_EQ(refused("/mail/_mget", R"({"docs": [{"_source": true}]})"), "action_request_validation_exception");
+  EXPECT_EQ(refused("/mail/_mget", R"({"docs": []})"), "action_request_validation_exception");
+  EXPECT_EQ(refused("/mail/_mget", R"({"docs": [{"_id": "1", "routing": "x"}]})"), "parsing_exception");
+  EXPECT_EQ(refused("/mail/_mget", R"({"ids": [["1"]]})"), "parsing_exception");
+  EXPECT_EQ(refused("/mail/_mget", "{"), "x_content_parse_exception");
+}
+
+TEST(ServerApi, AnMgetIsReadInTurnsAndBounded) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .bulk_items = 3, .bulk_turn = 2});
+  call(a.api, Verb::put, "/mail/_doc/1", R"({"n": 1})");
+  EXPECT_EQ(error_type(*call(a.api, Verb::post, "/mail/_mget", R"({"ids": ["1", "1", "1", "1"]})")), "illegal_argument_exception");
+  a.holding = true;
+  std::optional<ApiReply> reply;
+  a.api.handle(request(Verb::post, "/mail/_mget", R"({"ids": ["1", "2", "3"]})"), [&](ApiReply given) { reply = std::move(given); });
+  EXPECT_FALSE(reply);
+  ASSERT_EQ(a.held.size(), 1u);
+  call(a.api, Verb::put, "/mail/_doc/3", R"({"n": 3})");
+  a.held.front()();
+  ASSERT_TRUE(reply);
+  const auto& docs = reply->body->at("docs").as_array();
+  ASSERT_EQ(docs.size(), 3u);
+  EXPECT_FALSE(docs[1].at("found").as_bool());
+  EXPECT_TRUE(docs[2].at("found").as_bool());
+}
+
 TEST(ServerApi, AStrictMappingRefusesAnUnmappedField) {
   FakeCluster documents, space;
   Node a(documents, space, "a");
@@ -634,6 +703,17 @@ TEST(ServerApi, ABodysIndexesAreEachChecked) {
   ASSERT_EQ(responses.size(), 2u);
   EXPECT_EQ(number(responses[0], "status"), 200);
   EXPECT_EQ(number(responses[1], "status"), 403);
+
+  const auto gets =
+      call_as(access, a.api, Verb::post, "/mine/_mget", R"({"docs": [{"_index": "theirs", "_id": "1"}, {"_index": "none", "_id": "1"}, {"_id": "1"}]})");
+  ASSERT_TRUE(gets.body);
+  const auto& docs = gets.body->at("docs").as_array();
+  ASSERT_EQ(docs.size(), 3u);
+  for (const auto at : {0u, 1u}) {  // whether or not there is such an index
+    EXPECT_EQ(text(docs[at].at("error"), "type"), "security_exception");
+    EXPECT_FALSE(docs[at].as_object().contains("_source"));
+  }
+  EXPECT_TRUE(docs[2].at("found").as_bool());
 
   // A list of every index names only those the caller may see.
   const auto mappings = call_as(access, a.api, Verb::get, "/_mapping");

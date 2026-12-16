@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-16: `_mget`, and a get's source fields
+
+- `_mget` and `/{index}/_mget` take `docs` or `ids`, at most `bulk_items`, read in turns of
+  `bulk_turn`. Each document is checked against the caller's access and answered by itself.
+  A get, and each `_mget` document, takes `_source` as a search does: fields, includes, excludes.
+- Not taken, and refused: `routing`, `stored_fields`, `version`.
+- Gate: 419 of 419 on corvus-jupiter (2 disabled), 3 new and one extended. With no access
+  check, no turns and no filtering, those 4 failed.
+- The interop gate passed 34 of 37, `mget` the new one.
+- Not run: TSan; Valgrind; a large `_mget`, whose whole answer is held in memory at once.
+
 ## 2026-12-16: a bulk lets other requests in between its turns
 
 - `Api` takes a `Later` (the root's `worker.post`). `Api::bulk` keeps a `Bulk` with its own copy

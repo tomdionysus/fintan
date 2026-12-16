@@ -70,6 +70,10 @@ struct SourceFilter {
   std::vector<std::string> excludes;
 };
 
+// A _source as a search's body or a get gives it: true or false, a pattern or a list of them, or an object of includes and
+// excludes. Throws EsError as below.
+SourceFilter parse_source(const dannan::json::value& value);
+
 struct Search {
   query::Request request;
   std::vector<std::string> sort_types;   // each sort key's field's Elasticsearch type; empty for the score or an unmapped field

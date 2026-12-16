@@ -2018,6 +2018,8 @@ std::string format_date(std::int64_t milliseconds) {
   return out;
 }
 
+SourceFilter parse_source(const json::value& value) { return source_filter(value); }
+
 dannan::json::object filter_source(const dannan::json::object& source, const SourceFilter& filter) {
   return filter_object(source, "", filter.includes.empty(), filter);
 }

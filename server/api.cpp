@@ -303,6 +303,43 @@ json::array list_of(std::string_view text) {
   return out;
 }
 
+// The URL's _source, _source_includes and _source_excludes as a body's _source; none when it gives none of them.
+std::optional<json::value> source_param(const ApiRequest& request) {
+  const auto source = param(request, "_source");
+  const auto includes = param(request, "_source_includes");
+  const auto excludes = param(request, "_source_excludes");
+  const auto whole = !source || source->empty() || *source == "true" || *source == "false";
+  if (!includes && !excludes) {
+    if (!source) return std::nullopt;
+    return whole ? json::value(*source != "false") : json::value(list_of(*source));
+  }
+  json::object filter;
+  if (includes)
+    filter["includes"] = list_of(*includes);
+  else if (!whole)
+    filter["includes"] = list_of(*source);
+  if (excludes) filter["excludes"] = list_of(*excludes);
+  return json::value(std::move(filter));
+}
+
+// A stored document's source, filtered.
+json::object source_json(std::string_view index, std::string_view id, const Stored& stored, const SourceFilter& filter) {
+  const auto parsed = json::parse(stored.source, nullptr);
+  if (!parsed || !parsed->is_object())
+    throw std::runtime_error("the document [" + std::string(index) + "]/[" + std::string(id) + "] holds a source that is not a JSON object");
+  return filter_source(parsed->as_object(), filter);
+}
+
+// A document as a get answers it.
+json::object got_json(std::string_view index, std::string_view id, const std::optional<Stored>& stored, const SourceFilter& filter) {
+  if (!stored) return json::object{{"_index", index}, {"_id", id}, {"found", false}};
+  json::object out{
+      {"_index", index}, {"_id", id}, {"_version", num(stored->version)}, {"_seq_no", num(stored->seq_no)}, {"_primary_term", num(stored->primary_term)},
+      {"found", true}};
+  if (filter.enabled) out["_source"] = source_json(index, id, *stored, filter);
+  return out;
+}
+
 // A search's body with its URL parameters put in, as Elasticsearch lets them stand for the body's.
 json::value search_body(const ApiRequest& request) {
   auto body = request.body.empty() ? json::value() : parse_body(request.body);
@@ -332,20 +369,7 @@ json::value search_body(const ApiRequest& request) {
   }
   for (const auto* name : {"seq_no_primary_term", "version"})
     if (param(request, name)) with()[name] = switch_of(request, name);
-  const auto source = param(request, "_source");
-  const auto includes = param(request, "_source_includes");
-  const auto excludes = param(request, "_source_excludes");
-  if (includes || excludes) {
-    json::object filter;
-    if (includes)
-      filter["includes"] = list_of(*includes);
-    else if (source && *source != "true" && *source != "false")
-      filter["includes"] = list_of(*source);
-    if (excludes) filter["excludes"] = list_of(*excludes);
-    with()["_source"] = std::move(filter);
-  } else if (source) {
-    with()["_source"] = *source == "true" || *source == "false" ? json::value(*source == "true") : json::value(list_of(*source));
-  }
+  if (auto source = source_param(request)) with()["_source"] = std::move(*source);
   return body;
 }
 
@@ -441,6 +465,11 @@ void Api::route(const ApiRequest& request, const Respond& respond) {
     if (method == Verb::post || method == Verb::put) {
       allow(request, {"refresh", "timeout", "wait_for_active_shards"});
       bulk(request, "", respond);
+      return;
+    }
+  } else if (segments.size() == 1 && segments[0] == "_mget") {
+    if (method == Verb::get || method == Verb::post) {
+      mget(request, "", respond);
       return;
     }
   } else if (segments.size() <= 2 && (segments.back() == "_search" || segments.back() == "_count" || segments.back() == "_msearch") &&
@@ -601,6 +630,10 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
       refresh(request, {index}, respond);
       return true;
     }
+    if (kind == "_mget" && (method == Verb::get || method == Verb::post)) {
+      mget(request, index, respond);
+      return true;
+    }
     if (kind == "_bulk" && (method == Verb::post || method == Verb::put)) {
       allow(request, {"refresh", "timeout", "wait_for_active_shards"});
       bulk(request, index, respond);
@@ -666,36 +699,99 @@ void Api::index_document(const ApiRequest& request, const Respond& respond, cons
 
 void Api::get_document(const ApiRequest& request, const Respond& respond, const std::string& id, bool source_only) {
   require(request.access, Privilege::read, request.segments[0]);
-  allow(request, {"_source", "realtime", "preference", "refresh"});
-  auto with_source = true;
-  if (const auto wanted = param(request, "_source")) {
-    if (*wanted == "false")
-      with_source = false;
-    else if (!wanted->empty() && *wanted != "true")
-      throw std::invalid_argument("fintand takes _source=true or false, not [" + *wanted + "]");
-  }
+  allow(request, {"_source", "_source_includes", "_source_excludes", "realtime", "preference", "refresh"});
+  const auto wanted = source_param(request);
+  const auto filter = wanted ? parse_source(*wanted) : SourceFilter{};
   const auto& index = request.segments[0];
   if (!_indexes.schema(index)) throw index_missing(index);
   const auto stored = _documents.get(index, id);
-  const auto source = [&] {
-    auto parsed = json::parse(stored->source, nullptr);
-    if (!parsed) throw std::runtime_error("the document [" + index + "]/[" + id + "] holds a source that is not JSON");
-    return std::move(*parsed);
-  };
   if (source_only) {
     if (!stored) throw Refusal(Status::not_found, "resource_not_found_exception", "Document not found [" + index + "]/[" + id + "]");
-    respond(answer(Status::ok, source()));
+    respond(answer(Status::ok, source_json(index, id, *stored, filter)));
     return;
   }
-  if (!stored) {
-    respond(answer(Status::not_found, json::object{{"_index", index}, {"_id", id}, {"found", false}}));
+  respond(answer(stored ? Status::ok : Status::not_found, got_json(index, id, stored, filter)));
+}
+
+struct Api::Mget {
+  struct Doc {
+    std::string index, id;
+    SourceFilter source;
+  };
+  std::vector<Doc> docs;
+  json::array found;  // those read so far, in order
+  Access access;
+  Respond respond;
+};
+
+void Api::mget(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+  allow(request, {"_source", "_source_includes", "_source_excludes", "realtime", "preference", "refresh"});
+  const auto run = std::make_shared<Mget>();
+  run->access = request.access;
+  run->respond = respond;
+  const auto wanted = source_param(request);
+  const auto filter = wanted ? parse_source(*wanted) : SourceFilter{};
+  const auto id_of = [](const json::value& value) {
+    if (value.is_string()) return std::string(value.as_string());
+    if (value.is_int64() || value.is_uint64()) return text_of(value);
+    throw Refusal(Status::bad_request, "parsing_exception", "an _mget's id is a string or a whole number");
+  };
+  std::string wrong;
+  std::size_t faults = 0;
+  const auto add = [&](Mget::Doc doc) {
+    const auto at = std::to_string(run->docs.size());
+    if (run->docs.size() == _options.bulk_items) throw std::invalid_argument("An _mget takes at most " + std::to_string(_options.bulk_items) + " documents");
+    for (const auto& [name, value] : {std::pair<std::string, const std::string&>{"index", doc.index}, {"id", doc.id}})
+      if (value.empty()) wrong += " " + std::to_string(++faults) + ": " + name + " is missing for doc " + at + ";";
+    run->docs.push_back(std::move(doc));
+  };
+  const auto body = parse_body(request.body);
+  for (const auto& [key, value] : object_of(body, "_mget")) {
+    if ((key != "docs" && key != "ids") || !value.is_array())
+      throw Refusal(Status::bad_request, "parsing_exception", "an _mget takes [docs] and [ids], each a list, not [" + std::string(key) + "]");
+    for (const auto& entry : value.as_array()) {
+      if (key == "ids") {
+        add({default_index, id_of(entry), filter});
+        continue;
+      }
+      Mget::Doc doc{default_index, "", filter};
+      for (const auto& [name, given] : object_of(entry, "an _mget's doc")) {
+        if (name == "_index" && given.is_string())
+          doc.index = std::string(given.as_string());
+        else if (name == "_id")
+          doc.id = id_of(given);
+        else if (name == "_source")
+          doc.source = parse_source(given);
+        else
+          throw Refusal(Status::bad_request, "parsing_exception", "an _mget's doc takes [_index], [_id] and [_source], not [" + std::string(name) + "]");
+      }
+      add(std::move(doc));
+    }
+  }
+  if (run->docs.empty()) wrong = " 1: no documents to get;";
+  if (!wrong.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed:" + wrong);
+  go_on(run);
+}
+
+void Api::go_on(const std::shared_ptr<Mget>& run) {
+  auto& [docs, found, access, respond] = *run;
+  const auto turn = std::max<std::size_t>(_options.bulk_turn, 1);
+  for (const auto end = found.size() + std::min(turn, docs.size() - found.size()); found.size() < end;) {
+    const auto& [index, id, source] = docs[found.size()];
+    try {
+      require(access, Privilege::read, index);
+      if (!_indexes.schema(index)) throw index_missing(index);
+      found.push_back(got_json(index, id, _documents.get(index, id), source));
+    } catch (const std::exception&) {
+      auto failed = failure_reply(classify());
+      found.push_back(json::object{{"_index", index}, {"_id", id}, {"error", std::move(failed.body->as_object().at("error"))}});
+    }
+  }
+  if (found.size() < docs.size()) {
+    _later([this, run] { go_on(run); });
     return;
   }
-  json::object body{
-      {"_index", index}, {"_id", id}, {"_version", num(stored->version)}, {"_seq_no", num(stored->seq_no)}, {"_primary_term", num(stored->primary_term)},
-      {"found", true}};
-  if (with_source) body["_source"] = source();
-  respond(answer(Status::ok, std::move(body)));
+  respond(answer(Status::ok, json::object{{"docs", std::move(found)}}));
 }
 
 void Api::delete_document(const ApiRequest& request, const Respond& respond, const std::string& id) {

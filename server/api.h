@@ -52,6 +52,9 @@
 // A request sent here by another node is never sent on: if this one does not own the index either, it is answered 503.
 // An owner that does not answer is a 503 too, which says that the write may have been made.
 //
+// An _mget reads up to bulk_items documents, in turns as a _bulk is done. Each is checked and answered by itself: one its
+// caller may not read, or of a missing index, holds its error and the others stand.
+//
 // _search, _count and _msearch take a list of indexes, patterns, -name after a pattern to leave one out, _all, or no
 // index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
 // outright is checked by itself. Each index reads the body under its own mapping, and an index that refuses it fails the
@@ -73,9 +76,9 @@ struct ApiOptions {
   std::string node_name = "fintand";
   std::string cluster_name = "fintan";
   std::string cluster_uuid;
-  std::size_t shards = 1;                // an index's shards when its creation names none
-  std::size_t bulk_items = 10000;        // the most actions one _bulk takes
-  std::size_t bulk_turn = 100;           // the actions of a _bulk done before the worker's other work; at most DocumentStore::kWriteBatch
+  std::size_t shards = 1;          // an index's shards when its creation names none
+  std::size_t bulk_items = 10000;  // the most actions one _bulk takes, and documents one _mget
+  std::size_t bulk_turn = 100;     // the actions of a _bulk, or documents of an _mget, done before the worker's other work; at most DocumentStore::kWriteBatch
   std::int64_t refresh_wait_ms = 30000;  // the longest a refresh waits before it is answered anyway
 };
 
@@ -174,6 +177,9 @@ class Api {
   // A _bulk under way: this node's part of it.
   struct Bulk;
 
+  // An _mget under way.
+  struct Mget;
+
   // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
   struct Seen {
     std::string name;
@@ -211,6 +217,9 @@ class Api {
   void bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond);
   // Does one turn of its actions, writes them, and leaves the rest for later, or finishes.
   void go_on(const std::shared_ptr<Bulk>& run);
+  void mget(const ApiRequest& request, const std::string& default_index, const Respond& respond);
+  // Reads one turn of its documents, and leaves the rest for later, or answers.
+  void go_on(const std::shared_ptr<Mget>& run);
   // The other node this request's part on `index` is for; none when it is done here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
   // Sends the request to the index's owner, to be answered from there; false when it is done here.

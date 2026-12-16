@@ -39,14 +39,11 @@ Next, in order, each part red then green:
            about 0.3 s, one turn's. What is left of a bulk's time is register commits and
            reads, about 6 ms a document to six shards; not profiled since. Any other long
            request still holds the worker; none was measured.
-        c. **In progress.** Not served: `_mget`, the scroll (`helpers.scan`), `_pit`,
-           `_delete_by_query`, in that order. `_mget` is written with its tests, and a single
-           get takes `_source` field lists with it (`Api::mget`, `go_on(Mget)`,
-           `parse_source`); it waits for its gate. It is done in turns as a bulk is, at most
-           `bulk_items` documents. The scroll and `_pit` need a design first: what a held view
-           of an index costs, how many there may be, and on which node it lives.
+        c. **Next.** Not served: the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
+           `_mget` is done (COMPLETED). The scroll and `_pit` need a design first: what a held
+           view of an index costs, how many there may be, and on which node it lives.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
-        The gate now passes 33 of 37 steps, all but those of (c). Other official clients: not
+        The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`

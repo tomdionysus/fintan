@@ -86,8 +86,16 @@ Who waits on Fintan:
 Owed to siblings (their trees, not edited from here):
 - Dannan's `LLMS.yaml` lists the Tir stack's projects; Fintan should join that list
   when Dannan's session next touches it.
-- Dagda 0.9.0 brings majority-acknowledged register commits (Dagda's session tells the API
-  when on develop); fintand's documents space takes it then.
+- Dagda's majority register commits are on its develop (told 2026-12-16), for 0.9.0, which has
+  no tag, package or date yet; fintand's documents space takes them once it is packaged
+  (`heads::RegisterOptions::majority`, set alike on every node; Dagda's
+  `docs/guide/registers.md`, "A commit that outlives its node"). For the document store then:
+  - `finished` false with `mutation.short_of_majority`: the write is not undone and may still
+    spread, so it is neither a success nor a clean failure to the caller. Writing it again
+    must expect the version in `written`.
+  - Neither flag at the deadline: it may or may not have landed; read the key first.
+  - Each commit costs a round trip to the peers, so a bulk needs many documents to a commit.
+  - It is durability, not a lock: the terms and leases (design 9.1) stay.
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions

@@ -40,7 +40,9 @@ namespace fintan::server {
 
 struct HttpApiOptions {
   std::uint64_t body_limit = std::uint64_t{100} << 20;  // Elasticsearch's http.max_content_length; past it, 413
-  std::chrono::milliseconds idle{30000};                // no byte either way for this long closes the connection
+  // No byte either way for this long closes the connection, the API's work on the answer included: well past what a
+  // request may take, as a caller cut off does not know which of its writes stand.
+  std::chrono::milliseconds idle{300000};
 };
 
 // The target's path split on '/', empty segments dropped, each percent-decoded; none for a target that is not a path

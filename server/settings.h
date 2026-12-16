@@ -26,8 +26,8 @@
 //   auth.plugin.path: the authenticator plugin's shared library (fintand/plugin/authenticator.h), an absolute path. None:
 //     every caller may do everything, and the rest of auth.* is refused, as it would protect nothing.
 //   auth.plugin.settings: the plugin's own settings, a map, from the file and secrets.yaml only, handed to it as YAML.
-//   auth.deadline_ms: how long the plugin has to answer, 100 to 20000, default 10000: under the 30 s a connection may
-//     stand idle.
+//   auth.deadline_ms: how long the plugin has to answer, 100 to 20000, default 10000: under the 30 s many
+//     callers wait.
 //   auth.administrators.scopes, auth.administrators.groups: who may do everything, the roles included.
 //
 // The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.

@@ -37,7 +37,7 @@ namespace fintan::server {
 
 struct ScatterOptions {
   std::uint64_t documents = 1000000;
-  std::chrono::milliseconds deadline{20000};  // under the 30 s an HTTP connection may stand idle, so a partial answer reaches it
+  std::chrono::milliseconds deadline{20000};  // under the 30 s many callers wait, so a partial answer reaches them
 };
 
 struct FailedShard {

@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-16: a long request keeps its connection
+
+- `HttpApiOptions::idle` is 5 minutes, not 30 s: Dannan's idle bound runs while the API is at
+  work, so a bulk of 1,000 lost its connection at 30.0 s (ACTIVE, Decisions, has the cost).
+- Gate: 411 of 411 on corvus-jupiter (2 disabled), none new: no unit test covers the bound.
+  Shown on three real `fintand` instead, with the official Python client: a bulk of 1,500 with
+  `refresh=wait_for` was answered whole after 125.5 s, and all 1,500 were counted.
+- The three nodes, with no work left, stopped within 2 s.
+- Not run: a client that stalls halfway through a body for the 5 minutes.
+
 ## 2026-12-15: step 11d, part 2d, the API searches a large index over the nodes
 
 - `_search`, `_count` and `_msearch` go through `server/scatter`, and are answered when the

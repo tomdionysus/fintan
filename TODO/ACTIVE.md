@@ -34,19 +34,17 @@ Next, in order, each part red then green:
         client 8.19.3, `search.scatter_documents` 100. 30 of 37 steps passed, among them seven
         kinds of search on a 1,000-document index, the same answer from all three nodes. To
         fix, in order:
-        a. **A request that takes over 30 s loses its connection** (seen at 30.0 s, twice, with
-           bulks of 1,000 and 2,000): `HttpApiOptions::idle` runs while the API is at work.
-           Dannan's route has one idle bound for both a client that stops sending and a handler
-           at work, and no way to change it once the body is read (`dannan/http/server.h`). To
-           do: raise `HttpApiOptions::idle` to 5 minutes (Decisions), test first, and correct
-           the comments that lean on 30 s (`server/scatter.h`, `server/settings.h`, design
-           9.4's "Partial").
+        a. A request that took over 30 s lost its connection: done (COMPLETED, Decisions).
         b. **A bulk is slow**: 30 to 50 ms a document, by one `_bulk` of 10 to 200 to a
-           one-shard index, so about 600 to 1,000 documents is the most one request can hold
-           before (a). `Api::bulk` (`server/api.cpp`) writes its documents one after another, each
+           one-shard index, and 84 ms a document in one of 1,500 (125.5 s, with `strace` on
+           the node for 10 s of it). `Api::bulk` (`server/api.cpp`) writes its documents one after another, each
            waiting for the store, on the node's one worker: by that reading it also holds up
            the node's searches meanwhile. Why one write takes 30 ms or more is not found; all
            three processes were at 70 to 100% of a core.
+           By reading, one write is: the mapping read, the lease checked, the index's terms and
+           the document's keys listed, the source object put, one register commit, and the
+           `changed` call (`DocumentStore::write`, `server/document_store.cpp`). Next: measure
+           which of these takes the time, then design the batch (Decisions).
            A stop waits for it too: told to stop while two abandoned bulks ran, node 1 gave up
            its drain at 30 s and was still up 60 s after the signal (gone by 80 s).
         c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
@@ -66,8 +64,6 @@ Waiting:
   store is single-threaded.
 - Each test in `server_http_api_test.cpp` that makes a `Wire` takes 5 s once, whatever it asks.
   Not looked into; it may be the server's stop, so `fintand`'s own stop is to be timed too.
-- A refresh waits up to 30 s (`refresh_wait_ms`) and a forwarded write up to 45 s, over the
-  30 s at which an HTTP connection is closed: covered by the interop gate's (a), above.
 - The pins move to Dagda 0.8.6 and Dannan 0.15.0 or later together (four pins, CLAUDE.md).
 
 The gate, as run for the scaffold: rsync the tree to a cluster machine under a claim, then
@@ -130,8 +126,8 @@ Owed to siblings (their trees, not edited from here):
     sending them together would mostly use up their deadlines in its queue.
   - A question between nodes has no no-progress deadline, only its round's: a node searching
     sends nothing meanwhile, and would otherwise be cut off while at work.
-  - The rounds' deadline is 20 s, not 30: Dannan closes an HTTP connection that stands idle for
-    30 s, so a search that used all of 30 would lose its partial answer with the connection.
+  - The rounds' deadline is 20 s, not 30, so that a partial answer reaches a caller that waits
+    30 s.
   - A search several of whose indexes fail gives the first error by index name, so the same
     failure answers alike whichever node was slower.
 - **A request's idle bound** (this session, 2026-12-16; Tom has not ruled on it): 5 minutes,

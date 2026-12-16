@@ -38,7 +38,8 @@
 //
 // Every call runs on the server's worker, one at a time, as the indexes and the document store need. Most requests
 // are answered within handle(); one asking refresh=wait_for (or true) is answered by a later tick(), once every shard
-// of its index has committed its writes, or when refresh_wait_ms has passed.
+// of its index has committed its writes, or when refresh_wait_ms has passed. A long _bulk is done in turns, the worker's
+// other work between them, so others may see, and write among, the documents of its earlier turns.
 //
 // Each request carries what its caller may do (server/access.h), checked against every index it names, in its path or its
 // body, before anything is said of that index: 403 whether or not it exists. A list of every index holds those the
@@ -74,6 +75,7 @@ struct ApiOptions {
   std::string cluster_uuid;
   std::size_t shards = 1;                // an index's shards when its creation names none
   std::size_t bulk_items = 10000;        // the most actions one _bulk takes
+  std::size_t bulk_turn = 100;           // the actions of a _bulk done before the worker's other work; at most DocumentStore::kWriteBatch
   std::int64_t refresh_wait_ms = 30000;  // the longest a refresh waits before it is answered anyway
 };
 
@@ -85,11 +87,13 @@ class Api {
   using Respond = std::function<void(ApiReply)>;
   // A new document's id, for POST /{index}/_doc: the root's, from its randomness.
   using NewId = std::function<std::string()>;
+  // Runs a job on the API's worker after what is already queued there.
+  using Later = std::function<void(std::function<void()>)>;
 
   // `highlighters` names the engines a search may highlight with; each outlives the API, as `wall` does, which _cat's
   // times are told by.
   Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Scatter& scatter, Highlighters highlighters,
-      NewId new_id, const dannan::contract::WallClock& wall, ApiOptions options = {})
+      NewId new_id, Later later, const dannan::contract::WallClock& wall, ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
@@ -98,6 +102,7 @@ class Api {
         _scatter(scatter),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
+        _later(std::move(later)),
         _wall(wall),
         _options(std::move(options)) {}
 
@@ -166,6 +171,9 @@ class Api {
   // An _msearch under way.
   struct Msearch;
 
+  // A _bulk under way: this node's part of it.
+  struct Bulk;
+
   // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
   struct Seen {
     std::string name;
@@ -201,6 +209,8 @@ class Api {
   void put_mapping(const ApiRequest& request, const Respond& respond);
   void refresh(const ApiRequest& request, const std::vector<std::string>& names, const Respond& respond);
   void bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond);
+  // Does one turn of its actions, writes them, and leaves the rest for later, or finishes.
+  void go_on(const std::shared_ptr<Bulk>& run);
   // The other node this request's part on `index` is for; none when it is done here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
   // Sends the request to the index's owner, to be answered from there; false when it is done here.
@@ -260,6 +270,7 @@ class Api {
   Scatter& _scatter;
   Highlighters _highlighters;
   NewId _new_id;
+  Later _later;
   const dannan::contract::WallClock& _wall;
   ApiOptions _options;
   std::vector<Wait> _waits;

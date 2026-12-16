@@ -847,7 +847,7 @@ struct Gathered {
 
 }  // namespace
 
-void Api::bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+struct Api::Bulk {
   struct Action {
     std::string_view line;
     std::string kind;
@@ -856,8 +856,24 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     Expect expect;
     std::string_view source;
   };
+  std::string body;  // what the actions point into: the request does not outlive handle()
   std::vector<Action> actions;
-  std::string_view rest = request.body;
+  std::vector<std::size_t> here;  // those done on this node
+  std::size_t next = 0;           // in `here`
+  Access access;
+  Refresh refresh = Refresh::none;
+  Writes writes;
+  std::shared_ptr<Gathered> gathered;
+};
+
+void Api::bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+  const auto run = std::make_shared<Bulk>();
+  run->body = request.body;
+  run->access = request.access;
+  const auto mode = param(request, "refresh");
+  run->refresh = !mode || *mode == "false" ? Refresh::none : Refresh::wait;
+  auto& actions = run->actions;
+  std::string_view rest = run->body;
   std::size_t line = 0;
   const auto next_line = [&]() -> std::optional<std::string_view> {
     while (!rest.empty()) {
@@ -879,7 +895,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     if (kind != "index" && kind != "create" && kind != "update" && kind != "delete")
       throw std::invalid_argument("Malformed action/metadata line [" + at + "], expected one of [create, delete, index, update] but found [" + kind + "]");
     if (!meta.is_object()) throw std::invalid_argument("Malformed action/metadata line [" + at + "], expected an object of its parameters");
-    Action action{*text, kind, default_index, std::nullopt, Expect{}, {}};
+    Bulk::Action action{*text, kind, default_index, std::nullopt, Expect{}, {}};
     for (const auto& [name, value] : meta.as_object()) {
       if (name == "_index" && value.is_string()) {
         action.index = std::string(value.as_string());
@@ -906,7 +922,6 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
   // Each action here, or with those of its index's owner. One its caller may not do is refused here.
   std::map<std::string, std::optional<std::string>> owners;
   std::map<std::string, std::vector<std::size_t>> others;
-  std::vector<std::size_t> here;
   for (std::size_t at = 0; at < actions.size(); ++at) {
     const auto& index = actions[at].index;
     auto found = owners.find(index);
@@ -914,10 +929,11 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     if (found->second)
       others[*found->second].push_back(at);
     else
-      here.push_back(at);
+      run->here.push_back(at);
   }
 
   const auto gathered = std::make_shared<Gathered>();
+  run->gathered = gathered;
   for (const auto& action : actions) gathered->actions.push_back({action.kind, action.index, action.id.value_or("")});
   gathered->items.resize(actions.size());
   gathered->left = others.size() + 1;
@@ -938,7 +954,13 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     });
   }
 
-  // Those here are written index by index, many to a commit, each index's in their order.
+  go_on(run);
+}
+
+void Api::go_on(const std::shared_ptr<Bulk>& run) {
+  auto& [body, actions, here, next, access, refresh, writes, gathered] = *run;
+  // A turn's actions are written index by index, many to a commit, each index's in their order. All are written before
+  // the turn ends: another request may change or drop their index before the next.
   struct Batch {
     std::vector<Edit> edits;
     std::vector<std::size_t> positions;  // each edit's action
@@ -947,7 +969,6 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     std::optional<Mapping> mapping;
   };
   std::map<std::string, Batch> batches;
-  Writes writes;
   const auto done = [&](std::size_t at, Outcome outcome) {
     outcome.body["status"] = code(outcome.status);
     if (outcome.seq) add_write(writes, actions[at].index, *outcome.seq);
@@ -970,12 +991,14 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
       }
     }
   };
-  for (const auto at : here) {
+  const auto turn = std::clamp<std::size_t>(_options.bulk_turn, 1, DocumentStore::kWriteBatch);
+  for (const auto end = next + std::min(turn, here.size() - next); next < end; ++next) {
+    const auto at = here[next];
     auto& action = actions[at];
     auto& id = gathered->actions[at].id;
     try {
       if (action.index.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: index is missing;");
-      require(request.access, Privilege::write, action.index);
+      require(access, Privilege::write, action.index);
       auto& batch = batches[action.index];
       std::optional<std::string_view> source;
       if (action.kind == "index" || action.kind == "create") {
@@ -984,7 +1007,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
           action.expect.create = true;
         }
         if (action.kind == "create") action.expect.create = true;
-        admit(request.access, action.index, parse_body(action.source), batch.mapping);
+        admit(access, action.index, parse_body(action.source), batch.mapping);
         source = action.source;
       } else {
         if (!action.id) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: id is missing;");
@@ -995,7 +1018,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
             done(at, std::move(*made.answer));
             continue;
           }
-          admit(request.access, action.index, made.source, batch.mapping);
+          admit(access, action.index, made.source, batch.mapping);
           action.expect = made.expect;
           source = batch.texts.emplace_back(text_of(made.source));
         } else if (!_indexes.schema(action.index)) {
@@ -1005,14 +1028,16 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
       batch.edits.push_back(Edit{id, source, action.expect});
       batch.positions.push_back(at);
       batch.ids.insert(id);
-      if (batch.edits.size() == DocumentStore::kWriteBatch) write(action.index, batch);
     } catch (const std::exception&) {
       gathered->fail(at, classify());
     }
   }
   for (auto& [index, batch] : batches) write(index, batch);
-  const auto mode = param(request, "refresh");
-  finish(ApiReply{}, !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), [gathered](ApiReply) { gathered->settle(); });
+  if (next < here.size()) {
+    _later([this, run] { go_on(run); });
+    return;
+  }
+  finish(ApiReply{}, refresh, std::move(writes), [waiting = gathered](ApiReply) { waiting->settle(); });
 }
 
 void Api::create_index(const std::string& name, const Mapping& mapping, std::size_t shards) {

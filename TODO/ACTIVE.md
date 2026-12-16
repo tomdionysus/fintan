@@ -35,21 +35,11 @@ Next, in order, each part red then green:
         kinds of search on a 1,000-document index, the same answer from all three nodes. To
         fix, in order:
         a. A request that took over 30 s lost its connection: done (COMPLETED, Decisions).
-        b. **A bulk holds up every search on its node.** A search sent 0.2 s into a bulk of 1,500
-           (10.9 s) was answered after 10.7 s: one worker runs everything. In progress, as designed here:
-           `Api` takes a `Later` (the root's `worker.post`; `fintan/test/api_node.h` runs it at
-           once, or holds it for a test); `Api::bulk` keeps a shared `Bulk` with its own copy of
-           the body, and `go_on` does `ApiOptions::bulk_turn` actions, writes every index's
-           batch, and posts the rest. Every batch is written at the end of a turn, so no edit or
-           mapping read before it is used after an index may have been dropped. Tests: other
-           requests answered between turns; the items whole and in order. Then measure turns of
-           100, 250 and 500 on three nodes (the scratchpad's `interop/during.py` for the wait,
-           `ab.py` for the bulk, with `up-ab.sh` and `down-ab.sh`, which take `BED_BINARY`),
-           each on fresh nodes, and choose the default by it.
-           A bulk itself is faster (COMPLETED, two parts of 2026-12-16): about 8 ms a document
-           to six shards, and slower as the index grows. What is left is register commits and
-           reads, and the refresh when one is waited for; not profiled since.
-        c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
+        b. A bulk held up every search on its node: done (COMPLETED, Decisions); the wait is now
+           about 0.3 s, one turn's. What is left of a bulk's time is register commits and
+           reads, about 6 ms a document to six shards; not profiled since. Any other long
+           request still holds the worker; none was measured.
+        c. **Next.** Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 33 of 37 steps, all but those of (c). Other official clients: not
         run.
@@ -151,6 +141,15 @@ Owed to siblings (their trees, not edited from here):
     is made from what stands. Many updates of one document in a bulk are still slow.
   - An update is written over the version it was made from (`if_seq_no`), so a write that came
     between is a conflict and not lost.
+  - A bulk is done in turns of 100 actions (`ApiOptions::bulk_turn`), the worker's other work
+    between them. On three nodes, two runs each, a search during a bulk waited a median of 0.3 s
+    with turns of 100, 0.8 s with 250 and 1.1 to 1.2 s with 500; 3,000 documents took 18.3 and
+    18.8 s, 14.8 and 15.5 s, and 14.2 and 15.2 s. 100, because the waiting search was the fault;
+    the cost is a bulk about a quarter slower than with 500. 250 is the choice if loading
+    matters more.
+  - Every batch is written before its turn ends, as another request may change or drop its index
+    before the next. So others see, and may write among, a bulk's earlier turns; Elasticsearch
+    does not promise a bulk whole either.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

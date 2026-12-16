@@ -8,6 +8,8 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,6 +32,8 @@
 // the owners' leases and the kept mappings) and its indexes space; new ids are "id-1", "id-2" and so on. Nodes given the
 // same peers send each other the writes that are the other's. Its large indexes' searches ask the nodes a test puts in
 // shard_nodes, by a clock the test moves.
+//
+// What the API leaves for later runs at once, or when the test says, between its other requests.
 
 namespace fintan::test {
 
@@ -55,7 +59,14 @@ struct ApiNode {
         scatter(indexes, shard_nodes, owners, time, scatter_options),
         api(
             indexes, store, mappings, roles, owners, scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
-            [this] { return "id-" + std::to_string(++ids); }, wall, std::move(options)) {
+            [this] { return "id-" + std::to_string(++ids); },
+            [this](std::function<void()> job) {
+              if (holding)
+                held.push_back(std::move(job));
+              else
+                job();
+            },
+            wall, std::move(options)) {
     if (peers != nullptr)
       peers->nodes[id] = [this](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api.handle(request, std::move(respond)); };
   }
@@ -73,6 +84,8 @@ struct ApiNode {
   server::Scatter scatter;
   server::PlainHighlighter plain;
   int ids = 0;
+  bool holding = false;  // what the API leaves for later is put in `held`, for the test to run; otherwise it runs at once
+  std::deque<std::function<void()>> held;
   SetWallClock wall;
   server::Api api;
 };

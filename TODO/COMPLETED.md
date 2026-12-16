@@ -2,6 +2,19 @@
 
 The record, newest first.
 
+## 2026-12-16: a bulk lets other requests in between its turns
+
+- `Api` takes a `Later` (the root's `worker.post`). `Api::bulk` keeps a `Bulk` with its own copy
+  of the body, and does `ApiOptions::bulk_turn` actions, 100, before it leaves the rest for later.
+- Gate: 416 of 416 on corvus-jupiter (2 disabled), 1 new. With a bulk done whole, the new test
+  and the one that counts a bulk's commits failed.
+- Three real `fintand` on one machine, a search sent again and again during a bulk of 1,500:
+  median 0.34 s and longest 0.56 s, where one search waited 10.7 s before. Turns of 100, 250 and
+  500 were timed twice each on fresh nodes, the machine otherwise idle (ACTIVE, Decisions).
+- The interop gate passed 33 of 37, as before; its 3,000-document bulk took 19.0 s.
+- Not run: TSan; Valgrind; a bulk stopped between turns by the node's stop; several long bulks
+  at once; the wait on the owner when another node forwards the bulk, measured by itself.
+
 ## 2026-12-16: a bulk's sources are put side by side
 
 - `store::Objects::put_many`, one after another by default; `DagdaObjects` has up to 32 writes

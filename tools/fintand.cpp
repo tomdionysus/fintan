@@ -230,8 +230,9 @@ int main(int argc, char** argv) {
                                                         std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
     other_shards = std::make_unique<server::NodeShards>(program.node().context(), worker.executor());
     scatter = std::make_unique<server::Scatter>(*indexes, *other_shards, *other_owners, steady_time, settings.scatter);
-    api = std::make_unique<server::Api>(*indexes, *documents, *mappings, *roles, *other_owners, *scatter,
-                                        server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id, wall_clock, api_options);
+    api = std::make_unique<server::Api>(
+        *indexes, *documents, *mappings, *roles, *other_owners, *scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id,
+        [&](std::function<void()> job) { worker.post(std::move(job)); }, wall_clock, api_options);
     forwarded = std::make_unique<server::ForwardedRequests>(
         program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
         [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });

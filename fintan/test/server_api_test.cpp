@@ -340,7 +340,7 @@ TEST(ServerApi, ABulkDoesEachActionAndSaysWhichFailed) {
 
 TEST(ServerApi, ABulkWritesManyDocumentsToACommit) {
   FakeCluster documents, space;
-  Node a(documents, space, "a");
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .bulk_turn = 500});
   for (const auto* index : {"/b", "/c"}) ASSERT_TRUE(call(a.api, Verb::put, index, R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
   call(a.api, Verb::put, "/b/_doc/0", R"({"n": 0})");
   call(a.api, Verb::put, "/c/_doc/0", R"({"n": 0})");
@@ -355,7 +355,7 @@ TEST(ServerApi, ABulkWritesManyDocumentsToACommit) {
     many += "{\"index\": {\"_index\": \"" + std::string(i % 2 == 0 ? "b" : "c") + "\", \"_id\": \"" + std::to_string(i) + "\"}}\n{\"n\": " + std::to_string(i) +
             "}\n";
   const auto [items, commits] = send(many);
-  EXPECT_EQ(commits, 4u);  // 600 to each index, 500 to a commit
+  EXPECT_EQ(commits, 6u);  // a commit to each index a turn, 500 actions to a turn
   ASSERT_EQ(items.size(), 1200u);
   EXPECT_EQ(text(items[1199].at("index"), "_id"), "1200");
   EXPECT_EQ(number(items[1199].at("index"), "_seq_no"), 601);
@@ -381,6 +381,55 @@ TEST(ServerApi, ABulkWritesManyDocumentsToACommit) {
   EXPECT_EQ(text(updates[5].at("update"), "result"), "created");
   EXPECT_EQ(*call(a.api, Verb::get, "/b/_source/2")->body, parsed(R"({"n": 21})"));
   EXPECT_EQ(call(a.api, Verb::get, "/b/_doc/4")->status, Status::not_found);
+}
+
+TEST(ServerApi, ALongBulkLetsOtherRequestsInBetweenItsTurns) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .bulk_turn = 2});
+  for (const auto* index : {"/b", "/c"}) ASSERT_TRUE(call(a.api, Verb::put, index, R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
+  a.holding = true;
+  std::optional<ApiReply> reply;
+  {
+    const auto asked = request(Verb::post, "/b/_bulk", R"({"index": {"_id": "1"}}
+{"n": 1}
+{"index": {"_index": "c", "_id": "1"}}
+{"n": 1}
+{"create": {"_id": "2"}}
+{"n": 2}
+{"update": {"_id": "1"}}
+{"doc": {"n": 10}}
+{"index": {"_index": "c", "_id": "2"}}
+{"added": 1}
+)");
+    a.api.handle(asked, [&](ApiReply given) { reply = std::move(given); });
+  }
+  EXPECT_FALSE(reply);
+  ASSERT_EQ(a.held.size(), 1u);
+  EXPECT_EQ(call(a.api, Verb::get, "/b/_doc/1")->status, Status::ok);
+  EXPECT_EQ(call(a.api, Verb::get, "/c/_doc/1")->status, Status::ok);
+  EXPECT_EQ(call(a.api, Verb::get, "/b/_doc/2")->status, Status::not_found);
+
+  // Written and dropped by others meanwhile, the rest of it finds things as they now stand.
+  call(a.api, Verb::put, "/b/_doc/1", R"({"n": 5, "m": 6})");
+  call(a.api, Verb::put, "/b/_doc/2", R"({"n": 7})");
+  ASSERT_EQ(call(a.api, Verb::delete_, "/c")->status, Status::ok);
+  std::size_t turns = 1;
+  for (; !a.held.empty(); ++turns) {
+    EXPECT_FALSE(reply);
+    const auto job = std::move(a.held.front());
+    a.held.pop_front();
+    job();
+  }
+  EXPECT_EQ(turns, 3u);
+  ASSERT_TRUE(reply);
+  const auto& items = reply->body->at("items").as_array();
+  ASSERT_EQ(items.size(), 5u);
+  EXPECT_EQ(text(items[0].at("index"), "result"), "created");
+  EXPECT_EQ(number(items[2].at("create"), "status"), 409);
+  EXPECT_EQ(number(items[3].at("update"), "_version"), 3);
+  EXPECT_EQ(*call(a.api, Verb::get, "/b/_source/1")->body, parsed(R"({"n": 10, "m": 6})"));
+  EXPECT_EQ(text(items[4].at("index"), "result"), "created");
+  EXPECT_EQ(call(a.api, Verb::get, "/c/_doc/1")->status, Status::not_found);
 }
 
 TEST(ServerApi, ARefreshWaitsForEveryShard) {

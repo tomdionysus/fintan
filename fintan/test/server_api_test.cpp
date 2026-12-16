@@ -338,6 +338,51 @@ TEST(ServerApi, ABulkDoesEachActionAndSaysWhichFailed) {
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/_bulk", many)), "illegal_argument_exception");
 }
 
+TEST(ServerApi, ABulkWritesManyDocumentsToACommit) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a");
+  for (const auto* index : {"/b", "/c"}) ASSERT_TRUE(call(a.api, Verb::put, index, R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
+  call(a.api, Verb::put, "/b/_doc/0", R"({"n": 0})");
+  call(a.api, Verb::put, "/c/_doc/0", R"({"n": 0})");
+  const auto send = [&](const std::string& body) {
+    const auto before = documents.commits();
+    const auto reply = call(a.api, Verb::post, "/b/_bulk", body);
+    EXPECT_FALSE(reply->body->at("errors").as_bool());
+    return std::pair(reply->body->at("items").as_array(), documents.commits() - before);
+  };
+  std::string many;
+  for (int i = 1; i <= 1200; ++i)
+    many += "{\"index\": {\"_index\": \"" + std::string(i % 2 == 0 ? "b" : "c") + "\", \"_id\": \"" + std::to_string(i) + "\"}}\n{\"n\": " + std::to_string(i) +
+            "}\n";
+  const auto [items, commits] = send(many);
+  EXPECT_EQ(commits, 4u);  // 600 to each index, 500 to a commit
+  ASSERT_EQ(items.size(), 1200u);
+  EXPECT_EQ(text(items[1199].at("index"), "_id"), "1200");
+  EXPECT_EQ(number(items[1199].at("index"), "_seq_no"), 601);
+  EXPECT_EQ(*call(a.api, Verb::get, "/c/_source/1199")->body, parsed(R"({"n": 1199})"));
+
+  // An update is made from what the actions before it wrote, to other documents in the same commit.
+  const auto [updates, twice] = send(R"({"update": {"_id": "2"}}
+{"doc": {"n": 20}}
+{"update": {"_id": "4"}}
+{"doc": {"n": 40}}
+{"update": {"_id": "6"}}
+{"doc": {"n": 6}}
+{"update": {"_id": "2"}}
+{"doc": {"n": 21}}
+{"delete": {"_id": "4"}}
+{"update": {"_id": "new"}}
+{"doc": {"n": 1}, "doc_as_upsert": true}
+)");
+  EXPECT_EQ(twice, 2u);
+  EXPECT_EQ(text(updates[2].at("update"), "result"), "noop");
+  EXPECT_EQ(number(updates[3].at("update"), "_version"), 3);
+  EXPECT_EQ(text(updates[4].at("delete"), "result"), "deleted");
+  EXPECT_EQ(text(updates[5].at("update"), "result"), "created");
+  EXPECT_EQ(*call(a.api, Verb::get, "/b/_source/2")->body, parsed(R"({"n": 21})"));
+  EXPECT_EQ(call(a.api, Verb::get, "/b/_doc/4")->status, Status::not_found);
+}
+
 TEST(ServerApi, ARefreshWaitsForEveryShard) {
   FakeCluster documents, space;
   Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 2, .bulk_items = 10, .refresh_wait_ms = 5000});

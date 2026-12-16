@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <optional>
@@ -56,6 +57,19 @@ struct Written {
   std::uint64_t version = 0;
 };
 
+// One document's change in a batch: its new source, or none to delete it.
+struct Edit {
+  std::string id;
+  std::optional<std::string_view> source;
+  Expect expect;
+};
+
+// What became of an Edit: what it wrote, or why it did not.
+struct Attempt {
+  std::optional<Written> written;
+  std::exception_ptr failed;
+};
+
 struct Stored {
   std::string source;
   std::uint64_t seq_no = 0;
@@ -81,6 +95,13 @@ class DocumentStore final : public index::DocumentSource {
   Written put(std::string_view index, std::string_view id, std::string_view source, const Expect& expect = {});
   // Deletes the document, as put; a document not there answers not_found and writes nothing.
   Written remove(std::string_view index, std::string_view id, const Expect& expect = {});
+
+  // The edits in order, at most kWriteBatch, all that can be made in one commit; each sees those before it, and answers
+  // for itself what put or remove would have returned or thrown. A commit the store refused, or whose answer was lost,
+  // is every edit's that was in it. Throws, with nothing written, as put does for the index, its owner, and a store that
+  // refused before the first edit.
+  std::vector<Attempt> write(std::string_view index, const std::vector<Edit>& edits);
+  static constexpr std::size_t kWriteBatch = 500;
 
   // Makes this node the index's owner, as a write does: takes the owner's lease if it is free; throws NotOwner if
   // another node holds it. The server claims an index before it changes its mapping, creates or drops it.
@@ -121,7 +142,10 @@ class DocumentStore final : public index::DocumentSource {
   Owned& own(std::string_view index);
   Terms terms(std::string_view index);
   std::optional<Current> current(std::string_view index, std::string_view hex, const Terms& terms);
-  Written write(std::string_view index, std::string_view id, std::optional<std::string_view> source, const Expect& expect);
+  // One edit, its _seq_no taken and its registers added to `ops` unless it writes nothing; `written` holds what the
+  // batch's earlier edits made of their documents, by the id in hex.
+  Written plan(std::string_view index, const Edit& edit, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,
+               std::vector<store::RegisterOp>& ops);
   std::optional<schema::Document> document(std::string_view index, std::string_view id, std::uint64_t version, const std::string& object);
 
   store::Objects& _sources;

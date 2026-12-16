@@ -110,6 +110,11 @@ struct Entry {
   std::string object;
 };
 
+Written only(const std::vector<Attempt>& attempts) {
+  if (attempts.at(0).failed) std::rethrow_exception(attempts[0].failed);
+  return *attempts[0].written;
+}
+
 }  // namespace
 
 bool DocumentStore::Terms::valid(std::uint64_t seq, std::uint64_t epoch) const {
@@ -167,15 +172,16 @@ std::optional<DocumentStore::Current> DocumentStore::current(std::string_view in
   return out;
 }
 
-Written DocumentStore::write(std::string_view index, std::string_view id, std::optional<std::string_view> source, const Expect& expect) {
-  index::check_index_name(index);
+Written DocumentStore::plan(std::string_view index, const Edit& edit, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,
+                            std::vector<store::RegisterOp>& ops) {
+  const auto& [id, source, expect] = edit;
   check_id(id);
   if (expect.if_seq_no.has_value() != expect.if_primary_term.has_value()) throw std::invalid_argument("if_seq_no and if_primary_term are given together");
-  auto& owned = own(index);
   const auto hex = to_hex(id);
-  const auto cur = current(index, hex, terms(index));
+  const auto earlier = written.find(hex);
+  const auto cur = earlier != written.end() ? std::optional(earlier->second) : current(index, hex, terms);
   const bool live = cur && !cur->deleted;
-  const auto conflict = [&](const std::string& why) { throw VersionConflict("[" + std::string(id) + "]: version conflict, " + why); };
+  const auto conflict = [&](const std::string& why) { throw VersionConflict("[" + id + "]: version conflict, " + why); };
   if (expect.if_seq_no) {
     if (!live) conflict("required seqNo [" + std::to_string(*expect.if_seq_no) + "], but no document was found");
     if (cur->seq != *expect.if_seq_no || cur->epoch != *expect.if_primary_term)
@@ -192,17 +198,47 @@ Written DocumentStore::write(std::string_view index, std::string_view id, std::o
   const auto epoch = owned.lease.epoch;
   const auto version = cur ? cur->version + 1 : 1;
   const auto at = pad(seq) + "/" + pad(epoch);
-  _documents.commit({store::RegisterOp::put(docs_prefix(index) + hex + "/" + at, std::to_string(version) + (source ? " 0 " : " 1 ") + object, refs),
-                     store::RegisterOp::put(log_prefix(index) + at, hex + (source ? " put " : " delete ") + std::to_string(version) + " " + object, refs)});
-  _changed(index);
+  ops.push_back(store::RegisterOp::put(docs_prefix(index) + hex + "/" + at, std::to_string(version) + (source ? " 0 " : " 1 ") + object, refs));
+  ops.push_back(store::RegisterOp::put(log_prefix(index) + at, hex + (source ? " put " : " delete ") + std::to_string(version) + " " + object, refs));
+  written.insert_or_assign(hex, Current{seq, epoch, version, !source, object});
   return Written{source ? (live ? Result::updated : Result::created) : Result::deleted, seq, epoch, version};
 }
 
-Written DocumentStore::put(std::string_view index, std::string_view id, std::string_view source, const Expect& expect) {
-  return write(index, id, source, expect);
+std::vector<Attempt> DocumentStore::write(std::string_view index, const std::vector<Edit>& edits) {
+  index::check_index_name(index);
+  if (edits.size() > kWriteBatch) throw std::invalid_argument("a batch takes at most " + std::to_string(kWriteBatch) + " edits");
+  std::vector<Attempt> out(edits.size());
+  if (edits.empty()) return out;
+  auto& owned = own(index);
+  const auto standing = terms(index);
+  std::map<std::string, Current> written;
+  std::vector<store::RegisterOp> ops;
+  for (std::size_t at = 0; at < edits.size(); ++at) {
+    try {
+      out[at].written = plan(index, edits[at], owned, standing, written, ops);
+    } catch (const std::exception&) {
+      out[at].failed = std::current_exception();
+    }
+  }
+  if (ops.empty()) return out;
+  try {
+    _documents.commit(std::move(ops));
+  } catch (const std::exception&) {
+    for (auto& attempt : out)
+      if (attempt.written && attempt.written->result != Result::not_found) attempt = Attempt{std::nullopt, std::current_exception()};
+    return out;
+  }
+  _changed(index);
+  return out;
 }
 
-Written DocumentStore::remove(std::string_view index, std::string_view id, const Expect& expect) { return write(index, id, std::nullopt, expect); }
+Written DocumentStore::put(std::string_view index, std::string_view id, std::string_view source, const Expect& expect) {
+  return only(write(index, {Edit{std::string(id), source, expect}}));
+}
+
+Written DocumentStore::remove(std::string_view index, std::string_view id, const Expect& expect) {
+  return only(write(index, {Edit{std::string(id), std::nullopt, expect}}));
+}
 
 void DocumentStore::claim(std::string_view index) {
   index::check_index_name(index);

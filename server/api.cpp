@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <deque>
 #include <exception>
 #include <map>
 #include <memory>
@@ -655,7 +656,9 @@ void Api::index_document(const ApiRequest& request, const Respond& respond, cons
   const auto& index = request.segments[0];
   if (forward(request, index, respond)) return;
   const auto source = parse_body(request.body);
-  auto outcome = wrote(index, id, write(request.access, index, id, source, request.body, expect));
+  std::optional<Mapping> mapping;
+  admit(request.access, index, source, mapping);
+  auto outcome = wrote(index, id, _documents.put(index, id, request.body, expect));
   const auto refresh = !mode || *mode == "false" ? Refresh::none : *mode == "wait_for" ? Refresh::wait : Refresh::forced;
   if (refresh == Refresh::forced) outcome.body["forced_refresh"] = true;
   finish(answer(outcome.status, std::move(outcome.body)), refresh, outcome.seq ? Writes{{index, *outcome.seq}} : Writes{}, respond);
@@ -935,40 +938,79 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
     });
   }
 
+  // Those here are written index by index, many to a commit, each index's in their order.
+  struct Batch {
+    std::vector<Edit> edits;
+    std::vector<std::size_t> positions;  // each edit's action
+    std::set<std::string> ids;
+    std::deque<std::string> texts;  // the sources the edits made, kept for them
+    std::optional<Mapping> mapping;
+  };
+  std::map<std::string, Batch> batches;
   Writes writes;
+  const auto done = [&](std::size_t at, Outcome outcome) {
+    outcome.body["status"] = code(outcome.status);
+    if (outcome.seq) add_write(writes, actions[at].index, *outcome.seq);
+    gathered->items[at] = json::object{{actions[at].kind, std::move(outcome.body)}};
+  };
+  const auto write = [&](const std::string& index, Batch& pending) {
+    const auto batch = std::exchange(pending, Batch{});
+    std::vector<Attempt> attempts;
+    try {
+      attempts = _documents.write(index, batch.edits);
+    } catch (const std::exception&) {
+      attempts.assign(batch.edits.size(), Attempt{std::nullopt, std::current_exception()});
+    }
+    for (std::size_t i = 0; i < attempts.size(); ++i) {
+      try {
+        if (attempts[i].failed) std::rethrow_exception(attempts[i].failed);
+        done(batch.positions[i], wrote(index, batch.edits[i].id, *attempts[i].written));
+      } catch (const std::exception&) {
+        gathered->fail(batch.positions[i], classify());
+      }
+    }
+  };
   for (const auto at : here) {
     auto& action = actions[at];
     auto& id = gathered->actions[at].id;
-    json::object item;
     try {
       if (action.index.empty()) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: index is missing;");
       require(request.access, Privilege::write, action.index);
-      Outcome outcome;
+      auto& batch = batches[action.index];
+      std::optional<std::string_view> source;
       if (action.kind == "index" || action.kind == "create") {
         if (!action.id) {
           id = _new_id();
           action.expect.create = true;
         }
         if (action.kind == "create") action.expect.create = true;
-        const auto source = parse_body(action.source);
-        outcome = wrote(action.index, id, write(request.access, action.index, id, source, action.source, action.expect));
+        admit(request.access, action.index, parse_body(action.source), batch.mapping);
+        source = action.source;
       } else {
         if (!action.id) throw Refusal(Status::bad_request, "action_request_validation_exception", "Validation Failed: 1: id is missing;");
         if (action.kind == "update") {
-          outcome = update(request.access, action.index, id, parse_body(action.source), action.expect);
-        } else {
-          if (!_indexes.schema(action.index)) throw index_missing(action.index);
-          outcome = wrote(action.index, id, _documents.remove(action.index, id, action.expect));
+          if (batch.ids.contains(id)) write(action.index, batch);  // it is made from what those before it wrote
+          auto made = updated(action.index, id, parse_body(action.source), action.expect);
+          if (made.answer) {
+            done(at, std::move(*made.answer));
+            continue;
+          }
+          admit(request.access, action.index, made.source, batch.mapping);
+          action.expect = made.expect;
+          source = batch.texts.emplace_back(text_of(made.source));
+        } else if (!_indexes.schema(action.index)) {
+          throw index_missing(action.index);
         }
       }
-      item = std::move(outcome.body);
-      item["status"] = code(outcome.status);
-      if (outcome.seq) add_write(writes, action.index, *outcome.seq);
-      gathered->items[at] = json::object{{action.kind, std::move(item)}};
+      batch.edits.push_back(Edit{id, source, action.expect});
+      batch.positions.push_back(at);
+      batch.ids.insert(id);
+      if (batch.edits.size() == DocumentStore::kWriteBatch) write(action.index, batch);
     } catch (const std::exception&) {
       gathered->fail(at, classify());
     }
   }
+  for (auto& [index, batch] : batches) write(index, batch);
   const auto mode = param(request, "refresh");
   finish(ApiReply{}, !mode || *mode == "false" ? Refresh::none : Refresh::wait, std::move(writes), [gathered](ApiReply) { gathered->settle(); });
 }
@@ -1701,25 +1743,32 @@ json::object Api::mapping_json(const std::string& name) {
   return out;
 }
 
-Written Api::write(const Access& access, const std::string& index, const std::string& id, const json::value& source, std::string_view text,
-                   const Expect& expect) {
+void Api::admit(const Access& access, const std::string& index, const json::value& source, std::optional<Mapping>& known) {
   if (!_indexes.schema(index)) {
     require(access, Privilege::manage, index);
     create_index(index, Mapping{}, _options.shards);
+    known.reset();
   }
-  const auto standing = _mappings.get(index).value_or(Mapping{});
-  const auto decoded = decode_source(source, standing);
-  if (!decoded.added.empty()) {
-    const auto merged = merge(standing, Mapping{.dynamic = std::nullopt, .fields = decoded.added});
-    _documents.claim(index);
-    const auto evolved = _indexes.evolve(index, fields_of(merged));
-    if (!evolved) throw index_missing(index);
-    _mappings.put(index, evolved->version(), merged);
-  }
-  return _documents.put(index, id, text, expect);
+  if (!known) known = _mappings.get(index).value_or(Mapping{});
+  const auto decoded = decode_source(source, *known);
+  if (decoded.added.empty()) return;
+  const auto merged = merge(*known, Mapping{.dynamic = std::nullopt, .fields = decoded.added});
+  _documents.claim(index);
+  const auto evolved = _indexes.evolve(index, fields_of(merged));
+  if (!evolved) throw index_missing(index);
+  _mappings.put(index, evolved->version(), merged);
+  known = merged;
 }
 
 Api::Outcome Api::update(const Access& access, const std::string& index, const std::string& id, const json::value& body, const Expect& expect) {
+  auto [source, condition, answer] = updated(index, id, body, expect);
+  if (answer) return std::move(*answer);
+  std::optional<Mapping> mapping;
+  admit(access, index, source, mapping);
+  return wrote(index, id, _documents.put(index, id, text_of(source), condition));
+}
+
+Api::Updated Api::updated(const std::string& index, const std::string& id, const json::value& body, const Expect& expect) {
   const json::value* doc = nullptr;
   const json::value* upsert = nullptr;
   auto doc_as_upsert = false, detect_noop = true;
@@ -1751,7 +1800,7 @@ Api::Outcome Api::update(const Access& access, const std::string& index, const s
     const auto& source = doc_as_upsert ? *doc : *upsert;
     auto create = expect;
     create.create = true;
-    return wrote(index, id, write(access, index, id, source, text_of(source), create));
+    return Updated{source, create, std::nullopt};
   }
   if (expect.if_seq_no && (*expect.if_seq_no != current->seq_no || *expect.if_primary_term != current->primary_term))
     throw VersionConflict("[" + id + "]: version conflict, required seqNo [" + std::to_string(*expect.if_seq_no) + "], primary term [" +
@@ -1761,17 +1810,20 @@ Api::Outcome Api::update(const Access& access, const std::string& index, const s
   if (!standing || !standing->is_object()) throw std::runtime_error("the document [" + index + "]/[" + id + "] holds a source that is not a JSON object");
   json::value merged = *standing;
   merge_into(merged.as_object(), doc->as_object());
-  if (detect_noop && merged == *standing)
-    return Outcome{.status = Status::ok,
-                   .body = json::object{{"_index", index},
-                                        {"_id", id},
-                                        {"_version", num(current->version)},
-                                        {"result", "noop"},
-                                        {"_shards", shards_json(0)},
-                                        {"_seq_no", num(current->seq_no)},
-                                        {"_primary_term", num(current->primary_term)}},
-                   .seq = std::nullopt};
-  return wrote(index, id, write(access, index, id, merged, text_of(merged), expect));
+  if (detect_noop && merged == *standing) {
+    auto answer = Outcome{.status = Status::ok,
+                          .body = json::object{{"_index", index},
+                                               {"_id", id},
+                                               {"_version", num(current->version)},
+                                               {"result", "noop"},
+                                               {"_shards", shards_json(0)},
+                                               {"_seq_no", num(current->seq_no)},
+                                               {"_primary_term", num(current->primary_term)}},
+                          .seq = std::nullopt};
+    return Updated{{}, {}, std::move(answer)};
+  }
+  // Over the document it was made from, and no other.
+  return Updated{std::move(merged), Expect{.if_seq_no = current->seq_no, .if_primary_term = current->primary_term, .create = expect.create}, std::nullopt};
 }
 
 Api::Outcome Api::wrote(const std::string& index, const std::string& id, const Written& written) {

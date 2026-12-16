@@ -15,7 +15,9 @@
 #include "server/document_store.h"
 
 using fintan::index::Change;
+using fintan::server::Attempt;
 using fintan::server::DocumentStore;
+using fintan::server::Edit;
 using fintan::server::Expect;
 using fintan::server::NotOwner;
 using fintan::server::Result;
@@ -42,6 +44,28 @@ struct Node {
   std::vector<std::string> changed;
   DocumentStore store;
 };
+
+// An attempt as "result@seq v version", or the first words of why it failed.
+std::string told(const Attempt& attempt) {
+  try {
+    if (attempt.failed) std::rethrow_exception(attempt.failed);
+  } catch (const VersionConflict&) {
+    return "conflict";
+  } catch (const fintan::store::Unavailable&) {
+    return "unavailable";
+  } catch (const std::invalid_argument&) {
+    return "invalid";
+  }
+  static constexpr const char* kResults[] = {"created", "updated", "deleted", "not_found"};
+  return std::string(kResults[static_cast<std::size_t>(attempt.written->result)]) + "@" + std::to_string(attempt.written->seq_no) + " v" +
+         std::to_string(attempt.written->version);
+}
+
+std::vector<std::string> told(const std::vector<Attempt>& attempts) {
+  std::vector<std::string> out;
+  for (const auto& attempt : attempts) out.push_back(told(attempt));
+  return out;
+}
 
 std::string body(const Change& change) { return change.document ? std::get<std::string>(change.document->values.at(0).second) : "<removed>"; }
 
@@ -177,6 +201,42 @@ TEST(ServerDocumentStore, AClearRemovesTheIndexsKeysOnItsOwner) {
   cursor.clear();
   EXPECT_EQ(pull(a.store, cursor), (std::vector<std::string>{"m1@1:new"}));
   a.store.clear("empty");  // an index with no keys
+}
+
+TEST(ServerDocumentStore, ABatchIsOneCommitAndEachEditSeesThoseBefore) {
+  FakeCluster cluster;
+  Node a(cluster, "a");
+  a.store.put("mail", "old", "before");
+  a.changed.clear();
+  const auto before = cluster.commits();
+  const auto attempts =
+      a.store.write("mail", {Edit{"m1", "one", {}}, Edit{"m1", "twice", kCreate}, Edit{"m1", "again", Expect{.if_seq_no = 2, .if_primary_term = 1}},
+                             Edit{"gone", std::nullopt, {}}, Edit{"", "no id", {}}, Edit{"old", std::nullopt, {}}, Edit{"old", "back", kCreate}});
+  EXPECT_EQ(told(attempts),
+            (std::vector<std::string>{"created@2 v1", "conflict", "updated@3 v2", "not_found@0 v0", "invalid", "deleted@4 v2", "created@5 v3"}));
+  EXPECT_EQ(cluster.commits() - before, 1u);
+  EXPECT_EQ(a.changed, (std::vector<std::string>{"mail"}));
+  EXPECT_EQ(a.store.get("mail", "m1")->source, "again");
+  EXPECT_EQ(a.store.get("mail", "old")->source, "back");
+  EXPECT_EQ(a.store.put("mail", "m2", "next").seq_no, 6u);
+}
+
+TEST(ServerDocumentStore, ABatchWhoseCommitFailsFailsEachEditInIt) {
+  FakeCluster cluster;
+  Node a(cluster, "a"), b(cluster, "b");
+  a.store.put("mail", "m1", "one");
+  a.changed.clear();
+  cluster.lose_next_commit_reply();
+  const std::vector<Edit> edits{Edit{"m1", "x", kCreate}, Edit{"m2", "two", {}}, Edit{"m3", std::nullopt, {}}, Edit{"m4", "four", {}}};
+  EXPECT_EQ(told(a.store.write("mail", edits)), (std::vector<std::string>{"conflict", "unavailable", "not_found@0 v0", "unavailable"}));
+  EXPECT_EQ(a.store.put("mail", "m5", "five").seq_no, 4u);  // the _seq_nos of writes that may stand are not used again
+
+  EXPECT_THROW(b.store.write("mail", edits), NotOwner);
+  EXPECT_THROW(a.store.write("mail", std::vector<Edit>(DocumentStore::kWriteBatch + 1, Edit{"m", "x", {}})), std::invalid_argument);
+  const auto before = cluster.commits();
+  EXPECT_TRUE(a.store.write("mail", {}).empty());
+  EXPECT_EQ(told(a.store.write("mail", {Edit{"none", std::nullopt, {}}})), (std::vector<std::string>{"not_found@0 v0"}));
+  EXPECT_EQ(cluster.commits(), before);  // nothing to write, no commit
 }
 
 TEST(ServerDocumentStore, ANewOwnerCarriesTheOrderOnUnderItsEpoch) {

@@ -31,26 +31,21 @@ Next, in order, each part red then green:
      3. In progress: the interop gate, by hand. First run, 2026-12-15 on `019b5ab`: three
         `fintand` on one machine's loopback (Jupiter, `/root/fintan-work/interop`: `up.sh`,
         `gate.py`, `bulk.py`; copies in the scratchpad's `interop/`), the official Python
-        client 8.19.3, `search.scatter_documents` 100. 30 of 37 steps passed, among them seven
+        client 8.19.3, `search.scatter_documents` 100. 30 of 37 steps passed then, among them seven
         kinds of search on a 1,000-document index, the same answer from all three nodes. To
         fix, in order:
         a. A request that took over 30 s lost its connection: done (COMPLETED, Decisions).
-        b. **A bulk is slow**: 30 to 50 ms a document, by one `_bulk` of 10 to 200 to a
-           one-shard index, and 84 ms a document in one of 1,500 (125.5 s, with `strace` on
-           the node for 10 s of it). `Api::bulk` (`server/api.cpp`) writes its documents one after another, each
-           waiting for the store, on the node's one worker: by that reading it also holds up
-           the node's searches meanwhile. Why one write takes 30 ms or more is not found; all
-           three processes were at 70 to 100% of a core.
-           By reading, one write is: the mapping read, the lease checked, the index's terms and
-           the document's keys listed, the source object put, one register commit, and the
-           `changed` call (`DocumentStore::write`, `server/document_store.cpp`). Next: measure
-           which of these takes the time, then design the batch (Decisions).
-           A stop waits for it too: told to stop while two abandoned bulks ran, node 1 gave up
-           its drain at 30 s and was still up 60 s after the signal (gone by 80 s).
+        b. **A bulk is slow**, partly done. Many documents to a commit is done (COMPLETED):
+           a bulk of 1,500 to one shard went from 125.5 s to 14.6 s, about 10 ms a document.
+           Next, in order: the sources' object puts side by side (Dagda's `Objects::write` has
+           an asynchronous form; the port `store::Objects` would take many at once), as each
+           is still waited for in turn; time a bulk again; see whether searches still wait
+           behind a bulk on the one worker, and whether a stop does (before: a node with two
+           abandoned bulks gave up its drain at 30 s and was still up 60 s after the signal).
         c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
-        The gate's `count` and `search_after` steps failed only for the bulk's missing
-        documents; run them again after (a) and (b). Other official clients: not run.
+        The gate now passes 33 of 37 steps, all but those of (c). Other official clients: not
+        run.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
    `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
@@ -136,9 +131,15 @@ Owed to siblings (their trees, not edited from here):
   through a body holds one of the 256 exchanges for that long. Credentials are checked before
   the body is read, and without an authenticator the API is on loopback only. A bound of its
   own for the body would need Dannan to have one; not asked for yet.
-- **Bulk writes** (this session, 2026-12-16; Tom has not ruled on it; not built): a bulk should
-  commit many documents' registers at once, not one commit a document, because each commit
-  waits for the store, and with Dagda's majority commits for a round trip too.
+- **Bulk writes** (this session, 2026-12-16; Tom has not ruled on it):
+  - Up to 500 documents to a commit (1,000 registers, as `clear` takes), because each commit
+    waits for the store, and with Dagda's majority commits for a round trip too.
+  - Each edit answers for itself, and a later one sees those before it in the batch. A commit
+    that is refused, or whose answer is lost, fails every edit in it: none is known to stand.
+  - An update of a document already in the batch has the batch written first, as the update
+    is made from what stands. Many updates of one document in a bulk are still slow.
+  - An update is written over the version it was made from (`if_seq_no`), so a write that came
+    between is a conflict and not lost.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

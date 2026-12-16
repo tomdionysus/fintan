@@ -2,6 +2,20 @@
 
 The record, newest first.
 
+## 2026-12-16: a bulk writes many documents to a commit
+
+- `DocumentStore::write` takes up to 500 edits, reads the terms once and commits once;
+  `put` and `remove` are batches of one. `Api::bulk` gathers its writes by index, reads a
+  mapping once a batch, and writes the batch first when an update needs a document in it.
+- Why: of 30 stack samples of the worker during a bulk, 18 waited on the register commit, 7 on
+  an object put and 5 on register reads.
+- Gate: 414 of 414 on corvus-jupiter (2 disabled), 3 new. With a commit for each document, no
+  edit seeing those before it, and a failed commit not reported, all 3 failed.
+- On three real `fintand` with the official Python client: a bulk of 1,500 to one shard took
+  14.6 s (125.5 s before, `strace` slowing 10 s of that). The interop gate passed 33 of 37,
+  its 3,000-document bulk in 24.4 s; the four that failed are endpoints not served.
+- Not run: TSan; Valgrind; a bulk of many updates; searches while a bulk runs.
+
 ## 2026-12-16: a long request keeps its connection
 
 - `HttpApiOptions::idle` is 5 minutes, not 30 s: Dannan's idle bound runs while the API is at

@@ -235,8 +235,16 @@ class Api {
   void create_index(const std::string& name, const Mapping& mapping, std::size_t shards);
   void drop_index(const std::string& name);
   json::object mapping_json(const std::string& name);
-  // Writes a source: the index created if missing, its mapping grown by the fields the source adds, then the document.
-  Written write(const Access& access, const std::string& index, const std::string& id, const json::value& source, std::string_view text, const Expect& expect);
+  // Makes the index ready for a source: created if missing, its mapping grown by the fields the source adds. `known` is
+  // the mapping as last read, read here when it is none.
+  void admit(const Access& access, const std::string& index, const json::value& source, std::optional<Mapping>& known);
+  // What an update comes to: the write to make, or its answer when there is none to make.
+  struct Updated {
+    json::value source;
+    Expect expect;
+    std::optional<Outcome> answer;
+  };
+  Updated updated(const std::string& index, const std::string& id, const json::value& body, const Expect& expect);
   Outcome update(const Access& access, const std::string& index, const std::string& id, const json::value& body, const Expect& expect);
   // The write as answered, noted for _refresh.
   Outcome wrote(const std::string& index, const std::string& id, const Written& written);

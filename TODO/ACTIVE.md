@@ -36,6 +36,11 @@ Next, in order, each part red then green:
         fix, in order:
         a. **A request that takes over 30 s loses its connection** (seen at 30.0 s, twice, with
            bulks of 1,000 and 2,000): `HttpApiOptions::idle` runs while the API is at work.
+           Dannan's route has one idle bound for both a client that stops sending and a handler
+           at work, and no way to change it once the body is read (`dannan/http/server.h`). To
+           do: raise `HttpApiOptions::idle` to 5 minutes (Decisions), test first, and correct
+           the comments that lean on 30 s (`server/scatter.h`, `server/settings.h`, design
+           9.4's "Partial").
         b. **A bulk is slow**: 30 to 50 ms a document, by one `_bulk` of 10 to 200 to a
            one-shard index, so about 600 to 1,000 documents is the most one request can hold
            before (a). `Api::bulk` (`server/api.cpp`) writes its documents one after another, each
@@ -129,6 +134,15 @@ Owed to siblings (their trees, not edited from here):
     30 s, so a search that used all of 30 would lose its partial answer with the connection.
   - A search several of whose indexes fail gives the first error by index name, so the same
     failure answers alike whichever node was slower.
+- **A request's idle bound** (this session, 2026-12-16; Tom has not ruled on it): 5 minutes,
+  not 30 s, because a cut connection leaves the caller not knowing which of a bulk's writes
+  stand, and Elasticsearch leaves the wait to the client. The cost: a client that stops halfway
+  through a body holds one of the 256 exchanges for that long. Credentials are checked before
+  the body is read, and without an authenticator the API is on loopback only. A bound of its
+  own for the body would need Dannan to have one; not asked for yet.
+- **Bulk writes** (this session, 2026-12-16; Tom has not ruled on it; not built): a bulk should
+  commit many documents' registers at once, not one commit a document, because each commit
+  waits for the store, and with Dagda's majority commits for a round trip too.
 - **Scattering** (this session, 2026-12-15; Tom has not ruled on it; design 9.4, 11d): two
   rounds, the first for the statistics, because design 5 took term frequencies to be in the
   manifests and they are not, and scores by each shard alone would differ from one node's and

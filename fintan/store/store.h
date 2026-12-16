@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -31,6 +32,12 @@ class Unavailable : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// What became of one object of several put together: its id, or why it was not put.
+struct Put {
+  std::string id;
+  std::exception_ptr failed;
+};
+
 // Immutable objects by content: segments and delete bitmaps.
 class Objects {
  public:
@@ -38,6 +45,19 @@ class Objects {
   // Writes the bytes, at most max_bytes(), and returns their id: the same bytes have the same id. Durable once
   // returned (Dagda: persisted). An object no register names may be collected.
   virtual std::string put(std::string_view bytes) = 0;
+  // Each of `objects` put, in their order, each answering for itself. One after another here; an adapter whose store
+  // takes several at once puts them side by side.
+  virtual std::vector<Put> put_many(const std::vector<std::string_view>& objects) {
+    std::vector<Put> out(objects.size());
+    for (std::size_t at = 0; at < objects.size(); ++at) {
+      try {
+        out[at].id = put(objects[at]);
+      } catch (const std::exception&) {
+        out[at].failed = std::current_exception();
+      }
+    }
+    return out;
+  }
   // The bytes of the object `id` names; none when the store holds no such object.
   virtual std::optional<std::string> get(std::string_view id) = 0;
   virtual std::size_t max_bytes() const = 0;

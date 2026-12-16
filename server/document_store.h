@@ -142,9 +142,9 @@ class DocumentStore final : public index::DocumentSource {
   Owned& own(std::string_view index);
   Terms terms(std::string_view index);
   std::optional<Current> current(std::string_view index, std::string_view hex, const Terms& terms);
-  // One edit, its _seq_no taken and its registers added to `ops` unless it writes nothing; `written` holds what the
+  // One edit, its source put already or failed to be, its _seq_no taken and its registers added to `ops` unless it writes nothing; `written` holds what the
   // batch's earlier edits made of their documents, by the id in hex.
-  Written plan(std::string_view index, const Edit& edit, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,
+  Written plan(std::string_view index, const Edit& edit, const store::Put& put, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,
                std::vector<store::RegisterOp>& ops);
   std::optional<schema::Document> document(std::string_view index, std::string_view id, std::uint64_t version, const std::string& object);
 

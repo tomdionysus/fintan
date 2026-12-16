@@ -41,7 +41,7 @@ TEST(StoreDagda, MeetsTheContract) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  store::DagdaObjects objects(a.api(), kDeadline, kExtent);
+  store::DagdaObjects objects(a.api(), kDeadline, kExtent, a.context().time().executor());
   check_objects(objects);
   // Every node asked and none holds it: not found, where one node alone could not say.
   EXPECT_EQ(objects.get(std::string(64, '0')), std::nullopt);
@@ -57,8 +57,11 @@ TEST(StoreDagda, RefusesWhatIsNotItsToTake) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  store::DagdaObjects objects(a.api(), kDeadline, 4);
+  store::DagdaObjects objects(a.api(), kDeadline, 4, a.context().time().executor());
   EXPECT_THROW(objects.put("12345"), std::invalid_argument);
+  const auto puts = objects.put_many({"12345"});
+  ASSERT_EQ(puts.size(), 1u);
+  EXPECT_THROW(std::rethrow_exception(puts[0].failed), std::invalid_argument);
   EXPECT_EQ(objects.get("not an id"), std::nullopt);
 
   store::DagdaRegisters registers(a.api(), open_space(a, "fintan/test"), kDeadline, a.context().time().executor());

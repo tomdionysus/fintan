@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     const auto index_space = open("fintand.indexes");
     const auto document_space = open("fintand.documents");
 
-    objects = std::make_unique<store::DagdaObjects>(dagda, settings.deadline, extent_size);
+    objects = std::make_unique<store::DagdaObjects>(dagda, settings.deadline, extent_size, program.io().get_executor());
     index_registers = std::make_unique<store::DagdaRegisters>(dagda, index_space, settings.deadline, worker.executor());
     document_registers = std::make_unique<store::DagdaRegisters>(dagda, document_space, settings.deadline, worker.executor());
     owners = std::make_unique<store::DagdaLeases>(dagda, "fintand", settings.deadline);

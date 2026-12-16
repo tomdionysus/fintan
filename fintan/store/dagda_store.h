@@ -34,16 +34,23 @@ namespace fintan::store {
 class DagdaObjects final : public Objects {
  public:
   // `max_bytes`: the node's extent size (dagda::store::DistributedStoreOptions::extent_size), the largest object.
-  DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes);
+  // put_many's writes complete on `executor`, which must run on another thread than its caller's.
+  DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes, boost::asio::any_io_executor executor);
 
   std::string put(std::string_view bytes) override;
+  // At most kPutsAtOnce under way, each with the whole deadline from when it starts.
+  std::vector<Put> put_many(const std::vector<std::string_view>& objects) override;
+  static constexpr std::size_t kPutsAtOnce = 32;
   std::optional<std::string> get(std::string_view id) override;
   std::size_t max_bytes() const override { return _max_bytes; }
 
  private:
+  void check_size(std::string_view bytes) const;
+
   dagda::Context& _dagda;
   std::chrono::milliseconds _deadline;
   std::size_t _max_bytes;
+  boost::asio::any_io_executor _executor;
 };
 
 // One register space, opened on this node by whoever made the adapter (Context::Registers::open). Notices are posted to

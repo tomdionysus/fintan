@@ -33,6 +33,18 @@ inline void check_objects(store::Objects& objects) {
   EXPECT_EQ(objects.get(b), std::string("other\0bytes", 11));
   EXPECT_EQ(objects.get(objects.put("")), "");
   EXPECT_GE(objects.max_bytes(), 1u << 20);
+
+  // Many together, more than any adapter has under way at once, some of them the same.
+  std::vector<std::string> many;
+  for (int i = 0; i < 100; ++i) many.push_back("object " + std::to_string(i % 90));
+  const auto puts = objects.put_many({many.begin(), many.end()});
+  ASSERT_EQ(puts.size(), many.size());
+  for (std::size_t at = 0; at < many.size(); ++at) {
+    ASSERT_FALSE(puts[at].failed) << at;
+    EXPECT_EQ(objects.get(puts[at].id), many[at]);
+  }
+  EXPECT_EQ(puts[95].id, puts[5].id);
+  EXPECT_TRUE(objects.put_many({}).empty());
 }
 
 template <class Settle>

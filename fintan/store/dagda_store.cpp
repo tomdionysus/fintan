@@ -8,6 +8,7 @@
 #include "fintan/store/dagda_store.h"
 
 #include <algorithm>
+#include <future>
 #include <span>
 #include <stdexcept>
 
@@ -30,6 +31,9 @@ std::optional<dagda::store::ObjectId> parse_id(std::string_view text) {
   return id;
 }
 
+// How long past its deadline a write's completion is waited for, as Dagda's blocking forms wait.
+constexpr auto kOverdue = std::chrono::seconds(5);
+
 // Runs one of Dagda's blocking calls: past its deadline Dagda throws std::runtime_error, and that is the store not
 // answering. A caller's mistake (std::invalid_argument, a logic_error) passes through.
 template <class Call>
@@ -41,6 +45,11 @@ auto answered(const char* what, Call call) -> decltype(call()) {
   } catch (const std::runtime_error& e) {
     throw Unavailable(std::string(what) + ": " + e.what());
   }
+}
+
+std::string put_as(const dagda::store::WriteEvidence& evidence) {
+  if (!evidence.met) throw Unavailable("put: the write was not acknowledged at its level");
+  return dagda::store::to_string(evidence.id);
 }
 
 }  // namespace
@@ -60,14 +69,53 @@ std::optional<dagda::lease::Lease> to_dagda_lease(const index::WriterLease& leas
 
 // Objects.
 
-DagdaObjects::DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes)
-    : _dagda(dagda), _deadline(deadline), _max_bytes(max_bytes) {}
+DagdaObjects::DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes, boost::asio::any_io_executor executor)
+    : _dagda(dagda), _deadline(deadline), _max_bytes(max_bytes), _executor(std::move(executor)) {}
+
+void DagdaObjects::check_size(std::string_view bytes) const {
+  if (bytes.size() > _max_bytes) throw std::invalid_argument("an object of " + std::to_string(bytes.size()) + " bytes is past the store's bound");
+}
 
 std::string DagdaObjects::put(std::string_view bytes) {
-  if (bytes.size() > _max_bytes) throw std::invalid_argument("an object of " + std::to_string(bytes.size()) + " bytes is past the store's bound");
-  const auto evidence = answered("put", [&] { return _dagda.objects().write(as_bytes(bytes), {}, _deadline); });
-  if (!evidence.met) throw Unavailable("put: the write was not acknowledged at its level");
-  return dagda::store::to_string(evidence.id);
+  check_size(bytes);
+  return put_as(answered("put", [&] { return _dagda.objects().write(as_bytes(bytes), {}, _deadline); }));
+}
+
+std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& objects) {
+  using Evidence = dagda::store::WriteEvidence;
+  std::vector<Put> out(objects.size());
+  std::vector<std::future<Evidence>> under_way(objects.size());
+  const auto start = [&](std::size_t at) {
+    try {
+      check_size(objects[at]);
+      const auto bytes = as_bytes(objects[at]);
+      // Held by the completion, which may come after its wait was given up.
+      const auto done = std::make_shared<std::promise<Evidence>>();
+      auto answer = done->get_future();
+      answered("put", [&] {
+        _dagda.objects().write(dagda::store::Bytes(bytes.begin(), bytes.end()), {}, _deadline, _executor,
+                               [done](Evidence evidence) { done->set_value(std::move(evidence)); });
+      });
+      under_way[at] = std::move(answer);
+    } catch (const std::exception&) {
+      out[at].failed = std::current_exception();
+    }
+  };
+  const auto finish = [&](std::size_t at) {
+    if (!under_way[at].valid()) return;
+    try {
+      if (under_way[at].wait_for(_deadline + kOverdue) != std::future_status::ready) throw Unavailable("put: no answer past its deadline");
+      out[at].id = put_as(under_way[at].get());
+    } catch (const std::exception&) {
+      out[at].failed = std::current_exception();
+    }
+  };
+  for (std::size_t at = 0; at < objects.size(); ++at) {
+    if (at >= kPutsAtOnce) finish(at - kPutsAtOnce);
+    start(at);
+  }
+  for (std::size_t at = objects.size() - std::min(objects.size(), kPutsAtOnce); at < objects.size(); ++at) finish(at);
+  return out;
 }
 
 std::optional<std::string> DagdaObjects::get(std::string_view id) {

@@ -172,8 +172,8 @@ std::optional<DocumentStore::Current> DocumentStore::current(std::string_view in
   return out;
 }
 
-Written DocumentStore::plan(std::string_view index, const Edit& edit, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,
-                            std::vector<store::RegisterOp>& ops) {
+Written DocumentStore::plan(std::string_view index, const Edit& edit, const store::Put& put, Owned& owned, const Terms& terms,
+                            std::map<std::string, Current>& written, std::vector<store::RegisterOp>& ops) {
   const auto& [id, source, expect] = edit;
   check_id(id);
   if (expect.if_seq_no.has_value() != expect.if_primary_term.has_value()) throw std::invalid_argument("if_seq_no and if_primary_term are given together");
@@ -191,7 +191,8 @@ Written DocumentStore::plan(std::string_view index, const Edit& edit, Owned& own
   if (expect.create && live) conflict("document already exists (current version [" + std::to_string(cur->version) + "])");
   if (!source && !live) return Written{Result::not_found, 0, owned.lease.epoch, cur ? cur->version : 0};
 
-  const std::string object = source ? _sources.put(*source) : std::string(kNoObject);
+  if (put.failed) std::rethrow_exception(put.failed);
+  const std::string object = source ? put.id : std::string(kNoObject);
   std::vector<std::string> refs;
   if (source) refs.push_back(object);
   const auto seq = owned.next++;  // spent even if the commit fails: its reply may be lost after it landed
@@ -211,11 +212,19 @@ std::vector<Attempt> DocumentStore::write(std::string_view index, const std::vec
   if (edits.empty()) return out;
   auto& owned = own(index);
   const auto standing = terms(index);
+  // The sources are put together, before any condition is checked: one whose edit then fails is named by no register,
+  // and the store collects it.
+  std::vector<std::string_view> sources;
+  for (const auto& edit : edits)
+    if (edit.source) sources.push_back(*edit.source);
+  const auto puts = sources.empty() ? std::vector<store::Put>{} : _sources.put_many(sources);
+  auto next = puts.begin();
   std::map<std::string, Current> written;
   std::vector<store::RegisterOp> ops;
   for (std::size_t at = 0; at < edits.size(); ++at) {
+    const auto put = edits[at].source ? *next++ : store::Put{};
     try {
-      out[at].written = plan(index, edits[at], owned, standing, written, ops);
+      out[at].written = plan(index, edits[at], put, owned, standing, written, ops);
     } catch (const std::exception&) {
       out[at].failed = std::current_exception();
     }

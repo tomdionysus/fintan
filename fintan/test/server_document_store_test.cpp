@@ -221,6 +221,21 @@ TEST(ServerDocumentStore, ABatchIsOneCommitAndEachEditSeesThoseBefore) {
   EXPECT_EQ(a.store.put("mail", "m2", "next").seq_no, 6u);
 }
 
+TEST(ServerDocumentStore, ABatchPutsItsSourcesTogetherAndOneThatFailsFailsItsEdit) {
+  FakeCluster cluster;
+  Node a(cluster, "a");
+  a.store.put("mail", "m1", "one");
+  const std::string large((1u << 24) + 1, 'x');  // past the store's bound
+  const auto before = cluster.put_batches().size();
+  const auto attempts = a.store.write(
+      "mail", {Edit{"m2", "two", {}}, Edit{"m3", large, {}}, Edit{"m1", std::nullopt, {}}, Edit{"m3", "three", kCreate}, Edit{"m2", large, kCreate}});
+  EXPECT_EQ(told(attempts), (std::vector<std::string>{"created@2 v1", "invalid", "deleted@3 v2", "created@4 v1", "conflict"}));
+  EXPECT_EQ(std::vector<std::size_t>(cluster.put_batches().begin() + static_cast<std::ptrdiff_t>(before), cluster.put_batches().end()),
+            (std::vector<std::size_t>{4}));
+  EXPECT_EQ(a.store.get("mail", "m2")->source, "two");
+  EXPECT_EQ(a.store.get("mail", "m3")->source, "three");
+}
+
 TEST(ServerDocumentStore, ABatchWhoseCommitFailsFailsEachEditInIt) {
   FakeCluster cluster;
   Node a(cluster, "a"), b(cluster, "b");

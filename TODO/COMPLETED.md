@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2026-12-16: a bulk's sources are put side by side
+
+- `store::Objects::put_many`, one after another by default; `DagdaObjects` has up to 32 writes
+  under way, completing on an executor it now takes. `DocumentStore::write` puts a batch's
+  sources with it.
+- Gate: 415 of 415 on corvus-jupiter (2 disabled), 1 new, and the ports' contract extended. With
+  the sources put one by one, the new test failed; the contract holds either way.
+- Three real `fintand` on one machine, fresh for each run, others' jobs running beside (load 5
+  to 8): 3,000 documents in bulks of 500 to six shards. With no refresh: 23.5, 23.5 and 24.4 s,
+  against 32.4, 33.4, 39.8 and 54.0 s one by one. Waiting for a refresh: 31.6, 34.4 and 46.4 s,
+  against 38.7, 40.0, 40.0 and 51.6 s.
+- The interop gate passed 33 of 37, as before. Its own bulk took 45.6 s, against 24.4 s the run
+  before; the comparison above did not repeat that, and its cause was not found.
+- Not run: TSan; Valgrind; a put that Dagda never answers.
+
 ## 2026-12-16: a bulk writes many documents to a commit
 
 - `DocumentStore::write` takes up to 500 edits, reads the terms once and commits once;

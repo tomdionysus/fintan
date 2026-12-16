@@ -35,13 +35,12 @@ Next, in order, each part red then green:
         kinds of search on a 1,000-document index, the same answer from all three nodes. To
         fix, in order:
         a. A request that took over 30 s lost its connection: done (COMPLETED, Decisions).
-        b. **A bulk is slow**, partly done. Many documents to a commit is done (COMPLETED):
-           a bulk of 1,500 to one shard went from 125.5 s to 14.6 s, about 10 ms a document.
-           Next, in order: the sources' object puts side by side (Dagda's `Objects::write` has
-           an asynchronous form; the port `store::Objects` would take many at once), as each
-           is still waited for in turn; time a bulk again; see whether searches still wait
-           behind a bulk on the one worker, and whether a stop does (before: a node with two
-           abandoned bulks gave up its drain at 30 s and was still up 60 s after the signal).
+        b. **A bulk holds up every search on its node.** A search sent 0.2 s into a bulk of 1,500
+           (10.9 s) was answered after 10.7 s: one worker runs everything. Next: let the worker
+           take other work between a bulk's batches, then see what wait is left within one.
+           A bulk itself is faster (COMPLETED, two parts of 2026-12-16): about 8 ms a document
+           to six shards, and slower as the index grows. What is left is register commits and
+           reads, and the refresh when one is waited for; not profiled since.
         c. Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 33 of 37 steps, all but those of (c). Other official clients: not
@@ -136,6 +135,10 @@ Owed to siblings (their trees, not edited from here):
     waits for the store, and with Dagda's majority commits for a round trip too.
   - Each edit answers for itself, and a later one sees those before it in the batch. A commit
     that is refused, or whose answer is lost, fails every edit in it: none is known to stand.
+  - A batch's sources are put side by side, 32 at most, before any condition is checked: a put
+    is mostly waiting. The cost: an edit refused for a conflict leaves an object no register
+    names, which the store collects. `Objects::put_many` puts one by one unless an adapter
+    says otherwise, so a host's own adapter needs no change.
   - An update of a document already in the batch has the batch written first, as the update
     is made from what stands. Many updates of one document in a bulk are still slow.
   - An update is written over the version it was made from (`if_seq_no`), so a write that came

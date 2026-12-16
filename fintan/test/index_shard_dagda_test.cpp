@@ -72,7 +72,7 @@ class Interrupted final : public store::Objects {
 // The ports on one node.
 struct On {
   explicit On(dagda::test::ClusterNode& node)
-      : objects(node.api(), kDeadline, kExtent),
+      : objects(node.api(), kDeadline, kExtent, node.context().time().executor()),
         registers(node.api(), open_space(node), kDeadline, node.context().time().executor()),
         leases(node.api(), "fintan", kDeadline, kAbsence) {}
   store::DagdaObjects objects;

@@ -61,6 +61,8 @@ class FakeCluster {
 
   std::size_t object_count() const { return _objects.size(); }
   std::size_t commits() const { return _commits; }
+  // How many objects each put_many took.
+  const std::vector<std::size_t>& put_batches() const { return _put_batches; }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }
 
  private:
@@ -82,6 +84,7 @@ class FakeCluster {
   std::size_t _refusals = 0;
   bool _lose_reply = false;
   std::size_t _commits = 0;
+  std::vector<std::size_t> _put_batches;
   std::int64_t _clock = 1000;
 };
 
@@ -98,6 +101,11 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
     _cluster._ids.emplace(std::string(bytes), id);
     _cluster._objects.emplace(id, std::string(bytes));
     return id;
+  }
+
+  std::vector<store::Put> put_many(const std::vector<std::string_view>& objects) override {
+    _cluster._put_batches.push_back(objects.size());
+    return store::Objects::put_many(objects);
   }
 
   std::optional<std::string> get(std::string_view id) override {

@@ -51,7 +51,7 @@ thread or under its own lock. Searches and ticks are calls like any other.
 ```cpp
 const auto opened = dagda.registers().open("myhost.fintan", dagda::Context::Registers::defaults(), deadline);
 // check opened.opened; opened.why says why not
-store::DagdaObjects objects(dagda, deadline, extent_size);
+store::DagdaObjects objects(dagda, deadline, extent_size, executor);
 store::DagdaRegisters registers(dagda, opened.space, deadline, executor);
 store::DagdaLeases leases(dagda, "fintan", deadline);  // absence window: 30 s by default
 ```
@@ -65,7 +65,9 @@ store::DagdaLeases leases(dagda, "fintan", deadline);  // absence window: 30 s b
 - **`extent_size`** is the node's `dagda::store::DistributedStoreOptions::extent_size`
   (16 MiB by default), the largest object. The adapter takes it from the root, as Dagda
   does not offer it through the Context. Segments past it are stored as chunks.
-- **`executor`** receives the registers' change notices; it must outlive the adapter.
+- **`executor`** receives the registers' change notices and the completions of objects put
+  many at once; it must outlive the adapters. The objects' must not run on the thread that
+  calls them, which waits for those completions.
 - **The calling thread.** The adapters wait for Dagda's blocking forms on the caller's
   thread, which must not be one of the node's io threads. Call `Indexes` from a thread of
   the host's own.

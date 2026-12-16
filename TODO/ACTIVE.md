@@ -39,9 +39,9 @@ Next, in order, each part red then green:
            about 0.3 s, one turn's. What is left of a bulk's time is register commits and
            reads, about 6 ms a document to six shards; not profiled since. Any other long
            request still holds the worker; none was measured.
-        c. **Next.** Not served: the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
-           `_mget` is done (COMPLETED). The scroll and `_pit` need a design first: what a held
-           view of an index costs, how many there may be, and on which node it lives.
+        c. **In progress.** Not served: the scroll (`helpers.scan`), `_pit`,
+           `_delete_by_query`. Designed (9.5), not built. In order: `Indexes::view` in the
+           library, `_pit` and a search by it, the scroll, `_delete_by_query`.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
@@ -95,6 +95,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Held views** (this session, 2026-12-16; Tom has not ruled on it; design 9.5):
+  - A view lives whole on the node that opened it, not shard by shard over the cluster: it is
+    far simpler and loses only speed on very large indexes, and the view when that node stops.
+  - It fixes which documents match, not their sources: an updated document is given as it now
+    stands. Elasticsearch gives the old one; that would mean keeping every version.
+  - At most 500 a node and 24 h each, Elasticsearch's own limits for scrolls.
 - **Scattering in the library** (this session, 2026-12-15; Tom has not ruled on it; design
   9.4, 11d):
   - A whole search is the scattered steps over one group, so one scorer serves both.

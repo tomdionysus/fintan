@@ -39,7 +39,12 @@ Next, in order, each part red then green:
            about 0.3 s, one turn's. What is left of a bulk's time is register commits and
            reads, about 6 ms a document to six shards; not profiled since. Any other long
            request still holds the worker; none was measured.
-        c. **Next.** Not served: `_mget`, the scroll (`helpers.scan`), `_pit`, `_delete_by_query`.
+        c. **In progress.** Not served: `_mget`, the scroll (`helpers.scan`), `_pit`,
+           `_delete_by_query`, in that order. `_mget` is written with its tests, and a single
+           get takes `_source` field lists with it (`Api::mget`, `go_on(Mget)`,
+           `parse_source`); it waits for its gate. It is done in turns as a bulk is, at most
+           `bulk_items` documents. The scroll and `_pit` need a design first: what a held view
+           of an index costs, how many there may be, and on which node it lives.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 33 of 37 steps, all but those of (c). Other official clients: not
         run.
@@ -147,6 +152,8 @@ Owed to siblings (their trees, not edited from here):
     18.8 s, 14.8 and 15.5 s, and 14.2 and 15.2 s. 100, because the waiting search was the fault;
     the cost is a bulk about a quarter slower than with 500. 250 is the choice if loading
     matters more.
+  - An `_mget` is read in the same turns and bounded by `bulk_items`, as it holds the worker
+    likewise. A document its caller may not read is that item's 403, as in a bulk.
   - Every batch is written before its turn ends, as another request may change or drop its index
     before the next. So others see, and may write among, a bulk's earlier turns; Elasticsearch
     does not promise a bulk whole either.

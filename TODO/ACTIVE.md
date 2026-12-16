@@ -39,9 +39,10 @@ Next, in order, each part red then green:
            about 0.3 s, one turn's. What is left of a bulk's time is register commits and
            reads, about 6 ms a document to six shards; not profiled since. Any other long
            request still holds the worker; none was measured.
-        c. **In progress.** Not served: the scroll (`helpers.scan`), `_pit`,
-           `_delete_by_query`. Designed (9.5), not built. In order: `Indexes::view` in the
-           library, `_pit` and a search by it, the scroll, `_delete_by_query`.
+        c. **In progress.** First, a bound in bytes on an `_mget`'s answer: it has only a count,
+           so one caller can fill the node's memory (law 2); then see whether a search's page of
+           large sources has the same fault. Then, not served: `_pit`, the scroll
+           (`helpers.scan`) and `_delete_by_query`, as 9.5 now has them, in its order of work.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
@@ -95,12 +96,15 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
-- **Held views** (this session, 2026-12-16; Tom has not ruled on it; design 9.5):
-  - A view lives whole on the node that opened it, not shard by shard over the cluster: it is
-    far simpler and loses only speed on very large indexes, and the view when that node stops.
-  - It fixes which documents match, not their sources: an updated document is given as it now
-    stands. Elasticsearch gives the old one; that would mean keeping every version.
-  - At most 500 a node and 24 h each, Elasticsearch's own limits for scrolls.
+- **Held views** (this session, 2026-12-16; design 9.5). Tom sent the first choices back to
+  the laws, and each was changed. He has not ruled on what replaced them:
+  - Whole on one node became a register any node can serve, scattered: one worker reading a
+    large index whole makes other clients wait (law 2).
+  - Sources as they now stand became the view's own: "serves completely, never half-answered"
+    (Compatibility is explicit). The reason given, that old sources would mean keeping every
+    version, was wrong: the store's writes only add keys, and nothing is compacted yet.
+  - 500 for a node became bounds for each caller, each index and the cluster, with bytes: a
+    count alone lets one caller take them all, and says nothing of what they hold.
 - **Scattering in the library** (this session, 2026-12-15; Tom has not ruled on it; design
   9.4, 11d):
   - A whole search is the scattered steps over one group, so one scorer serves both.

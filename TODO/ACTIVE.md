@@ -36,8 +36,16 @@ Next, in order, each part red then green:
         fix, in order:
         a. A request that took over 30 s lost its connection: done (COMPLETED, Decisions).
         b. **A bulk holds up every search on its node.** A search sent 0.2 s into a bulk of 1,500
-           (10.9 s) was answered after 10.7 s: one worker runs everything. Next: let the worker
-           take other work between a bulk's batches, then see what wait is left within one.
+           (10.9 s) was answered after 10.7 s: one worker runs everything. In progress, as designed here:
+           `Api` takes a `Later` (the root's `worker.post`; `fintan/test/api_node.h` runs it at
+           once, or holds it for a test); `Api::bulk` keeps a shared `Bulk` with its own copy of
+           the body, and `go_on` does `ApiOptions::bulk_turn` actions, writes every index's
+           batch, and posts the rest. Every batch is written at the end of a turn, so no edit or
+           mapping read before it is used after an index may have been dropped. Tests: other
+           requests answered between turns; the items whole and in order. Then measure turns of
+           100, 250 and 500 on three nodes (the scratchpad's `interop/during.py` for the wait,
+           `ab.py` for the bulk, with `up-ab.sh` and `down-ab.sh`, which take `BED_BINARY`),
+           each on fresh nodes, and choose the default by it.
            A bulk itself is faster (COMPLETED, two parts of 2026-12-16): about 8 ms a document
            to six shards, and slower as the index grows. What is left is register commits and
            reads, and the refresh when one is waited for; not profiled since.

@@ -2,6 +2,23 @@
 
 The record, newest first.
 
+## 2026-12-24: an `_mget`'s answer bounded in bytes
+
+- The bytes of `_mget` answers being built are held per caller (access subject), per index and
+  over the node: ApiOptions `answer_bytes_caller` 128 MiB, `answer_bytes_index` 256 MiB,
+  `answer_bytes_node` 512 MiB (chosen from the body bound, not measured). A document costs
+  `kAnswerFrame` (767 bytes: its fields, the longest index name and id) plus its stored source
+  when the source is asked. Past a bound the whole `_mget` is 429 `circuit_breaking_exception`
+  and its bytes let go (law 2; never half-answered). `document_bytes`, 100 MiB, is the largest
+  source; the Api refuses to be made with a bound below one answer of it (discipline 5), and the
+  root sets HttpApiOptions::body_limit from it.
+- Dagda pin moved 0.8.5 to 0.8.6 (CMakeLists and tools/ci.sh): all four Pis carry 0.8.6 and
+  Dagda's package takes its exact version only; the pin comment's "at least" was wrong for Dagda.
+  The jupiter tree's objects, built for 0.8.5, segfaulted in unrelated tests until cleaned.
+- Gate: 422 of 422 on corvus-jupiter (2 disabled; clean build, FINTAN_BUILD_AUTH_LUGH=ON),
+  3 new. Without the bound and the check, those 3 failed.
+- Not run: the interop gate, TSan, Valgrind, a real 100 MiB document.
+
 ## 2026-12-16: `_mget`, and a get's source fields
 
 - `_mget` and `/{index}/_mget` take `docs` or `ids`, at most `bulk_items`, read in turns of

@@ -39,10 +39,15 @@ Next, in order, each part red then green:
            about 0.3 s, one turn's. What is left of a bulk's time is register commits and
            reads, about 6 ms a document to six shards; not profiled since. Any other long
            request still holds the worker; none was measured.
-        c. **In progress.** First, a bound in bytes on an `_mget`'s answer: it has only a count,
-           so one caller can fill the node's memory (law 2); then see whether a search's page of
-           large sources has the same fault. Then, not served: `_pit`, the scroll
-           (`helpers.scan`) and `_delete_by_query`, as 9.5 now has them, in its order of work.
+        c. **In progress.** The stop of 2026-12-16 was lifted on 2026-12-24 (Tom's "Lifted,
+           work on", relayed by LDC): first this fault, then a build-ahead branch for the
+           pair, then the drafts to LDC and Tom before code; commit and push only on Tom's own
+           word; no release without his yes. `git stash` holds the superseded in-memory view.
+           The `_mget` byte bound is done, uncommitted (COMPLETED, 2026-12-24); it and the
+           Dagda 0.8.6 pin wait on Tom's word to commit.
+           Then: whether a search's page of
+           large sources has the same fault. Then `_pit`, the scroll and `_delete_by_query`
+           per 9.5, after Tom rules on it.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
@@ -72,9 +77,40 @@ Facts that shape the work:
   `gh workflow disable CI` and `CodeQL`; `gh workflow enable` restores them once billing
   allows). Dependabot still opens its PRs; their checks do not run.
 - Push names its branch (`git push origin develop`, `git push forge develop`), never a
-  wildcard. Tom's standing order (2026-12-14): commit and push as the work needs.
+  wildcard. Tom's standing order of 2026-12-14 (commit and push as the work needs) is
+  replaced by his rules as LDC relayed them on 2026-12-24: commit and push only on his word;
+  no tag, version bump, staging or release without his fresh yes; no estimates or dates;
+  every cap of our internals a user can meet is stated, with its layer (capability parity).
+- LDC's build-ahead rule: build against upstream develop in a private prefix on a feature
+  branch; merge only after the upstream tag; package or deploy nothing on an untagged pin.
 
 Who waits on Fintan:
+- Epona, through LDC (asked 2026-12-24; answered both the same day, proposing 1, 2 and 4 for
+  Fintan 0.2.0 and 3 for 0.3.0; drafts of 2 and 3, and the caps table, wait for the stop):
+  1. The pair: Epona is pinned to Dannan 0.16.0 and Dagda 0.10.0, neither tagged; Fintan
+     asks 0.14.2 and 0.8.5. A feature branch against the shared prefixes on all four Pis
+     (Dannan develop 5ad4c7ea at `/root/dagda-0160/prefix`, Dagda feature/dannan-0160
+     c32134309 at `/root/dagda-0160/dagda-prefix/usr`), merged after both tags.
+  2. Evidence on a search: `query::Results` names no cursor per shard and no shard that did
+     not answer. A design change: a short draft to LDC, then Tom, before code.
+  3. Distance: no geo field, filter or sort. A design change: a draft, as 2.
+  4. Caps to state with their layer, or lift: the result window 10,000 (from + size only;
+     search_after pages without bound), buckets 65,536, an id 256 bytes, 1,000 fields, and
+     the rest of the `kMax` constants. A keyword over 255 bytes refuses the whole document
+     (schema/document.cpp:32; a text word past it only drops its term).
+  Proposed to them for drafts, each to LDC then Tom before code: keyword values to 32,766
+  bytes with a per-field ignore_above (0.2.0, a format change); Match with operator `and`
+  over several fields (0.2.0); a held writer pulling at a bounded interval untold, so a
+  lost `changed` notice costs a delay, not a stuck shard (law 4; indexes.cpp:246); an
+  exact int64 number field beside geo (0.3.0); concurrent search over one snapshot (law 2;
+  measure how long a search holds the worker first). Told them: rebuild is a new index
+  from the same source and a host's switch; placements as one joined keyword per
+  placement (`market|reach|category/`, a Prefix), not one document per placement.
+  Epona took these (2026-12-24) and waits on none for its present work: it withdrew the
+  result window as a cap; its adapter uses joined placement keywords, per-word shoulds
+  until Match has `and`, rebuild by a new index and a switch, one thread owning Indexes,
+  refuses distance until 0.3.0, and nudges every node until the bounded pull exists. The
+  keyword bound matters to it twice (specifics and placements).
 - Anghammarad waited on steps 1 to 5, now done, for its mail search (its plan's step 12). Its host
   contract is design 6; the mail host's space is `ang.fintan`, and it supplies its own
   fenced writer and its lease value: holder, epoch, claim time (design 4).
@@ -95,6 +131,19 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Placings for 0.2.0 and 0.3.0** (2026-12-24, LDC accepting; Tom's to approve by draft).
+  In 0.2.0: the pair (Dannan 0.16.0, Dagda 0.10.0, built ahead, not past Dannan 5ad4c7ea
+  until LDC says), search evidence, Match with `and`, the keyword bound with ignore_above
+  (early: the one cap a user meets today), the bounded pull for a lost notice, the caps
+  table. Distance and the exact int64 field were placed in 0.3.0, but Tom's rule
+  (2026-12-13) puts planned work in the next minor: put that split to him with the distance
+  draft, recommendation first. Concurrent search: measure first. Reason: each is a gap Epona
+  found against the capability and evidence rules.
+- **`_mget` byte bound** (2026-12-24): per caller, per index and node-wide, each at least one
+  largest document, 429 `circuit_breaking_exception` past any. Reason: law 2 asks all three
+  bounds; discipline 5 asks each to admit one unit; Elasticsearch's own answer to an
+  in-flight excess is that breaker's 429, and refusing whole keeps "never half-answered".
 
 - **Held views** (this session, 2026-12-16; design 9.5). Tom sent the first choices back to
   the laws, and each was changed. He has not ruled on what replaced them:

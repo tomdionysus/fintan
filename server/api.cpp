@@ -722,6 +722,7 @@ struct Api::Mget {
   json::array found;  // those read so far, in order
   Access access;
   Respond respond;
+  Held held;  // what it holds of Api::_held: its caller's alone, so `callers` has one entry at most
 };
 
 void Api::mget(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
@@ -774,24 +775,70 @@ void Api::mget(const ApiRequest& request, const std::string& default_index, cons
 }
 
 void Api::go_on(const std::shared_ptr<Mget>& run) {
-  auto& [docs, found, access, respond] = *run;
+  auto& [docs, found, access, respond, held] = *run;
   const auto turn = std::max<std::size_t>(_options.bulk_turn, 1);
-  for (const auto end = found.size() + std::min(turn, docs.size() - found.size()); found.size() < end;) {
+  bool over = false;
+  for (const auto end = found.size() + std::min(turn, docs.size() - found.size()); found.size() < end && !over;) {
     const auto& [index, id, source] = docs[found.size()];
     try {
       require(access, Privilege::read, index);
       if (!_indexes.schema(index)) throw index_missing(index);
-      found.push_back(got_json(index, id, _documents.get(index, id), source));
+      const auto stored = _documents.get(index, id);
+      // Its answer at most: the source filtered is no longer than the source.
+      const auto bytes = kAnswerFrame + (stored && source.enabled ? stored->source.size() : 0);
+      if (!hold(*run, index, bytes)) {
+        over = true;
+        continue;
+      }
+      found.push_back(got_json(index, id, stored, source));
     } catch (const std::exception&) {
       auto failed = failure_reply(classify());
       found.push_back(json::object{{"_index", index}, {"_id", id}, {"error", std::move(failed.body->as_object().at("error"))}});
     }
   }
+  if (over) {
+    let_go(*run);
+    respond(failure_reply({Status::too_many_requests, "circuit_breaking_exception",
+                           "[in_flight_requests] Data too large: the _mget's answer would pass a bound of answer_bytes_caller, answer_bytes_index or "
+                           "answer_bytes_node"}));
+    return;
+  }
   if (found.size() < docs.size()) {
     _later([this, run] { go_on(run); });
     return;
   }
+  let_go(*run);
   respond(answer(Status::ok, json::object{{"docs", std::move(found)}}));
+}
+
+bool Api::hold(Mget& run, const std::string& index, std::uint64_t bytes) {
+  const auto& caller = run.access.subject();
+  const auto at = [](const std::map<std::string, std::uint64_t, std::less<>>& held, std::string_view key) {
+    const auto found = held.find(key);
+    return found == held.end() ? std::uint64_t{0} : found->second;
+  };
+  if (at(_held.callers, caller) + bytes > _options.answer_bytes_caller || at(_held.indexes, index) + bytes > _options.answer_bytes_index ||
+      _held.node + bytes > _options.answer_bytes_node)
+    return false;
+  for (auto* held : {&_held, &run.held}) {
+    held->callers[caller] += bytes;
+    held->indexes[index] += bytes;
+    held->node += bytes;
+  }
+  return true;
+}
+
+void Api::let_go(Mget& run) {
+  const auto take = [](std::map<std::string, std::uint64_t, std::less<>>& from, const std::map<std::string, std::uint64_t, std::less<>>& held) {
+    for (const auto& [key, bytes] : held) {
+      const auto found = from.find(key);
+      if ((found->second -= bytes) == 0) from.erase(found);
+    }
+  };
+  take(_held.callers, run.held.callers);
+  take(_held.indexes, run.held.indexes);
+  _held.node -= run.held.node;
+  run.held = {};
 }
 
 void Api::delete_document(const ApiRequest& request, const Respond& respond, const std::string& id) {

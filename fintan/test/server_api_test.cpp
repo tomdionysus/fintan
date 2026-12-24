@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <boost/beast/http/verb.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fintan/test/api_node.h"
@@ -320,6 +322,77 @@ TEST(ServerApi, AnMgetIsReadInTurnsAndBounded) {
   ASSERT_EQ(docs.size(), 3u);
   EXPECT_FALSE(docs[1].at("found").as_bool());
   EXPECT_TRUE(docs[2].at("found").as_bool());
+}
+
+TEST(ServerApi, AnMgetPastItsCallersBytesIsRefusedWhole) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .answer_bytes_caller = 4000, .document_bytes = 1200});
+  const std::string big(1000, 'x');
+  for (const auto* id : {"1", "2", "3"}) call(a.api, Verb::put, std::string("/mail/_doc/") + id, R"({"t": ")" + big + R"("})");
+  const auto refused = call(a.api, Verb::post, "/mail/_mget", R"({"ids": ["1", "2", "3"]})");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->status, Status::too_many_requests);
+  EXPECT_EQ(error_type(*refused), "circuit_breaking_exception");
+  // Each document's answer is held at its frame and source, 1776 bytes, or 767 without the source. What the refused one
+  // held is let go: two documents fit, and three without their sources.
+  const auto served = call(a.api, Verb::post, "/mail/_mget", R"({"ids": ["1", "2"]})");
+  ASSERT_TRUE(served);
+  EXPECT_EQ(served->status, Status::ok);
+  EXPECT_EQ(served->body->at("docs").as_array().size(), 2u);
+  EXPECT_EQ(call(a.api, Verb::post, "/mail/_mget?_source=false", R"({"ids": ["1", "2", "3"]})")->status, Status::ok);
+}
+
+TEST(ServerApi, AnMgetsBytesAreBoundedPerCallerPerIndexAndOverTheNode) {
+  const std::string big(1000, 'x');
+  // Two callers' _mgets of two documents each, read a document a turn: each holds one document's bytes when the turns
+  // left are run, the first started first.
+  const auto race = [&](const ApiOptions& options, std::pair<std::string, std::string> first, std::pair<std::string, std::string> second) {
+    FakeCluster documents, space;
+    Node a(documents, space, "a", options);
+    for (const auto* index : {"mail", "news"})
+      for (const auto* id : {"1", "2"}) call(a.api, Verb::put, std::string("/") + index + "/_doc/" + id, R"({"t": ")" + big + R"("})");
+    a.holding = true;
+    std::vector<std::optional<ApiReply>> replies(3);
+    const auto start = [&](const std::string& who, const std::string& index, std::optional<ApiReply>& reply) {
+      auto asked = request(Verb::post, "/" + index + "/_mget", R"({"ids": ["1", "2"]})");
+      asked.access = server::Access::everything(who);
+      a.api.handle(asked, [&reply](ApiReply given) { reply = std::move(given); });
+    };
+    start(first.first, first.second, replies[0]);
+    start(second.first, second.second, replies[1]);
+    start("cat", "news", replies[2]);  // on its own index, under every bound but the node's
+    while (!a.held.empty()) {
+      auto job = std::move(a.held.front());
+      a.held.pop_front();
+      job();
+    }
+    std::vector<Status> out;
+    for (const auto& reply : replies) out.push_back(reply ? reply->status : Status::unknown);
+    return out;
+  };
+  const auto ok = Status::ok;
+  const auto refused = Status::too_many_requests;
+  using Want = std::vector<Status>;
+  // A document's answer is held at 1776 bytes. Per index: the first to pass 4000 bytes in mail is refused, and its bytes let go, so the other is served.
+  EXPECT_EQ(race(ApiOptions{.cluster_uuid = "", .bulk_turn = 1, .answer_bytes_index = 4000, .document_bytes = 1200}, {"ann", "mail"}, {"bob", "mail"}),
+            (Want{refused, ok, ok}));
+  // Per caller: one caller's two _mgets are summed, over two indexes.
+  EXPECT_EQ(race(ApiOptions{.cluster_uuid = "", .bulk_turn = 1, .answer_bytes_caller = 4000, .document_bytes = 1200}, {"ann", "mail"}, {"ann", "news"}),
+            (Want{refused, ok, ok}));
+  // Over the node: every caller's and index's together.
+  EXPECT_EQ(race(ApiOptions{.cluster_uuid = "", .bulk_turn = 1, .answer_bytes_node = 6000, .document_bytes = 1200}, {"ann", "mail"}, {"bob", "news"}),
+            (Want{refused, ok, ok}));
+}
+
+TEST(ServerApi, AnAnswersBoundMustAdmitTheLargestDocument) {
+  FakeCluster documents, space;
+  const std::uint64_t one = 1000 + server::kAnswerFrame;  // a source of document_bytes and its frame
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .answer_bytes_caller = one - 1, .document_bytes = 1000}), std::invalid_argument);
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .answer_bytes_index = one - 1, .document_bytes = 1000}), std::invalid_argument);
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .answer_bytes_node = one - 1, .document_bytes = 1000}), std::invalid_argument);
+  EXPECT_NO_THROW(
+      Node(documents, space, "a",
+           ApiOptions{.cluster_uuid = "", .answer_bytes_caller = one, .answer_bytes_index = one, .answer_bytes_node = one, .document_bytes = 1000}));
 }
 
 TEST(ServerApi, AStrictMappingRefusesAnUnmappedField) {

@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "dannan/json/json.h"
 #include "fintan/index/indexes.h"
 #include "fintan/query/search.h"
+#include "fintan/schema/document.h"
 #include "server/access.h"
 #include "server/api_request.h"
 #include "server/cat.h"
@@ -53,7 +55,9 @@
 // An owner that does not answer is a 503 too, which says that the write may have been made.
 //
 // An _mget reads up to bulk_items documents, in turns as a _bulk is done. Each is checked and answered by itself: one its
-// caller may not read, or of a missing index, holds its error and the others stand.
+// caller may not read, or of a missing index, holds its error and the others stand. The answers being built are bounded
+// in bytes, per caller, per index and over the node (ApiOptions); an _mget that would pass a bound is refused whole, 429
+// circuit_breaking_exception, and what it held let go, as Elasticsearch's in-flight breaker refuses.
 //
 // _search, _count and _msearch take a list of indexes, patterns, -name after a pattern to leave one out, _all, or no
 // index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
@@ -80,7 +84,17 @@ struct ApiOptions {
   std::size_t bulk_items = 10000;  // the most actions one _bulk takes, and documents one _mget
   std::size_t bulk_turn = 100;     // the actions of a _bulk, or documents of an _mget, done before the worker's other work; at most DocumentStore::kWriteBatch
   std::int64_t refresh_wait_ms = 30000;  // the longest a refresh waits before it is answered anyway
+  // The bytes of _mget answers being built, held per caller, per index (each document's own) and over the node; an _mget
+  // that would pass any is refused whole. Each must admit one answer of a source of document_bytes, the largest a write
+  // brings (the root's HttpApiOptions::body_limit), and its frame (kAnswerFrame), or the API is not made.
+  std::uint64_t answer_bytes_caller = std::uint64_t{128} << 20;
+  std::uint64_t answer_bytes_index = std::uint64_t{256} << 20;
+  std::uint64_t answer_bytes_node = std::uint64_t{512} << 20;
+  std::uint64_t document_bytes = std::uint64_t{100} << 20;
 };
+
+// The bytes an _mget's answer holds for one document beside its source: its fields, and its index and id at their longest.
+inline constexpr std::uint64_t kAnswerFrame = 256 + index::kMaxIndexName + schema::kMaxDocumentId;
 
 // The version fintand answers as: the Elasticsearch API it serves.
 inline constexpr std::string_view kEsVersion = "8.15.0";
@@ -107,7 +121,14 @@ class Api {
         _new_id(std::move(new_id)),
         _later(std::move(later)),
         _wall(wall),
-        _options(std::move(options)) {}
+        _options(std::move(options)) {
+    const auto one = _options.document_bytes + kAnswerFrame;
+    for (const auto& [name, bound] : {std::pair<const char*, std::uint64_t>{"answer_bytes_caller", _options.answer_bytes_caller},
+                                      {"answer_bytes_index", _options.answer_bytes_index},
+                                      {"answer_bytes_node", _options.answer_bytes_node}})
+      if (bound < one)
+        throw std::invalid_argument(std::string(name) + " is " + std::to_string(bound) + " bytes, less than one document's answer, " + std::to_string(one));
+  }
 
   // Answers the request through `respond`, now or at a later tick.
   void handle(const ApiRequest& request, Respond respond);
@@ -180,6 +201,12 @@ class Api {
   // An _mget under way.
   struct Mget;
 
+  // The bytes of _mget answers being built, by caller (its subject) and by index, and over the node.
+  struct Held {
+    std::map<std::string, std::uint64_t, std::less<>> callers, indexes;
+    std::uint64_t node = 0;
+  };
+
   // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
   struct Seen {
     std::string name;
@@ -220,6 +247,10 @@ class Api {
   void mget(const ApiRequest& request, const std::string& default_index, const Respond& respond);
   // Reads one turn of its documents, and leaves the rest for later, or answers.
   void go_on(const std::shared_ptr<Mget>& run);
+  // Holds `bytes` more of the run's answer, on `index`; false, holding nothing more, when that would pass a bound.
+  bool hold(Mget& run, const std::string& index, std::uint64_t bytes);
+  // Lets go of all the run holds.
+  void let_go(Mget& run);
   // The other node this request's part on `index` is for; none when it is done here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
   // Sends the request to the index's owner, to be answered from there; false when it is done here.
@@ -285,6 +316,7 @@ class Api {
   std::vector<Wait> _waits;
   std::vector<HealthWait> _health_waits;
   std::map<std::string, std::uint64_t, std::less<>> _last;  // each index's greatest _seq_no written here
+  Held _held;
 };
 
 }  // namespace fintan::server

@@ -270,7 +270,11 @@ int main(int argc, char** argv) {
                                                       return server::access_of(principal, roles->granted(), settings.authentication->administrators);
                                                     }});
     }
-    http_api = std::make_unique<server::HttpApi>(*api, std::move(authentication), [&](std::function<void()> job) { worker.post(std::move(job)); });
+    // A body brings at most the largest source the API's bounds on answers admit.
+    server::HttpApiOptions http_api_options;
+    http_api_options.body_limit = api_options.document_bytes;
+    http_api =
+        std::make_unique<server::HttpApi>(*api, std::move(authentication), [&](std::function<void()> job) { worker.post(std::move(job)); }, http_api_options);
     dannan::http::Router router;
     http_api->add_routes(router);
     dannan::http::ServerOptions http_options;

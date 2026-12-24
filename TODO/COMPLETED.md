@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2026-12-24: a search's answer bounded in bytes
+
+- A search's page, and every page of an `_msearch`, is held as it is built, per caller, per
+  index and over the node, on a budget of its own (Tom: "Separate search bounds"): ApiOptions
+  `search_answer_bytes_caller`, `_index`, `_node` (128, 256, 512 MiB), settings
+  `search.answer_bytes.*`. A hit costs `kAnswerFrame` plus its stored source when the source is
+  asked, plus its highlight as serialised. Past a bound the search is 429
+  `circuit_breaking_exception` and its bytes let go; an `_msearch` holds its pages until it is
+  answered and is refused whole (Tom: "Refuse the whole _msearch"). The Api and the settings
+  refuse a search bound below one answer of a source of document_bytes.
+- Gate: 427 of 427 on corvus-mars (2 disabled; cold build, FINTAN_BUILD_AUTH_LUGH=ON), 4 new
+  and one extended; red first: 4 of 37 named tests failed (pages answered 200, the settings
+  flag unknown). The first green runs found two compile errors (Msearch defined after its use;
+  `json::serialize` for `json::to_bytes`) and a mixed build from restored mtimes.
+- Not run: the interop gate, TSan, Valgrind.
+
 ## 2026-12-24: the answer bounds and the body limit are settings
 
 - `http.body_limit` (1024 to 2147483647, default 100 MiB) sets ApiOptions::document_bytes and,

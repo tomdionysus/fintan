@@ -11,7 +11,8 @@ request in `fintan/query/search.h`). The design is `TODO/2026-12-14-design.md`;
 `CONTRIBUTING.md` holds the rules; `LLMS.yaml` maps the project (re-run the checker,
 `build/llms-venv`, after changing it). Dev loop: `build/dev.sh` (incremental Release build
 and tests, `-j2`, nice 19) copied to `/root/fintan-work/dev.sh` on a claimed machine, the
-tree rsynced to `src/`; touch a file rsync restored to an older time, or Ninja skips it.
+tree rsynced to `src/`; touch every changed file after each rsync (it restores old times,
+and objects a failed build left unbuilt then look clean: two layouts linked, a segfault).
 Steps 1 to 10 of the order of work are done (COMPLETED): the library and its measurements,
 `fintand`'s document store, change log and root, and the index, document and search APIs
 over HTTP or TLS.
@@ -44,8 +45,9 @@ Next, in order, each part red then green:
            pair, then the drafts to LDC and Tom before code; commit and push only on Tom's own
            word; no release without his yes. `git stash` holds the superseded in-memory view.
            The `_mget` byte bound and its settings are done (COMPLETED, 2026-12-24).
-           Then: whether a search's page of
-           large sources has the same fault. Then `_pit`, the scroll and `_delete_by_query`
+           The search byte bound is done, uncommitted, awaiting Tom's word to commit
+           (COMPLETED, 2026-12-24). Next: the keyword bound (Decisions, LDC's ruling).
+           Then `_pit`, the scroll and `_delete_by_query`
            per 9.5, after Tom rules on it.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
@@ -95,8 +97,11 @@ Who waits on Fintan:
   3. Distance: no geo field, filter or sort. A design change: a draft, as 2.
   4. Caps to state with their layer, or lift: the result window 10,000 (from + size only;
      search_after pages without bound), buckets 65,536, an id 256 bytes, 1,000 fields, and
-     the rest of the `kMax` constants. A keyword over 255 bytes refuses the whole document
-     (schema/document.cpp:32; a text word past it only drops its term).
+     the rest of the `kMax` constants. In the library a keyword over 255 bytes refuses the
+     whole document (schema/document.cpp:32); fintand's mapping drops it silently first
+     (server/mapping.cpp:404), a wrong answer from 256 to 32,766 bytes. Keyword draft accepted by
+     LDC 2026-12-24, with his ruling to split long text words (see Decisions); next after
+     the search byte bound.
   Proposed to them for drafts, each to LDC then Tom before code: keyword values to 32,766
   bytes with a per-field ignore_above (0.2.0, a format change); Match with operator `and`
   over several fields (0.2.0); a held writer pulling at a bounded interval untold, so a
@@ -114,6 +119,18 @@ Who waits on Fintan:
   contract is design 6; the mail host's space is `ang.fintan`, and it supplies its own
   fenced writer and its lease value: holder, epoch, claim time (design 4).
 
+Tom's standing order on stored data (LDC, 2026-12-24): any number of nodes, nodes come and go,
+each adds copies and capacity, no node and no permanent role special. Paper audit sent to LDC
+the same day, no code changed, LDC sequences the fixes with Tom. A whole copy on every node is
+right for small data every node reads (Tom, via LDC): the catalogue and manifests stand. Two
+gaps: (a) the document log (a register per document version) grows with
+the corpus, so it waits on placement with transfer (Dannan 0.17.0); (b) one owner lease per
+index caps an index's write rate, so leases per shard (nothing upstream; Admission, Dannan
+0.15.0, is for agreement slots and not needed); held for LDC's sequence. Search groups need
+nothing: they are worked out afresh on each search by rendezvous over the active nodes
+(server/scatter.cpp), so a join or a leave moves only its share of shards.
+Design 9.5's views must not land in an all-nodes space.
+
 Owed to siblings (their trees, not edited from here):
 - Dannan's `LLMS.yaml` lists the Tir stack's projects; Fintan should join that list
   when Dannan's session next touches it.
@@ -130,6 +147,29 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-24, LDC (by Tom's capability-parity rule): keyword values to Elasticsearch's 32,766
+  bytes, refused past it with 400 document_parsing_exception in the library and fintand alike,
+  never dropped silently; a text word past max_token_length (255 characters by default,
+  settable per analyser) is split into pieces on code point boundaries, as the standard
+  tokenizer does, so a text term reaches about 1,020 bytes; the segment reader names the term
+  bound in its error; a format step. Tests he named: a 256-character dynamic .keyword found by
+  term, terms aggregation and sort; 32,767 bytes refused by both; ignore_above in code points
+  with multi-byte text; new segments refused by the old reader and old ones read by the new;
+  a long word found by its pieces. Code after the search byte bound.
+  Then his acceptance of three defaults: (1) format 2 only for a segment holding a term over
+  255 bytes; the upgrade notes say that mid-upgrade an old node refuses only those, with its
+  reason, and a query needing one fails there rather than skipping it (tested: no old node
+  gives a short answer); (2) max_token_length counts UTF-16 units, as Lucene does, and cuts
+  only between code points, so the pieces match Elasticsearch's; (3) one term bound of 32,766
+  bytes for text and keyword, with a worst-case fold test; max_token_length validated 1 to
+  1,048,576 as Elasticsearch accepts, and a folded piece past 32,766 bytes refuses the
+  document with the immense-term error, never truncated. Exposing max_token_length in
+  fintand (custom analysis settings) is a later item of its own.
+- 2026-12-24, Tom: a search's page and an _msearch's pages get byte bounds of their own
+  (search.answer_bytes.*), not the _mget's; an _msearch past a bound is refused whole (his
+  answers: "Separate search bounds", "Refuse the whole _msearch (Recommended)"). A hit whose
+  highlight alone passes a bound is always refused, 429: visible, never a hang.
 
 - **The answer bounds are settings** (Tom, 2026-12-24, by question): read from fintand's
   configuration, not only ApiOptions defaults; the defaults stay 128/256/512 MiB. Reason:

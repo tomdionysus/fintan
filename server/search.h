@@ -123,6 +123,9 @@ struct ReplyOptions {
   bool index_in_sort = false;         // a hit's "sort" ends with its index and id, not its id alone: parse_search's `member`
   bool typed_keys = false;            // each aggregation named "{type}#{name}", as the Java client asks
   bool total_as_int = false;          // hits.total a bare number (rest_total_hits_as_int)
+  // Called for each hit given, with its index and the bytes of its source, as stored, and of its highlight: may throw,
+  // and the reply is not made. None holds nothing.
+  std::function<void(const std::string& index, std::uint64_t bytes)> hold = {};
 };
 
 // "_shards": how many shards there are, how many answered, and the failures, when there are any.

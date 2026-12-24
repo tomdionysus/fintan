@@ -161,7 +161,9 @@ interfaces:
       bounded in bytes per caller, per index and over the node, past which it is
       refused whole, 429 circuit_breaking_exception (the settings
       mget.answer_bytes.caller, .index and .node, each admitting one answer of
-      a source of http.body_limit). _cluster/health, with its waits,
+      a source of http.body_limit); a search's page and an _msearch's pages
+      the same under a budget of their own (search.answer_bytes.*), the whole
+      _msearch refused past it. _cluster/health, with its waits,
       and _cat (aliases, always empty, count, health, indices, nodes and
       shards), as text or JSON, tell a caller of the indexes it may see. Other
       highlighters are planned.

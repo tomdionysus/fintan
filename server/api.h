@@ -62,7 +62,10 @@
 // _search, _count and _msearch take a list of indexes, patterns, -name after a pattern to leave one out, _all, or no
 // index for every one. A pattern finds the indexes the caller may read, and no others are told of; an index named
 // outright is checked by itself. Each index reads the body under its own mapping, and an index that refuses it fails the
-// whole search. The answers are merged by server/merge.h.
+// whole search. The answers are merged by server/merge.h. A page is bounded in bytes by a budget of its own, as an
+// _mget's answers are (search_answer_bytes_*): each hit at its frame, its source as stored and its highlight as given.
+// A search whose page would pass a bound is refused whole, 429 circuit_breaking_exception; an _msearch's pages are held
+// until it is answered, and one that would pass a bound refuses the whole _msearch.
 //
 // A large index's shards are searched over the cluster's nodes (server/scatter.h), so a search may be answered after
 // handle() returns. A request's indexes are all asked at once, and an _msearch's searches one after another. Shards that
@@ -90,6 +93,11 @@ struct ApiOptions {
   std::uint64_t answer_bytes_caller = std::uint64_t{128} << 20;
   std::uint64_t answer_bytes_index = std::uint64_t{256} << 20;
   std::uint64_t answer_bytes_node = std::uint64_t{512} << 20;
+  // The same for search answers, _search's page and every page of an _msearch, a budget of their own: a search or an
+  // _msearch that would pass any is refused whole.
+  std::uint64_t search_answer_bytes_caller = std::uint64_t{128} << 20;
+  std::uint64_t search_answer_bytes_index = std::uint64_t{256} << 20;
+  std::uint64_t search_answer_bytes_node = std::uint64_t{512} << 20;
   std::uint64_t document_bytes = std::uint64_t{100} << 20;
 };
 
@@ -125,7 +133,10 @@ class Api {
     const auto one = _options.document_bytes + kAnswerFrame;
     for (const auto& [name, bound] : {std::pair<const char*, std::uint64_t>{"answer_bytes_caller", _options.answer_bytes_caller},
                                       {"answer_bytes_index", _options.answer_bytes_index},
-                                      {"answer_bytes_node", _options.answer_bytes_node}})
+                                      {"answer_bytes_node", _options.answer_bytes_node},
+                                      {"search_answer_bytes_caller", _options.search_answer_bytes_caller},
+                                      {"search_answer_bytes_index", _options.search_answer_bytes_index},
+                                      {"search_answer_bytes_node", _options.search_answer_bytes_node}})
       if (bound < one)
         throw std::invalid_argument(std::string(name) + " is " + std::to_string(bound) + " bytes, less than one document's answer, " + std::to_string(one));
   }
@@ -201,10 +212,15 @@ class Api {
   // An _mget under way.
   struct Mget;
 
-  // The bytes of _mget answers being built, by caller (its subject) and by index, and over the node.
+  // The bytes of answers being built, by caller (its subject) and by index, and over the node.
   struct Held {
     std::map<std::string, std::uint64_t, std::less<>> callers, indexes;
     std::uint64_t node = 0;
+  };
+
+  // A budget's bounds, ApiOptions' answer_bytes_* or search_answer_bytes_*.
+  struct Bounds {
+    std::uint64_t caller = 0, index = 0, node = 0;
   };
 
   // An index as its status was read; none when its store did not answer or what is kept is not of its format: red.
@@ -247,10 +263,11 @@ class Api {
   void mget(const ApiRequest& request, const std::string& default_index, const Respond& respond);
   // Reads one turn of its documents, and leaves the rest for later, or answers.
   void go_on(const std::shared_ptr<Mget>& run);
-  // Holds `bytes` more of the run's answer, on `index`; false, holding nothing more, when that would pass a bound.
-  bool hold(Mget& run, const std::string& index, std::uint64_t bytes);
-  // Lets go of all the run holds.
-  void let_go(Mget& run);
+  // Holds `bytes` more of a request's answer, `own`, on `index`, in the budget `all` under `bounds`; false, holding nothing
+  // more, when that would pass a bound.
+  static bool hold(Held& all, Held& own, const Bounds& bounds, const std::string& caller, const std::string& index, std::uint64_t bytes);
+  // Lets go of all a request holds, `own`, in `all`.
+  static void let_go(Held& all, Held& own);
   // The other node this request's part on `index` is for; none when it is done here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
   // Sends the request to the index's owner, to be answered from there; false when it is done here.
@@ -272,8 +289,10 @@ class Api {
   bool cat_request(const ApiRequest& request, const Respond& respond);
   std::vector<std::vector<CatCell>> cat_rows(const ApiRequest& request, std::string_view kind, std::string_view names);
   // One search or count over the target's indexes, answered through `respond`, errors found while searching included.
-  // Throws, as handle() catches and before anything is asked, for what the names, the access or the body refuse.
-  void search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond);
+  // Throws, as handle() catches and before anything is asked, for what the names, the access or the body refuse. Its page
+  // is held in the search budget until it is answered, or, within an _msearch `in`, until the _msearch is.
+  void search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond,
+              const std::shared_ptr<Msearch>& in = {});
   void count(const Access& access, const Target& target, const json::value& body, const Respond& respond);
   // Searches every index at once, then answers with what `reply` makes of it, or throws.
   void ask(std::vector<Question> questions, std::function<ApiReply(Answers)> reply, const Respond& respond);
@@ -316,7 +335,8 @@ class Api {
   std::vector<Wait> _waits;
   std::vector<HealthWait> _health_waits;
   std::map<std::string, std::uint64_t, std::less<>> _last;  // each index's greatest _seq_no written here
-  Held _held;
+  Held _held;                                               // _mget answers being built
+  Held _searches_held;                                      // search pages being built, and _msearch pages until their _msearch is answered
 };
 
 }  // namespace fintan::server

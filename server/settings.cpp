@@ -84,6 +84,9 @@ void add_settings(config::Reader& reader) {
            setting("mget.answer_bytes.caller", Kind::value, "the bytes of _mget answers being built held per caller; default 134217728"),
            setting("mget.answer_bytes.index", Kind::value, "the bytes of _mget answers being built held per index; default 268435456"),
            setting("mget.answer_bytes.node", Kind::value, "the bytes of _mget answers being built held over the node; default 536870912"),
+           setting("search.answer_bytes.caller", Kind::value, "the bytes of search answers being built held per caller; default 134217728"),
+           setting("search.answer_bytes.index", Kind::value, "the bytes of search answers being built held per index; default 268435456"),
+           setting("search.answer_bytes.node", Kind::value, "the bytes of search answers being built held over the node; default 536870912"),
            setting("auth.plugin.path", Kind::value, "the authenticator plugin's shared library, an absolute path"),
            setting("auth.plugin.settings", Kind::node, "the authenticator plugin's own settings, a map"),
            setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
@@ -118,10 +121,13 @@ ServerSettings server_settings(const config::Settings& settings) {
   const auto one = out.api.document_bytes + kAnswerFrame;
   for (auto [key, bound] : {std::pair<const char*, std::uint64_t*>{"mget.answer_bytes.caller", &out.api.answer_bytes_caller},
                             {"mget.answer_bytes.index", &out.api.answer_bytes_index},
-                            {"mget.answer_bytes.node", &out.api.answer_bytes_node}}) {
+                            {"mget.answer_bytes.node", &out.api.answer_bytes_node},
+                            {"search.answer_bytes.caller", &out.api.search_answer_bytes_caller},
+                            {"search.answer_bytes.index", &out.api.search_answer_bytes_index},
+                            {"search.answer_bytes.node", &out.api.search_answer_bytes_node}}) {
     if (const auto given = settings.number(key, 1, std::numeric_limits<std::int64_t>::max())) *bound = static_cast<std::uint64_t>(*given);
     if (*bound < one)
-      throw config::ConfigError(std::string(key) + " is " + std::to_string(*bound) + " bytes, less than one _mget answer of a source of http.body_limit, " +
+      throw config::ConfigError(std::string(key) + " is " + std::to_string(*bound) + " bytes, less than one answer of a source of http.body_limit, " +
                                 std::to_string(one));
   }
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);

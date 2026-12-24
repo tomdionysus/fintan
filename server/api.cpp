@@ -786,7 +786,7 @@ void Api::go_on(const std::shared_ptr<Mget>& run) {
       const auto stored = _documents.get(index, id);
       // Its answer at most: the source filtered is no longer than the source.
       const auto bytes = kAnswerFrame + (stored && source.enabled ? stored->source.size() : 0);
-      if (!hold(*run, index, bytes)) {
+      if (!hold(_held, held, {_options.answer_bytes_caller, _options.answer_bytes_index, _options.answer_bytes_node}, access.subject(), index, bytes)) {
         over = true;
         continue;
       }
@@ -797,7 +797,7 @@ void Api::go_on(const std::shared_ptr<Mget>& run) {
     }
   }
   if (over) {
-    let_go(*run);
+    let_go(_held, held);
     respond(failure_reply({Status::too_many_requests, "circuit_breaking_exception",
                            "[in_flight_requests] Data too large: the _mget's answer would pass a bound of answer_bytes_caller, answer_bytes_index or "
                            "answer_bytes_node"}));
@@ -807,20 +807,17 @@ void Api::go_on(const std::shared_ptr<Mget>& run) {
     _later([this, run] { go_on(run); });
     return;
   }
-  let_go(*run);
+  let_go(_held, held);
   respond(answer(Status::ok, json::object{{"docs", std::move(found)}}));
 }
 
-bool Api::hold(Mget& run, const std::string& index, std::uint64_t bytes) {
-  const auto& caller = run.access.subject();
+bool Api::hold(Held& all, Held& own, const Bounds& bounds, const std::string& caller, const std::string& index, std::uint64_t bytes) {
   const auto at = [](const std::map<std::string, std::uint64_t, std::less<>>& held, std::string_view key) {
     const auto found = held.find(key);
     return found == held.end() ? std::uint64_t{0} : found->second;
   };
-  if (at(_held.callers, caller) + bytes > _options.answer_bytes_caller || at(_held.indexes, index) + bytes > _options.answer_bytes_index ||
-      _held.node + bytes > _options.answer_bytes_node)
-    return false;
-  for (auto* held : {&_held, &run.held}) {
+  if (at(all.callers, caller) + bytes > bounds.caller || at(all.indexes, index) + bytes > bounds.index || all.node + bytes > bounds.node) return false;
+  for (auto* held : {&all, &own}) {
     held->callers[caller] += bytes;
     held->indexes[index] += bytes;
     held->node += bytes;
@@ -828,17 +825,17 @@ bool Api::hold(Mget& run, const std::string& index, std::uint64_t bytes) {
   return true;
 }
 
-void Api::let_go(Mget& run) {
+void Api::let_go(Held& all, Held& own) {
   const auto take = [](std::map<std::string, std::uint64_t, std::less<>>& from, const std::map<std::string, std::uint64_t, std::less<>>& held) {
     for (const auto& [key, bytes] : held) {
       const auto found = from.find(key);
       if ((found->second -= bytes) == 0) from.erase(found);
     }
   };
-  take(_held.callers, run.held.callers);
-  take(_held.indexes, run.held.indexes);
-  _held.node -= run.held.node;
-  run.held = {};
+  take(all.callers, own.callers);
+  take(all.indexes, own.indexes);
+  all.node -= own.node;
+  own = {};
 }
 
 void Api::delete_document(const ApiRequest& request, const Respond& respond, const std::string& id) {
@@ -1767,7 +1764,22 @@ void Api::ask(std::vector<Question> questions, std::function<ApiReply(Answers)> 
   }
 }
 
-void Api::search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond) {
+struct Api::Msearch {
+  Access access;
+  Target target;  // a search's own header is read over it
+  SearchOptions options;
+  std::string body;
+  std::vector<std::string_view> lines;  // of `body`
+  std::size_t at = 0;                   // the next search's header
+  bool going = false;                   // go_on is running, and takes the next search itself
+  json::array responses;
+  Respond respond;
+  Held held;          // its pages, held until it is answered
+  bool over = false;  // a page passed a bound: it is refused whole
+};
+
+void Api::search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond,
+                 const std::shared_ptr<Msearch>& in) {
   const auto one = target.one();
   std::vector<SearchedIndex> parts;
   for (auto& index : resolve(access, target)) {
@@ -1789,19 +1801,39 @@ void Api::search(const Access& access, const Target& target, const json::value& 
     }
   ask(
       std::move(questions),
-      [this, one, from, size, options, parts = std::move(parts)](Answers got) mutable {
+      [this, one, from, size, options, in, caller = access.subject(), parts = std::move(parts)](Answers got) mutable {
         if (!options.partial && !got.failures.empty())
           throw Refusal(Status::service_unavailable, "search_phase_execution_exception",
                         "Partial shards failure: " + std::to_string(got.failures.size()) + " of " + std::to_string(got.shards) + " shards did not answer");
         for (std::size_t at = 0; at < got.results.size(); ++at) parts[at].results = std::move(got.results[at]);
-        return answer(Status::ok, search_reply(
-                                      parts, merge_results(parts, from, size),
-                                      [&](std::string_view index, std::string_view id) { return _documents.get(index, id); }, _highlighters,
-                                      ReplyOptions{.shards = got.shards,
-                                                   .failures = std::move(got.failures),
-                                                   .index_in_sort = !one,
-                                                   .typed_keys = options.typed_keys,
-                                                   .total_as_int = options.total_as_int}));
+        // The page is held as it is built: by itself until it is answered, or as its _msearch's until that is.
+        Held mine;
+        auto& held = in ? in->held : mine;
+        const auto hold_hit = [&](const std::string& index, std::uint64_t bytes) {
+          if (hold(_searches_held, held, {_options.search_answer_bytes_caller, _options.search_answer_bytes_index, _options.search_answer_bytes_node}, caller,
+                   index, kAnswerFrame + bytes))
+            return;
+          if (in) in->over = true;
+          throw Refusal(
+              Status::too_many_requests, "circuit_breaking_exception",
+              "[in_flight_requests] Data too large: the search's answer would pass a bound of search_answer_bytes_caller, search_answer_bytes_index or "
+              "search_answer_bytes_node");
+        };
+        try {
+          auto reply = search_reply(
+              parts, merge_results(parts, from, size), [&](std::string_view index, std::string_view id) { return _documents.get(index, id); }, _highlighters,
+              ReplyOptions{.shards = got.shards,
+                           .failures = std::move(got.failures),
+                           .index_in_sort = !one,
+                           .typed_keys = options.typed_keys,
+                           .total_as_int = options.total_as_int,
+                           .hold = hold_hit});
+          let_go(_searches_held, mine);
+          return answer(Status::ok, std::move(reply));
+        } catch (...) {
+          let_go(_searches_held, mine);
+          throw;
+        }
       },
       respond);
 }
@@ -1832,18 +1864,6 @@ void Api::count(const Access& access, const Target& target, const json::value& b
       respond);
 }
 
-struct Api::Msearch {
-  Access access;
-  Target target;  // a search's own header is read over it
-  SearchOptions options;
-  std::string body;
-  std::vector<std::string_view> lines;  // of `body`
-  std::size_t at = 0;                   // the next search's header
-  bool going = false;                   // go_on is running, and takes the next search itself
-  json::array responses;
-  Respond respond;
-};
-
 void Api::msearch(const ApiRequest& request, const Target& default_target, const Respond& respond) {
   allow(request, {"typed_keys", "rest_total_hits_as_int", "max_concurrent_searches", "max_concurrent_shard_requests", "search_type", "ccs_minimize_roundtrips",
                   "ignore_unavailable", "allow_no_indices", "expand_wildcards"});
@@ -1872,7 +1892,7 @@ void Api::go_on(const std::shared_ptr<Msearch>& run) {
     if (!run->going) go_on(run);
   };
   run->going = true;
-  while (run->at < run->lines.size()) {
+  while (run->at < run->lines.size() && !run->over) {
     const auto head = run->lines[run->at], body = run->lines[run->at + 1];
     run->at += 2;
     try {
@@ -1893,7 +1913,7 @@ void Api::go_on(const std::shared_ptr<Msearch>& run) {
           }
         }
       }
-      search(run->access, target, blank(body) ? json::value() : parse_body(body), run->options, take);
+      search(run->access, target, blank(body) ? json::value() : parse_body(body), run->options, take, run);
     } catch (const std::exception&) {
       take(failure_reply(classify()));
     }
@@ -1901,6 +1921,13 @@ void Api::go_on(const std::shared_ptr<Msearch>& run) {
       run->going = false;  // `take` goes on once it is answered
       return;
     }
+  }
+  let_go(_searches_held, run->held);
+  if (run->over) {
+    run->respond(failure_reply({Status::too_many_requests, "circuit_breaking_exception",
+                                "[in_flight_requests] Data too large: the _msearch's answer would pass a bound of search_answer_bytes_caller, "
+                                "search_answer_bytes_index or search_answer_bytes_node"}));
+    return;
   }
   run->respond(answer(Status::ok, json::object{{"took", 0}, {"responses", std::move(run->responses)}}));
 }

@@ -118,6 +118,25 @@ TEST(ServerSettings, TheBodyAndAnMgetsAnswersAreBoundedAsGiven) {
   EXPECT_THROW((void)server_settings(read(with({"--mget-answer-bytes-node", "1000"}))), config::ConfigError);
 }
 
+TEST(ServerSettings, ASearchsAnswersAreBoundedAsGiven) {
+  const auto defaults = server_settings(read(with({}))).api;
+  EXPECT_EQ(defaults.search_answer_bytes_caller, std::uint64_t{128} << 20);
+  EXPECT_EQ(defaults.search_answer_bytes_index, std::uint64_t{256} << 20);
+  EXPECT_EQ(defaults.search_answer_bytes_node, std::uint64_t{512} << 20);
+  const auto given =
+      server_settings(
+          read(with({"--search-answer-bytes-caller", "200000000", "--search-answer-bytes-index", "300000000", "--search-answer-bytes-node", "400000000"})))
+          .api;
+  EXPECT_EQ(given.search_answer_bytes_caller, 200000000u);
+  EXPECT_EQ(given.search_answer_bytes_index, 300000000u);
+  EXPECT_EQ(given.search_answer_bytes_node, 400000000u);
+  const auto one = 10000 + kAnswerFrame;
+  for (const auto* flag : {"--search-answer-bytes-caller", "--search-answer-bytes-index", "--search-answer-bytes-node"}) {
+    EXPECT_THROW((void)server_settings(read(with({"--http-body-limit", "10000", flag, std::to_string(one - 1)}))), config::ConfigError) << flag;
+    EXPECT_NO_THROW((void)server_settings(read(with({"--http-body-limit", "10000", flag, std::to_string(one)})))) << flag;
+  }
+}
+
 TEST(ServerSettings, AnIndexIsScatteredFromAMillionDocumentsOrAsGiven) {
   EXPECT_EQ(server_settings(read(with({}))).scatter.documents, 1000000u);
   EXPECT_EQ(server_settings(read(with({"--search-scatter-documents", "5000"}))).scatter.documents, 5000u);

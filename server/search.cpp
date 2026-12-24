@@ -2055,9 +2055,14 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
     }
     entry["_score"] = scored ? json::value(hit.score) : json::value(nullptr);
     if (scored) best = std::max(best.value_or(hit.score), hit.score);
+    std::uint64_t bytes = search.source.enabled ? stored->source.size() : 0;  // filtered, no longer
     if (search.source.enabled || !highlights.empty()) {
       if (auto source = json::parse(stored->source); source && source->is_object()) {
-        if (auto highlight = highlight_json(*source, highlights, highlighters); !highlight.empty()) entry["highlight"] = std::move(highlight);
+        if (auto highlight = highlight_json(*source, highlights, highlighters); !highlight.empty()) {
+          json::value shown(std::move(highlight));
+          bytes += json::to_bytes(shown).size();
+          entry["highlight"] = std::move(shown);
+        }
         if (search.source.enabled) entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
       }
     }
@@ -2068,6 +2073,7 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
       sort.push_back(json::value(hit.id));
       entry["sort"] = std::move(sort);
     }
+    if (options.hold) options.hold(index, bytes);
     hits.push_back(std::move(entry));
   }
   json::object out{{"took", 0},

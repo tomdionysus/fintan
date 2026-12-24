@@ -22,6 +22,9 @@
 //   mget.answer_bytes.caller, mget.answer_bytes.index, mget.answer_bytes.node: the bytes of _mget answers being built
 //     held per caller, per index and over the node, past which an _mget is refused whole, 429 (server/api.h); defaults
 //     128, 256 and 512 MiB. Each must admit one answer of a source of http.body_limit (kAnswerFrame more).
+//   search.answer_bytes.caller, search.answer_bytes.index, search.answer_bytes.node: the same for search answers, a
+//     budget of their own: a _search's page, and an _msearch's pages until it is answered, past which the _search or
+//     the whole _msearch is refused, 429; defaults and the least the same.
 //   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
 //     any). An address that is not loopback needs both an authenticator (auth.plugin.path) and TLS, as callers'
 //     passwords and tokens cross it.

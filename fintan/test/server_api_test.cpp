@@ -393,6 +393,97 @@ TEST(ServerApi, AnAnswersBoundMustAdmitTheLargestDocument) {
   EXPECT_NO_THROW(
       Node(documents, space, "a",
            ApiOptions{.cluster_uuid = "", .answer_bytes_caller = one, .answer_bytes_index = one, .answer_bytes_node = one, .document_bytes = 1000}));
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .search_answer_bytes_caller = one - 1, .document_bytes = 1000}),
+               std::invalid_argument);
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .search_answer_bytes_index = one - 1, .document_bytes = 1000}),
+               std::invalid_argument);
+  EXPECT_THROW(Node(documents, space, "a", ApiOptions{.cluster_uuid = "", .search_answer_bytes_node = one - 1, .document_bytes = 1000}), std::invalid_argument);
+  EXPECT_NO_THROW(Node(documents, space, "a",
+                       ApiOptions{.cluster_uuid = "",
+                                  .answer_bytes_caller = one,
+                                  .answer_bytes_index = one,
+                                  .answer_bytes_node = one,
+                                  .search_answer_bytes_caller = one,
+                                  .search_answer_bytes_index = one,
+                                  .search_answer_bytes_node = one,
+                                  .document_bytes = 1000}));
+}
+
+// Three documents in "mail", each a source of 1009 bytes: 250 words "fox", searchable.
+void three_large(Node& a) {
+  ASSERT_TRUE(call(a.api, Verb::put, "/mail", R"({"mappings": {"properties": {"t": {"type": "text"}}}})"));
+  std::string words;
+  for (int at = 0; at < 250; ++at) words += at == 0 ? "fox" : " fox";
+  std::string bulk;
+  for (const auto* id : {"1", "2", "3"}) bulk += std::string("{\"index\": {\"_id\": \"") + id + "\"}}\n{\"t\": \"" + words + "\"}\n";
+  EXPECT_FALSE(call(a.api, Verb::post, "/mail/_bulk?refresh=wait_for", bulk));
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+}
+
+TEST(ServerApi, ASearchPagePastItsBytesIsRefusedWhole) {
+  // A hit's answer is held at its frame and source, 1776 bytes, or 767 without the source.
+  for (const auto& options : {ApiOptions{.cluster_uuid = "", .search_answer_bytes_caller = 4000, .document_bytes = 1200},
+                              ApiOptions{.cluster_uuid = "", .search_answer_bytes_index = 4000, .document_bytes = 1200},
+                              ApiOptions{.cluster_uuid = "", .search_answer_bytes_node = 4000, .document_bytes = 1200}}) {
+    FakeCluster documents, space;
+    Node a(documents, space, "a", options);
+    three_large(a);
+    const auto refused = call(a.api, Verb::post, "/mail/_search", R"({"query": {"match": {"t": "fox"}}})");
+    ASSERT_TRUE(refused);
+    EXPECT_EQ(refused->status, Status::too_many_requests);
+    EXPECT_EQ(error_type(*refused), "circuit_breaking_exception");
+    // What the refused page held is let go: two hits fit, and three without their sources.
+    const auto two = call(a.api, Verb::post, "/mail/_search?size=2", R"({"query": {"match": {"t": "fox"}}})");
+    ASSERT_TRUE(two);
+    EXPECT_EQ(two->status, Status::ok);
+    EXPECT_EQ(two->body->at("hits").at("hits").as_array().size(), 2u);
+    EXPECT_EQ(call(a.api, Verb::post, "/mail/_search?_source=false", R"({"query": {"match": {"t": "fox"}}})")->status, Status::ok);
+    // A highlight is held as it is given: the whole field, each of its 250 words marked, passes the bound in one hit.
+    EXPECT_EQ(call(a.api, Verb::post, "/mail/_search?size=1&_source=false", R"({"query": {"match": {"t": "fox"}}})")->status, Status::ok);
+    EXPECT_EQ(call(a.api, Verb::post, "/mail/_search?size=1&_source=false",
+                   R"({"query": {"match": {"t": "fox"}}, "highlight": {"fields": {"t": {"number_of_fragments": 0}}}})")
+                  ->status,
+              Status::too_many_requests);
+  }
+}
+
+TEST(ServerApi, AnMsearchsPagesAreHeldTogetherAndRefusedWhole) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .search_answer_bytes_caller = 4000, .document_bytes = 1200});
+  three_large(a);
+  // Each page of two hits fits alone, 3552 bytes; the two together do not.
+  const std::string page = "{\"index\": \"mail\"}\n{\"size\": 2, \"query\": {\"match\": {\"t\": \"fox\"}}}\n";
+  const auto refused = call(a.api, Verb::post, "/_msearch", page + page);
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->status, Status::too_many_requests);
+  EXPECT_EQ(error_type(*refused), "circuit_breaking_exception");
+  const auto served = call(a.api, Verb::post, "/_msearch", page);
+  ASSERT_TRUE(served);
+  EXPECT_EQ(served->status, Status::ok);
+  EXPECT_EQ(number(served->body->at("responses").as_array().at(0), "status"), 200);
+}
+
+TEST(ServerApi, SearchesAndMgetsHaveBudgetsOfTheirOwn) {
+  const auto one = 1200 + server::kAnswerFrame;  // the least either bound may be
+  {
+    FakeCluster documents, space;
+    Node a(documents, space, "a",
+           ApiOptions{.cluster_uuid = "", .answer_bytes_caller = one, .answer_bytes_index = one, .answer_bytes_node = one, .document_bytes = 1200});
+    three_large(a);
+    EXPECT_EQ(call(a.api, Verb::post, "/mail/_search", R"({"query": {"match": {"t": "fox"}}})")->status, Status::ok);
+  }
+  {
+    FakeCluster documents, space;
+    Node a(
+        documents, space, "a",
+        ApiOptions{
+            .cluster_uuid = "", .search_answer_bytes_caller = one, .search_answer_bytes_index = one, .search_answer_bytes_node = one, .document_bytes = 1200});
+    three_large(a);
+    EXPECT_EQ(call(a.api, Verb::post, "/mail/_mget", R"({"ids": ["1", "2", "3"]})")->status, Status::ok);
+  }
 }
 
 TEST(ServerApi, AStrictMappingRefusesAnUnmappedField) {

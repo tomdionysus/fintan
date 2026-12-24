@@ -168,8 +168,12 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
   const Terms& terms = contents.terms;
   const std::size_t count = contents.documents.size();
   ByteWriter out;
+  bool long_format = false;
+  for (const auto& field : fields) long_format |= field.analyser.max_token_length != analysis::kDefaultTokenLength;
+  for (const auto& field_terms : terms)
+    for (const auto& [term, holders] : field_terms) long_format |= term.size() > kFormatOneTermBytes;
   out.raw(kMagic);
-  out.u16(kFormat);
+  out.u16(long_format ? kFormatLong : kFormat);
   out.u32(schema.version());
   std::vector<std::pair<std::size_t, std::size_t>> sections;  // offset, length, in kind order
   const auto section = [&](const ByteWriter& body) {
@@ -182,13 +186,15 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
   for (const auto& field : fields) {
     body.bytes(field.name);
     body.u8(static_cast<std::uint8_t>(field.type));
-    body.u8(static_cast<std::uint8_t>((field.stored ? 1 : 0) | (field.fold_keyword ? 2 : 0) | (field.analyser.fold ? 4 : 0)));
+    const bool token_length = field.analyser.max_token_length != analysis::kDefaultTokenLength;
+    body.u8(static_cast<std::uint8_t>((field.stored ? 1 : 0) | (field.fold_keyword ? 2 : 0) | (field.analyser.fold ? 4 : 0) | (token_length ? 8 : 0)));
     body.u8(static_cast<std::uint8_t>(field.analyser.stemming));
     body.u8(field.analyser.edge_ngrams ? 1 : 0);
     if (field.analyser.edge_ngrams) {
       body.varint(field.analyser.edge_ngrams->min);
       body.varint(field.analyser.edge_ngrams->max);
     }
+    if (token_length) body.varint(field.analyser.max_token_length);
   }
   section(body);
 

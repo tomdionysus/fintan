@@ -3,7 +3,8 @@
 What Fintan keeps in the store, and how each kind of bytes is laid out. The byte layout of
 each format is written beside its code, in the header named, and that is the reference;
 this page is the map. Every format is format 1 and unreleased, so each has changed in place
-while the design settled; once released, a change is a new format number.
+while the design settled; once released, a change is a new format number. The segment also
+has format 2, written only when a segment needs it (below).
 
 ## What lives where
 
@@ -70,8 +71,9 @@ A header (magic, format, the schema version written under), sections, a director
 sections (kind, offset, length), and a footer (the directory's offset, the CRC, and the
 magic again). Seven sections, each present once, in order, tiling the bytes:
 
-1. **fields**: each field's name, type and flags (stored, folded), stemming and edge
-   n-grams, so a segment reads without its schema;
+1. **fields**: each field's name, type and flags (stored, folded, and in format 2 a token
+   length other than 255), stemming, edge n-grams and that token length, so a segment reads
+   without its schema;
 2. **documents**: ids in byte order, prefix-compressed, with their versions; a document's
    number is its place, so number order is id order;
 3. **norms**: per text and keyword field, each document's value count and length (exact
@@ -91,8 +93,17 @@ objects of at most that size, in order, and its manifest entry names them all, s
 register's refs keep every chunk alive. Positions follow the reference index: each value of
 a field starts 100 past the last position of the one before.
 
+Format 1 holds terms of at most 255 bytes and fields of the default token length, and a
+segment within both is written as format 1, byte for byte as before. A segment with a term
+past 255 bytes (to `analysis::kMaxTermBytes`, 32,766) or a field of another token length is
+written as format 2, whose only difference is the term bound and the fields' flag 8 with
+its varint. A reader refuses a term past its format's bound, naming the bound, and any other
+format number as not known; so a node that reads only format 1 refuses only the segments
+that need format 2, and a search needing one fails visibly instead of answering short.
+
 ## The schema
 
 Kept inside the record: the schema version and its fields, each with name, type, stored,
-folding, stemming and edge n-grams, sealed by its own CRC. It shares the magic "FNTS" with
+folding, stemming, edge n-grams and, under flag 16 and only when not 255, a text field's
+token length, sealed by its own CRC. It shares the magic "FNTS" with
 the segment; its bytes never stand alone in the store, so the two are never confused.

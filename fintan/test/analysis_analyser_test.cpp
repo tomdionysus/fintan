@@ -7,11 +7,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "fintan/analysis/analyser.h"
+#include "fintan/unicode/normalize.h"
+#include "fintan/unicode/utf8.h"
 
 // The analyser: words, their positions and byte offsets, folding, stemming and edge n-grams.
 
@@ -114,15 +117,74 @@ TEST(Analyser, EdgeNgramsCountCodePointsAndGramTheStem) {
   EXPECT_EQ(terms(analyse("runs", grams)), (std::vector<std::string>{"run", "ru"}));
 }
 
-TEST(Analyser, AWordPastTheTermBoundGivesNoTermButKeepsItsPosition) {
-  const std::string text = "x " + std::string(fintan::analysis::kMaxTermBytes + 1, 'a') + " y " + std::string(fintan::analysis::kMaxTermBytes, 'b');
-  const auto tokens = analyse(text, {});
-  ASSERT_EQ(tokens.size(), 3u);
-  EXPECT_EQ(tokens[0].position, 0u);
-  EXPECT_EQ(tokens[1].term, "y");
-  EXPECT_EQ(tokens[1].position, 2u);
-  EXPECT_EQ(tokens[2].term.size(), fintan::analysis::kMaxTermBytes);
-  EXPECT_EQ(tokens[2].position, 3u);
+// A word longer than max_token_length is cut into pieces, each a word at its own position, as Elasticsearch's
+// tokenizers cut it.
+TEST(Analyser, AWordPastTheTokenLengthIsCutIntoPieces) {
+  const auto tokens = analyse("x " + std::string(300, 'a') + " y", {});
+  ASSERT_EQ(tokens.size(), 4u);
+  expect_token(tokens[0], "x", 0, 0, 1);
+  expect_token(tokens[1], std::string(255, 'a'), 1, 2, 257);
+  expect_token(tokens[2], std::string(45, 'a'), 2, 257, 302);
+  expect_token(tokens[3], "y", 3, 303, 304);
+}
+
+// The length counts UTF-16 code units, as Lucene's does, and a piece ends only between code points: a word of letters
+// outside the BMP, two units each, is cut after 127 of them.
+TEST(Analyser, PiecesCountUtf16UnitsAndEndBetweenCodePoints) {
+  std::string deseret;  // U+10428, a lowercase letter, 4 bytes of UTF-8 and 2 units of UTF-16
+  for (int i = 0; i < 200; ++i) deseret += "\xF0\x90\x90\xA8";
+  auto tokens = analyse(deseret, {});
+  ASSERT_EQ(tokens.size(), 2u);
+  expect_token(tokens[0], deseret.substr(0, 127 * 4), 0, 0, 127 * 4);
+  expect_token(tokens[1], deseret.substr(127 * 4), 1, 127 * 4, 200 * 4);
+  std::string acute;  // U+00E9, 2 bytes and 1 unit
+  for (int i = 0; i < 300; ++i) acute += "\xC3\xA9";
+  tokens = analyse(acute, {});
+  ASSERT_EQ(tokens.size(), 2u);
+  EXPECT_EQ(tokens[0].term, acute.substr(0, 255 * 2));
+  EXPECT_EQ(tokens[1].term, acute.substr(255 * 2));
+}
+
+TEST(Analyser, TheTokenLengthIsTheAnalysersOwn) {
+  AnalyserOptions five;
+  five.max_token_length = 5;
+  const auto tokens = analyse("abcdefghijk lm", five);
+  EXPECT_EQ(terms(tokens), (std::vector<std::string>{"abcde", "fghij", "k", "lm"}));
+  EXPECT_EQ(tokens[3].position, 3u);
+}
+
+// Folding can lengthen a piece. A piece whose term passes kMaxTermBytes is refused, as Lucene refuses an immense term:
+// never cut short.
+TEST(Analyser, APiecePastTheTermBoundIsAnImmenseTerm) {
+  AnalyserOptions longest;
+  longest.max_token_length = fintan::analysis::kMaxTokenLength;
+  const auto tokens = analyse(std::string(fintan::analysis::kMaxTermBytes, 'a'), longest);
+  ASSERT_EQ(tokens.size(), 1u);
+  EXPECT_EQ(tokens[0].term.size(), fintan::analysis::kMaxTermBytes);
+  EXPECT_THROW(analyse(std::string(fintan::analysis::kMaxTermBytes + 1, 'a'), longest), fintan::analysis::ImmenseTerm);
+  // U+0149 is 2 bytes and folds to 3 (U+02BC, n): 11,000 of them are 22,000 bytes that fold to 33,000.
+  std::string apostrophe_n;
+  for (int i = 0; i < 11000; ++i) apostrophe_n += "\xC5\x89";
+  EXPECT_THROW(analyse(apostrophe_n, longest), fintan::analysis::ImmenseTerm);
+  longest.fold = false;
+  EXPECT_EQ(analyse(apostrophe_n, longest).size(), 1u);
+}
+
+// kMaxBytesPerUnit bounds the bytes a code point's term takes per UTF-16 unit, folded or not, over every code point;
+// so a piece of the default length always fits the term bound, and only a longer one need be checked.
+TEST(Analyser, AFullPieceOfTheDefaultLengthAlwaysFits) {
+  std::size_t most = 0;
+  for (char32_t point = 0; point <= 0x10FFFF; ++point) {
+    if (point >= 0xD800 && point <= 0xDFFF) continue;
+    const std::u32string one(1, point);
+    // The decomposed form bounds what composition gives back.
+    const auto folded = fintan::unicode::encode_utf8(fintan::unicode::nfkd(fintan::unicode::nfkc_casefold(one))).size();
+    const auto kept = fintan::unicode::encode_utf8(fintan::unicode::nfd(one)).size();
+    const std::size_t units = point > 0xFFFF ? 2 : 1;
+    most = std::max(most, (std::max(folded, kept) + units - 1) / units);
+  }
+  EXPECT_EQ(most, fintan::analysis::kMaxBytesPerUnit);
+  EXPECT_LE(fintan::analysis::kDefaultTokenLength * fintan::analysis::kMaxBytesPerUnit, fintan::analysis::kMaxTermBytes);
 }
 
 TEST(Analyser, OptionsNoAnalyserCanHaveAreRefused) {
@@ -135,6 +197,17 @@ TEST(Analyser, OptionsNoAnalyserCanHaveAreRefused) {
   AnalyserOptions widest;
   widest.edge_ngrams = EdgeNgrams{1, fintan::analysis::kMaxEdgeNgram};
   EXPECT_NO_THROW(fintan::analysis::validate(widest));
+  // max_token_length is 1 to 1,048,576, as Elasticsearch takes it.
+  for (const std::size_t length : {std::size_t{0}, fintan::analysis::kMaxTokenLength + 1}) {
+    AnalyserOptions options;
+    options.max_token_length = length;
+    EXPECT_THROW(fintan::analysis::validate(options), std::invalid_argument) << length;
+  }
+  for (const std::size_t length : {std::size_t{1}, fintan::analysis::kMaxTokenLength}) {
+    AnalyserOptions options;
+    options.max_token_length = length;
+    EXPECT_NO_THROW(fintan::analysis::validate(options)) << length;
+  }
 }
 
 TEST(Analyser, AKeywordIsOneTermFoldedOrExact) {

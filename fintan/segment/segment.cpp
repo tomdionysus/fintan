@@ -110,7 +110,9 @@ Segment Segment::open(std::string bytes) {
   if (directory < kHeader || directory > all.size() - kFooter) throw FormatError("segment: its directory is out of place");
 
   ByteReader header(all.substr(4, kHeader - 4));
-  if (const auto format = header.u16(); format != kFormat) throw FormatError("segment: format " + std::to_string(format) + " is not known");
+  const auto format = header.u16();
+  if (format != kFormat && format != kFormatLong) throw FormatError("segment: format " + std::to_string(format) + " is not known");
+  const std::size_t term_bound = format == kFormat ? kFormatOneTermBytes : analysis::kMaxTermBytes;
   out._schema_version = header.u32();
 
   // The sections tile the bytes between the header and the directory, in kind order.
@@ -134,7 +136,8 @@ Segment Segment::open(std::string bytes) {
     schema::Field field;
     field.name = std::string(in.bytes(schema::kMaxFieldName));
     const std::uint8_t type = in.u8(), flags = in.u8(), stemming = in.u8(), ngrams = in.u8();
-    if (type > static_cast<std::uint8_t>(FieldType::kTime) || flags > 7 || stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) || ngrams > 1)
+    if (type > static_cast<std::uint8_t>(FieldType::kTime) || flags > (format == kFormat ? 7 : 15) ||
+        stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) || ngrams > 1)
       throw FormatError("segment: field " + field.name + " is not well formed");
     field.type = static_cast<FieldType>(type);
     field.stored = flags & 1;
@@ -144,6 +147,11 @@ Segment Segment::open(std::string bytes) {
     if (ngrams) {
       const std::size_t min = in.count(analysis::kMaxEdgeNgram), max = in.count(analysis::kMaxEdgeNgram);
       field.analyser.edge_ngrams = analysis::EdgeNgrams{min, max};
+    }
+    if (flags & 8) {
+      field.analyser.max_token_length = in.count(analysis::kMaxTokenLength);
+      if (field.analyser.max_token_length == 0 || field.analyser.max_token_length == analysis::kDefaultTokenLength)
+        throw FormatError("segment: field " + field.name + " is not well formed");
     }
     out._fields.push_back(std::move(field));
   }
@@ -267,7 +275,10 @@ Segment Segment::open(std::string bytes) {
       for (std::size_t i = 0; i < std::min(kBlockTerms, count - ordinal); ++i) {
         const std::size_t shared = entries.count(i == 0 ? 0 : term.size());
         term = term.substr(0, shared) + std::string(entries.bytes(analysis::kMaxTermBytes));
-        if (term.size() > analysis::kMaxTermBytes || (ordinal + i > 0 && !(last < term))) throw FormatError("segment: terms out of order");
+        if (term.size() > term_bound)
+          throw FormatError("segment: a term of " + std::to_string(term.size()) + " bytes is past format " + std::to_string(format) + "'s bound of " +
+                            std::to_string(term_bound) + " bytes");
+        if (ordinal + i > 0 && !(last < term)) throw FormatError("segment: terms out of order");
         if (i == 0) block.first = term;
         const std::size_t frequency = entries.count(documents);
         const std::size_t length = entries.count(postings_end - postings);

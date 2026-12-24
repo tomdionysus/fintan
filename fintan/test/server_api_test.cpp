@@ -785,6 +785,55 @@ TEST(ServerApi, SearchesCountsAndMultiSearchesAnIndex) {
   EXPECT_EQ(error_type(*call(a.api, Verb::post, "/m/_search", R"({"query": {"term": {"title": {"value": "a", "boost": 3}}}})")), "illegal_argument_exception");
 }
 
+// A keyword is kept whole up to Elasticsearch's 32,766 bytes, and a value past that refuses its document as an immense
+// term rather than being dropped unseen; ignore_above counts code points, so the dynamic .keyword holds 256 two-byte
+// characters. A text word past 255 UTF-16 units is cut into pieces and found by them.
+TEST(ServerApi, AKeywordIsKeptWholeToTheTermBound) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 1, .bulk_items = 10, .refresh_wait_ms = 5000});
+  ASSERT_TRUE(call(a.api, Verb::put, "/m", R"({"mappings": {"properties": {"tag": {"type": "keyword"}}}})"));
+  std::string kept, ignored;
+  for (int i = 0; i < 256; ++i) kept += "\xC3\xA9";  // e acute, 512 bytes
+  ignored = kept + "\xC3\xA9";
+  const std::string word(300, 'w');
+  const std::string longest(32766, 'k');
+  const std::string body = "{\"index\": {\"_id\": \"1\"}}\n{\"title\": \"" + kept + "\"}\n" + "{\"index\": {\"_id\": \"2\"}}\n{\"title\": \"" + ignored +
+                           "\"}\n" + "{\"index\": {\"_id\": \"3\"}}\n{\"title\": \"b\", \"tag\": \"" + longest + "\"}\n" +
+                           "{\"index\": {\"_id\": \"4\"}}\n{\"body\": \"x " + word + " y\"}\n";
+  EXPECT_FALSE(call(a.api, Verb::post, "/m/_bulk?refresh=wait_for", body));
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+
+  const auto ids = [&](std::string_view query) {
+    std::vector<std::string> out;
+    const auto found = call(a.api, Verb::post, "/m/_search", std::string(query));
+    EXPECT_TRUE(found && found->body && found->status == Status::ok) << query;
+    if (!found || !found->body || !found->body->as_object().contains("hits")) return out;
+    for (const auto& hit : found->body->at("hits").at("hits").as_array()) out.push_back(text(hit, "_id"));
+    return out;
+  };
+  EXPECT_EQ(ids(R"({"query": {"term": {"title.keyword": ")" + kept + R"("}}})"), (std::vector<std::string>{"1"}));
+  EXPECT_TRUE(ids(R"({"query": {"term": {"title.keyword": ")" + ignored + R"("}}})").empty());  // past ignore_above
+  EXPECT_EQ(ids(R"({"query": {"exists": {"field": "title.keyword"}}, "sort": [{"title.keyword": "asc"}]})"), (std::vector<std::string>{"3", "1"}));
+  EXPECT_EQ(ids(R"({"query": {"term": {"tag": ")" + longest + R"("}}})"), (std::vector<std::string>{"3"}));
+  EXPECT_EQ(ids(R"({"query": {"exists": {"field": "title"}}, "sort": [{"title.keyword": "asc"}]})"), (std::vector<std::string>{"3", "1", "2"}));
+  EXPECT_EQ(ids(R"({"query": {"match": {"body": ")" + word + R"("}}})"), (std::vector<std::string>{"4"}));
+  EXPECT_EQ(ids(R"({"query": {"match": {"body": ")" + std::string(45, 'w') + R"("}}})"), (std::vector<std::string>{"4"}));  // the second piece
+
+  const auto grouped = call(a.api, Verb::post, "/m/_search", R"({"size": 0, "aggs": {"t": {"terms": {"field": "title.keyword"}}}})");
+  ASSERT_TRUE(grouped && grouped->body);
+  EXPECT_EQ(grouped->body->at("aggregations").at("t").at("buckets"), parsed(R"([{"key": "b", "doc_count": 1}, {"key": ")" + kept + R"(", "doc_count": 1}])"));
+
+  const auto immense = call(a.api, Verb::put, "/m/_doc/5", R"({"tag": ")" + longest + R"(k"})");
+  ASSERT_TRUE(immense && immense->body);
+  EXPECT_EQ(immense->status, Status::bad_request);
+  EXPECT_EQ(error_type(*immense), "document_parsing_exception");
+  EXPECT_NE(text(immense->body->at("error"), "reason").find("immense term"), std::string::npos) << text(immense->body->at("error"), "reason");
+  EXPECT_EQ(call(a.api, Verb::get, "/m/_doc/5")->status, Status::not_found);
+}
+
 TEST(ServerApi, EveryRouteAsksWhatItsCallerMayDo) {
   FakeCluster documents, space;
   Node a(documents, space, "a");

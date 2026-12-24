@@ -54,7 +54,12 @@
 
 namespace fintan::segment {
 
+// Format 1 holds terms of at most kFormatOneTermBytes and fields of the default token length; format 2, written only
+// when a segment needs it, holds terms to analysis::kMaxTermBytes and a field's token length. A reader of format 1
+// alone refuses only the segments that need format 2.
 inline constexpr std::uint16_t kFormat = 1;
+inline constexpr std::uint16_t kFormatLong = 2;
+inline constexpr std::size_t kFormatOneTermBytes = 255;
 inline constexpr std::string_view kMagic = "FNTS";
 
 // The sections' kinds, as the directory names them; every one is present, in this order.

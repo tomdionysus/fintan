@@ -23,6 +23,7 @@
 #include "fintan/index/source.h"
 #include "fintan/reference/reference_index.h"
 #include "fintan/segment/encoding.h"
+#include "fintan/segment/segment.h"
 #include "fintan/test/differential.h"
 #include "fintan/test/fake_source.h"
 #include "fintan/test/fake_store.h"
@@ -274,6 +275,55 @@ TEST(Indexes, RefusesARecordNotOfItsFormat) {
   EXPECT_THROW(indexes.search("bad", everything()), fintan::segment::FormatError);
   EXPECT_EQ(indexes.open_readers(), 0u);
   EXPECT_TRUE(indexes.drop("bad"));
+}
+
+// A node that meets a segment it cannot open (one of a later format, mid-upgrade) fails the search whole, with the
+// segment's reason, rather than answering from the segments it can open.
+TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  {
+    Indexes writer(node, node, node, source);
+    ASSERT_TRUE(writer.create("mail", schema()));
+  }
+  write(node, "mail", {"a", "b"}, "c1");
+  write(node, "mail", {"c", "d"}, "c2");
+  std::uint64_t incarnation = 0;
+  {
+    Indexes warm(node, node, node, source);
+    EXPECT_EQ(ids_of(warm.search("mail", everything())).size(), 4u);
+    incarnation = warm.status("mail").value().incarnation;
+  }
+  // The later of the two segments, made format 3 with its checksum made good.
+  std::size_t latest = 0;
+  cluster.rewrite([&](std::string_view id, const std::string& bytes) -> std::optional<std::string> {
+    try {
+      fintan::segment::Segment::open(bytes);
+      latest = std::max(latest, static_cast<std::size_t>(std::stoul(std::string(id.substr(4)))));
+    } catch (const fintan::segment::FormatError&) {
+    }
+    return std::nullopt;
+  });
+  ASSERT_GT(latest, 0u);
+  cluster.rewrite([&](std::string_view id, const std::string& bytes) -> std::optional<std::string> {
+    if (id != "obj-" + std::to_string(latest)) return std::nullopt;
+    std::string out = bytes;
+    out[4] = 3;
+    out[5] = 0;
+    fintan::segment::ByteWriter checksum;
+    checksum.u32(fintan::segment::crc32c(std::string_view(out).substr(0, out.size() - 8)));
+    out.replace(out.size() - 8, 4, checksum.out());
+    return out;
+  });
+  Indexes cold(node, node, node, source);
+  try {
+    const auto results = cold.search("mail", everything());
+    ADD_FAILURE() << "answered with " << ids_of(results).size() << " documents";
+  } catch (const fintan::segment::FormatError& error) {
+    EXPECT_NE(std::string(error.what()).find("format 3 is not known"), std::string::npos) << error.what();
+  }
+  EXPECT_THROW(cold.gather("mail", incarnation, {0}, everything().query), fintan::segment::FormatError);
 }
 
 TEST(IndexesWriting, WritesAChangedIndexFromItsSource) {

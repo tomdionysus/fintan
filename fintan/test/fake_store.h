@@ -64,6 +64,16 @@ class FakeCluster {
   // How many objects each put_many took.
   const std::vector<std::size_t>& put_batches() const { return _put_batches; }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }
+  // Each object `change` gives new bytes for takes them under its id, as a store holding what another version wrote.
+  void rewrite(const std::function<std::optional<std::string>(std::string_view id, const std::string& bytes)>& change) {
+    for (auto& [id, bytes] : _objects) {
+      auto changed = change(id, bytes);
+      if (!changed) continue;
+      _ids.erase(bytes);
+      bytes = std::move(*changed);
+      _ids[bytes] = id;
+    }
+  }
 
  private:
   friend class FakeNode;

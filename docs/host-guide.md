@@ -133,7 +133,15 @@ indexes.create("mailbox-42", schema, 1);  // shards: 1 to 1024
 - Field types: `kText` (analysed, with positions for phrases), `kKeyword` (one term,
   exact or folded), `kNumber` (a finite double), `kTime` (milliseconds since the Unix
   epoch). Any field may be `stored`, kept whole for display. A text field's analyser
-  (`fintan/analysis/analyser.h`): folding (on by default), English stemming, edge n-grams.
+  (`fintan/analysis/analyser.h`): folding (on by default), English stemming, edge n-grams,
+  and the token length (`max_token_length`, 255 UTF-16 units by default, 1 to 1,048,576): a
+  longer word is cut, between code points, into pieces each at its own position.
+- A term, keyword or text piece, is at most 32,766 bytes after folding
+  (`analysis::kMaxTermBytes`, Elasticsearch's); a document holding a longer one is refused
+  whole with `analysis::ImmenseTerm`, never truncated. A segment holding a term past 255
+  bytes, or a field with another token length, is written in format 2; others stay format 1,
+  so a node of an older release refuses only the segments it cannot read, and a search
+  needing one fails visibly rather than answering short.
 - Names follow Elasticsearch's index-name rules (`check_index_name`); field names are 1 to
   255 bytes, not starting with `_`; at most 1,000 fields; a document id at most 256 bytes.
 - `create` answers false when this node already sees the index; `drop` removes its record

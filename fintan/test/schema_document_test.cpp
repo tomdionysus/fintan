@@ -79,13 +79,28 @@ TEST(Document, ANumberMustBeFinite) {
     EXPECT_THROW(validate(Document{"m", 1, {{"size", number}}}, mail_schema()), std::invalid_argument);
 }
 
+// A keyword is one term of at most kMaxTermBytes, 32,766, Lucene's bound; past it the document is refused as holding an
+// immense term.
 TEST(Document, AKeywordsTermMustFitTheTermBound) {
+  EXPECT_EQ(fintan::analysis::kMaxTermBytes, 32766u);
   const std::string longest(fintan::analysis::kMaxTermBytes, 'k');
   EXPECT_NO_THROW(validate(Document{"m", 1, {{"folder", longest}}}, mail_schema()));
-  EXPECT_THROW(validate(Document{"m", 1, {{"folder", longest + "k"}}}, mail_schema()), std::invalid_argument);
-  // The bound is on the folded term: U+0149 is 2 bytes and folds to 3 (U+02BC, n), so 100 of them are 200 bytes that
-  // fold to 300.
+  EXPECT_THROW(validate(Document{"m", 1, {{"folder", longest + "k"}}}, mail_schema()), fintan::analysis::ImmenseTerm);
+  // The bound is on the folded term: U+0149 is 2 bytes and folds to 3 (U+02BC, n), so 11,000 of them are 22,000 bytes
+  // that fold to 33,000.
   std::string apostrophe_n;
-  for (int i = 0; i < 100; ++i) apostrophe_n += "\xC5\x89";
-  EXPECT_THROW(validate(Document{"m", 1, {{"folder", apostrophe_n}}}, mail_schema()), std::invalid_argument);
+  for (int i = 0; i < 11000; ++i) apostrophe_n += "\xC5\x89";
+  EXPECT_THROW(validate(Document{"m", 1, {{"folder", apostrophe_n}}}, mail_schema()), fintan::analysis::ImmenseTerm);
+}
+
+// A text value is cut into pieces of its analyser's max_token_length; one whose folded piece would pass the term bound
+// is refused here, before it is stored, not when it is indexed.
+TEST(Document, ATextsPiecesMustFitTheTermBound) {
+  const std::string word(40000, 'a');
+  EXPECT_NO_THROW(validate(Document{"m", 1, {{"body", "x " + word}}}, mail_schema()));  // cut into pieces of 255
+  Field body = field("body", FieldType::kText);
+  body.analyser.max_token_length = fintan::analysis::kMaxTokenLength;
+  const Schema wide({body});
+  EXPECT_NO_THROW(validate(Document{"m", 1, {{"body", std::string(fintan::analysis::kMaxTermBytes, 'a')}}}, wide));
+  EXPECT_THROW(validate(Document{"m", 1, {{"body", "x " + word}}}, wide), fintan::analysis::ImmenseTerm);
 }

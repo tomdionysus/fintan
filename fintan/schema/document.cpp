@@ -24,12 +24,21 @@ void validate(const Document& document, const Schema& schema) {
     switch (field->type) {
       case FieldType::kText:
         if (!std::holds_alternative<std::string>(value)) throw wrong("text");
+        // A piece of at most kMaxBytesPerUnit bytes a unit always fits; a longer token length may not, so is analysed.
+        if (field->analyser.max_token_length * analysis::kMaxBytesPerUnit > analysis::kMaxTermBytes) {
+          try {
+            analysis::analyse(std::get<std::string>(value), field->analyser);
+          } catch (const analysis::ImmenseTerm& immense) {
+            throw analysis::ImmenseTerm("field " + name + ": " + immense.what());
+          }
+        }
         break;
       case FieldType::kKeyword: {
         const auto* text = std::get_if<std::string>(&value);
         if (!text) throw wrong("a keyword");
-        if (analysis::analyse_keyword(*text, field->fold_keyword).size() > analysis::kMaxTermBytes)
-          throw std::invalid_argument("field " + name + ": a keyword's term is at most " + std::to_string(analysis::kMaxTermBytes) + " bytes");
+        if (const auto bytes = analysis::analyse_keyword(*text, field->fold_keyword).size(); bytes > analysis::kMaxTermBytes)
+          throw analysis::ImmenseTerm("field " + name + ": a term of " + std::to_string(bytes) + " bytes is past the bound of " +
+                                      std::to_string(analysis::kMaxTermBytes) + " (an immense term)");
         break;
       }
       case FieldType::kNumber: {

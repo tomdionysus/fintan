@@ -101,8 +101,9 @@ Mapping decode_mapping(std::string_view bytes);
 // long, any other number a float, true or false a boolean), in the order met. The document's id and version are left
 // for the caller. Throws EsError: document_parsing_exception for a source that is not an object, a metadata field
 // (starting with '_') at its root, a value its field's type cannot read, or past kMaxDepth;
-// strict_dynamic_mapping_exception for an unmapped field under dynamic strict. A keyword value past ignore_above, or
-// whose term is past analysis::kMaxTermBytes, is kept in the source and left out of the index, as Elasticsearch's
+// strict_dynamic_mapping_exception for an unmapped field under dynamic strict; document_parsing_exception, as
+// Elasticsearch's immense term, for a keyword whose term is past analysis::kMaxTermBytes. A keyword value past
+// ignore_above (in code points, checked first) is kept in the source and left out of the index, as Elasticsearch's
 // ignore_above leaves it.
 struct Decoded {
   schema::Document document;

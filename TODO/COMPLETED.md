@@ -2,6 +2,30 @@
 
 The record, newest first.
 
+## 2026-12-24: the keyword bound
+
+- LDC's ruling by Tom's capability-parity rule (Decisions). One term bound for keyword and
+  text, `analysis::kMaxTermBytes` = 32,766 folded bytes (Elasticsearch's); past it the
+  library refuses the document with `analysis::ImmenseTerm` and fintand answers 400
+  `document_parsing_exception` with Elasticsearch's "immense term" reason, where it used to
+  drop the term silently (`server/mapping.cpp`). `ignore_above` still applies first.
+- A text word past the analyser's `max_token_length` (UTF-16 units, default 255, 1 to
+  1,048,576) is cut between code points into pieces, each at its own position, as Lucene's
+  standard tokenizer does. `kMaxBytesPerUnit` (33, U+FDFA) is pinned over every code point;
+  validate analyses text only when a token length could pass the term bound.
+- Schema codec flag 16 carries a token length other than 255. Segment format 2 is written only
+  for a term past 255 bytes or a non-default token length; format 1 stays byte-identical
+  (pinned by a test on 8081a45's bytes). The reader names the bound it refuses by; a search
+  needing a segment the node cannot open fails whole (whole-index and gather paths).
+- Gate: 439 of 439 on corvus-mars (2 disabled), 13 new and one replaced; red first: every new
+  test failed for its own reason (pieces not cut, no ImmenseTerm, format 1 always, the term
+  dropped with 200), except two whose behaviour already held: the codec's refusals (flag 16
+  was unknown; seen red by removing the decoder's checks, the 255 case failing) and
+  Indexes.ASegmentItCannotOpenFailsTheSearchWhole, which pins that a search lets an
+  unopenable segment's error through (no code was written for it).
+- Not run: the interop gate, TSan, Valgrind. Not yet exposed: `max_token_length` in fintand's
+  mapping (its own item).
+
 ## 2026-12-24: a search's answer bounded in bytes
 
 - A search's page, and every page of an `_msearch`, is held as it is built, per caller, per

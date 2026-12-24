@@ -38,8 +38,8 @@ struct Document {
 };
 
 // Throws std::invalid_argument if the document cannot be indexed under the schema: an id empty or past
-// kMaxDocumentId, a field the schema lacks, a value of the wrong kind for its field, a number that is not finite, or a
-// keyword whose term is past analysis::kMaxTermBytes.
+// kMaxDocumentId, a field the schema lacks, a value of the wrong kind for its field, or a number that is not finite;
+// throws analysis::ImmenseTerm for a keyword, or a piece of text, whose term is past analysis::kMaxTermBytes.
 void validate(const Document& document, const Schema& schema);
 
 }  // namespace fintan::schema

@@ -68,6 +68,11 @@ struct Body {
     return *this;
   }
 
+  Body& varint(std::uint64_t value) {
+    out.varint(value);
+    return *this;
+  }
+
   std::string sealed() {
     out.u32(fintan::segment::crc32c(out.out()));
     return out.take();
@@ -76,7 +81,8 @@ struct Body {
 
 constexpr std::uint8_t kText = 0;
 constexpr std::uint8_t kKeyword = 1;
-constexpr std::uint8_t kFold = 4;  // a text field's default, folded
+constexpr std::uint8_t kFold = 4;          // a text field's default, folded
+constexpr std::uint8_t kTokenLength = 16;  // a text field's max_token_length follows, a varint, when not the default
 
 }  // namespace
 
@@ -117,7 +123,7 @@ TEST(SchemaCodec, RefusesBytesThatAreNotASchema) {
 TEST(SchemaCodec, RefusesASealedBodyNoSchemaCanHold) {
   EXPECT_THROW(fintan::schema::decode(Body(0, 0).sealed()), FormatError);                                 // version 0
   EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", 4, 0, 0).sealed()), FormatError);               // a type
-  EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kText, 16 | kFold, 0).sealed()), FormatError);  // a flag
+  EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kText, 32 | kFold, 0).sealed()), FormatError);  // a flag
   EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kText, kFold, 2).sealed()), FormatError);       // stemming
   EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("_id", kKeyword, kFold, 0).sealed()), FormatError);  // a name
   EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kKeyword, 0, 0).sealed()), FormatError);        // unfolded
@@ -136,4 +142,26 @@ TEST(SchemaCodec, RefusesASealedBodyNoSchemaCanHold) {
   Body trailing(1, 0);
   trailing.out.u8(0);
   EXPECT_THROW(fintan::schema::decode(trailing.sealed()), FormatError);
+}
+
+// A text field's max_token_length is written only when it is not the default, 255, under a flag of its own: a schema
+// that keeps the default is the same bytes as before, and a reader older than the flag refuses only a schema that has
+// it, as an unknown flag.
+TEST(SchemaCodec, ATokenLengthIsWrittenOnlyWhenNotTheDefault) {
+  Field body = field("body", FieldType::kText);
+  const auto plain = fintan::schema::encode(Schema({body}));
+  EXPECT_EQ(plain, Body(1, 1).add("body", kText, kFold, 0).sealed());
+  body.analyser.max_token_length = fintan::analysis::kMaxTokenLength;
+  const Schema wide({body});
+  const auto bytes = fintan::schema::encode(wide);
+  EXPECT_EQ(bytes, Body(1, 1).add("body", kText, kFold | kTokenLength, 0).varint(fintan::analysis::kMaxTokenLength).sealed());
+  EXPECT_EQ(fintan::schema::decode(bytes), wide);
+  EXPECT_EQ(fintan::schema::decode(plain).fields()[0].analyser.max_token_length, fintan::analysis::kDefaultTokenLength);
+}
+
+TEST(SchemaCodec, RefusesATokenLengthNoAnalyserCanHave) {
+  for (const std::uint64_t length :
+       {std::uint64_t{0}, std::uint64_t{fintan::analysis::kMaxTokenLength + 1}, std::uint64_t{fintan::analysis::kDefaultTokenLength}})
+    EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kText, kFold | kTokenLength, 0).varint(length).sealed()), FormatError) << length;
+  EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kKeyword, kFold | kTokenLength, 0).varint(5).sealed()), FormatError);  // not text
 }

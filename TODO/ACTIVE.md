@@ -45,8 +45,10 @@ Next, in order, each part red then green:
            pair, then the drafts to LDC and Tom before code; commit and push only on Tom's own
            word; no release without his yes. `git stash` holds the superseded in-memory view.
            The `_mget` byte bound and its settings are done (COMPLETED, 2026-12-24).
-           The search byte bound is done, uncommitted, awaiting Tom's word to commit
-           (COMPLETED, 2026-12-24). Next: the keyword bound (Decisions, LDC's ruling).
+           The search byte bound is done (COMPLETED, 2026-12-24; landed 8081a45). Owed at the
+           release gate: the interop gate, TSan and Valgrind (LDC). Now: the keyword bound
+           (Decisions): done and green, 439 of 439 (COMPLETED, 2026-12-24); uncommitted,
+           waiting on Tom's word to commit and push.
            Then `_pit`, the scroll and `_delete_by_query`
            per 9.5, after Tom rules on it.
         d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
@@ -97,11 +99,8 @@ Who waits on Fintan:
   3. Distance: no geo field, filter or sort. A design change: a draft, as 2.
   4. Caps to state with their layer, or lift: the result window 10,000 (from + size only;
      search_after pages without bound), buckets 65,536, an id 256 bytes, 1,000 fields, and
-     the rest of the `kMax` constants. In the library a keyword over 255 bytes refuses the
-     whole document (schema/document.cpp:32); fintand's mapping drops it silently first
-     (server/mapping.cpp:404), a wrong answer from 256 to 32,766 bytes. Keyword draft accepted by
-     LDC 2026-12-24, with his ruling to split long text words (see Decisions); next after
-     the search byte bound.
+     the rest of the `kMax` constants. The keyword bound is done (COMPLETED, 2026-12-24,
+     uncommitted): 32,766 bytes, past it refused as an immense term, long words cut.
   Proposed to them for drafts, each to LDC then Tom before code: keyword values to 32,766
   bytes with a per-field ignore_above (0.2.0, a format change); Match with operator `and`
   over several fields (0.2.0); a held writer pulling at a bounded interval untold, so a
@@ -620,7 +619,8 @@ Owed to siblings (their trees, not edited from here):
   it matches every document. A term or match on a number or time field is refused.
 - Analysis and schema bounds (2026-12-14), matching Elasticsearch where it has one: a term
   is at most 255 bytes (a longer word is dropped but keeps its position, so no phrase
-  matches across it; a longer keyword is refused); token offsets are bytes of the UTF-8
+  matches across it; a longer keyword is refused; superseded 2026-12-24 by the keyword
+  bound in Decisions: 32,766 bytes, long words cut into pieces); token offsets are bytes of the UTF-8
   given (the server converts for its clients); edge n-grams keep the whole term, the grams
   at its position, at most 64 code points; unfolded text is NFC. A keyword is exact unless
   folded. Field names are 1 to 255 bytes of UTF-8, none starting with `_` (Elasticsearch's

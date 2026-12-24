@@ -401,7 +401,11 @@ class Walker {
       case Kind::kKeyword: {
         auto text = text_of(value);
         if (field.ignore_above && code_points(text) > *field.ignore_above) return;
-        if (analysis::analyse_keyword(text, field.normalizer == "lowercase").size() > analysis::kMaxTermBytes) return;
+        if (const auto bytes = analysis::analyse_keyword(text, field.normalizer == "lowercase").size(); bytes > analysis::kMaxTermBytes)
+          refuse(kDocument,
+                 "Document contains at least one immense term in field=\"" + field.name + "\" (whose UTF8 encoding is longer than the max length " +
+                     std::to_string(analysis::kMaxTermBytes) + "), all of which were skipped. Please correct the analyzer to not produce such terms. " +
+                     "original message: bytes can be at most " + std::to_string(analysis::kMaxTermBytes) + " in length; got " + std::to_string(bytes));
         out.emplace_back(field.name, std::move(text));
         return;
       }

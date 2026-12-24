@@ -32,7 +32,8 @@ constexpr std::uint8_t kStored = 1;
 constexpr std::uint8_t kFoldKeyword = 2;
 constexpr std::uint8_t kFoldText = 4;
 constexpr std::uint8_t kEdgeNgrams = 8;
-constexpr std::uint8_t kFlags = kStored | kFoldKeyword | kFoldText | kEdgeNgrams;
+constexpr std::uint8_t kTokenLength = 16;  // a text field's max_token_length follows, when not the default
+constexpr std::uint8_t kFlags = kStored | kFoldKeyword | kFoldText | kEdgeNgrams | kTokenLength;
 
 void check(bool ok, const char* what) {
   if (!ok) throw FormatError(std::string("fintan::schema: ") + what);
@@ -47,12 +48,15 @@ void encode_field(ByteWriter& out, const Field& field) {
   if (field.fold_keyword) flags |= kFoldKeyword;
   if (analyser.fold) flags |= kFoldText;
   if (analyser.edge_ngrams) flags |= kEdgeNgrams;
+  const bool token_length = analyser.max_token_length != analysis::kDefaultTokenLength;
+  if (token_length) flags |= kTokenLength;
   out.u8(flags);
   out.u8(static_cast<std::uint8_t>(analyser.stemming));
   if (analyser.edge_ngrams) {
     out.varint(analyser.edge_ngrams->min);
     out.varint(analyser.edge_ngrams->max);
   }
+  if (token_length) out.varint(analyser.max_token_length);
 }
 
 Field decode_field(ByteReader& in) {
@@ -74,6 +78,12 @@ Field decode_field(ByteReader& in) {
     grams.min = in.count(analysis::kMaxEdgeNgram);
     grams.max = in.count(analysis::kMaxEdgeNgram);
     field.analyser.edge_ngrams = grams;
+  }
+  if (flags & kTokenLength) {
+    check(field.type == FieldType::kText, "a token length on a field that is not text");
+    field.analyser.max_token_length = in.count(analysis::kMaxTokenLength);
+    check(field.analyser.max_token_length >= 1, "a token length of 0");
+    check(field.analyser.max_token_length != analysis::kDefaultTokenLength, "a token length written though it is the default");
   }
   return field;
 }

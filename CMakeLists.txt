@@ -26,11 +26,11 @@ option(FINTAN_BUILD_AUTH_LUGH "Build the Lugh authenticator plugin (needs lugh-d
 option(FINTAN_BUILD_FUZZING "Build each fuzz target as its own binary" OFF)
 option(FINTAN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
-# The stack by minor, at least the patch Fintan was built and tested on: Dannan and Dagda keep their ABI across a
-# minor's patches, so only a new minor moves these. Dagda 0.8 is built on Dannan 0.14, and the two are moved together,
+# The stack Fintan was built and tested on: Dannan by minor, at least this patch; Dagda's package takes its exact version
+# only, so each Dagda patch moves its pin. Dagda 0.8 is built on Dannan 0.14, and the two are moved together,
 # with DANNAN_TAG and DAGDA_TAG in tools/ci.sh.
 set(FINTAN_DANNAN_MINIMUM 0.14.2)
-set(FINTAN_DAGDA_MINIMUM 0.8.5)
+set(FINTAN_DAGDA_MINIMUM 0.8.6)
 find_package(dannan ${FINTAN_DANNAN_MINIMUM} CONFIG REQUIRED)
 find_package(dagda ${FINTAN_DAGDA_MINIMUM} CONFIG REQUIRED)
 find_package(Threads REQUIRED)

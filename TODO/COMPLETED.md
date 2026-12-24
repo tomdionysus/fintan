@@ -2,6 +2,14 @@
 
 The record, newest first.
 
+## 2026-12-24: the answer bounds and the body limit are settings
+
+- `http.body_limit` (1024 to 2147483647, default 100 MiB) sets ApiOptions::document_bytes and,
+  through the root, the HTTP body limit; `mget.answer_bytes.caller`, `.index` and `.node` set
+  the three bounds. A bound below one answer of a source of http.body_limit is a ConfigError
+  naming its key, so the node does not start (exit 2). ServerSettings carries `api`.
+- Gate: 423 of 423 on corvus-jupiter (2 disabled), 1 new; red first on the unknown flag.
+
 ## 2026-12-24: an `_mget`'s answer bounded in bytes
 
 - The bytes of `_mget` answers being built are held per caller (access subject), per index and

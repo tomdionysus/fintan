@@ -17,6 +17,11 @@
 //   store.deadline_ms: the bound on each call to the store, 100 to 600000, default 10000.
 //   search.scatter_documents: the live documents from which an index of several shards is searched over the cluster's
 //     nodes, not on the one asked alone (server/scatter.h), 1 to 1000000000000, default 1000000.
+//   http.body_limit: the most bytes a request's body brings, and so the largest source a write brings (Elasticsearch's
+//     http.max_content_length), 1024 to 2147483647, default 104857600 (100 MiB); past it, 413.
+//   mget.answer_bytes.caller, mget.answer_bytes.index, mget.answer_bytes.node: the bytes of _mget answers being built
+//     held per caller, per index and over the node, past which an _mget is refused whole, 429 (server/api.h); defaults
+//     128, 256 and 512 MiB. Each must admit one answer of a source of http.body_limit (kAnswerFrame more).
 //   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
 //     any). An address that is not loopback needs both an authenticator (auth.plugin.path) and TLS, as callers'
 //     passwords and tokens cross it.
@@ -45,6 +50,7 @@
 #include "dannan/node.h"
 #include "dannan/supervise/node_program.h"
 #include "server/access.h"
+#include "server/api.h"
 #include "server/scatter.h"
 
 namespace fintan::server {
@@ -71,6 +77,7 @@ struct ServerSettings {
   ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
   std::optional<AuthenticationSettings> authentication;
+  ApiOptions api;  // its bounds on a body and on _mget answers as given, the rest as ApiOptions has them
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.

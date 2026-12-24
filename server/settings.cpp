@@ -80,6 +80,10 @@ void add_settings(config::Reader& reader) {
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
            setting("search.scatter_documents", Kind::value,
                    "the documents from which an index of several shards is searched over the nodes, 1 to 1000000000000; default 1000000"),
+           setting("http.body_limit", Kind::value, "the most bytes a request's body brings, 1024 to 2147483647; default 104857600"),
+           setting("mget.answer_bytes.caller", Kind::value, "the bytes of _mget answers being built held per caller; default 134217728"),
+           setting("mget.answer_bytes.index", Kind::value, "the bytes of _mget answers being built held per index; default 268435456"),
+           setting("mget.answer_bytes.node", Kind::value, "the bytes of _mget answers being built held over the node; default 536870912"),
            setting("auth.plugin.path", Kind::value, "the authenticator plugin's shared library, an absolute path"),
            setting("auth.plugin.settings", Kind::node, "the authenticator plugin's own settings, a map"),
            setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
@@ -110,6 +114,16 @@ ServerSettings server_settings(const config::Settings& settings) {
   if (const auto tick = settings.number("index.tick_ms", 10, 10000)) out.tick = std::chrono::milliseconds(*tick);
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
   if (const auto documents = settings.number("search.scatter_documents", 1, 1000000000000)) out.scatter.documents = static_cast<std::uint64_t>(*documents);
+  if (const auto body = settings.number("http.body_limit", 1024, 2147483647)) out.api.document_bytes = static_cast<std::uint64_t>(*body);
+  const auto one = out.api.document_bytes + kAnswerFrame;
+  for (auto [key, bound] : {std::pair<const char*, std::uint64_t*>{"mget.answer_bytes.caller", &out.api.answer_bytes_caller},
+                            {"mget.answer_bytes.index", &out.api.answer_bytes_index},
+                            {"mget.answer_bytes.node", &out.api.answer_bytes_node}}) {
+    if (const auto given = settings.number(key, 1, std::numeric_limits<std::int64_t>::max())) *bound = static_cast<std::uint64_t>(*given);
+    if (*bound < one)
+      throw config::ConfigError(std::string(key) + " is " + std::to_string(*bound) + " bytes, less than one _mget answer of a source of http.body_limit, " +
+                                std::to_string(one));
+  }
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
   out.authentication = authentication_settings(settings);

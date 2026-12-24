@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
     // A write for another node's index goes to it over the node's messages, and is waited for longer than a refresh is.
-    const server::ApiOptions api_options;
+    const server::ApiOptions api_options = settings.api;
     other_owners = std::make_unique<server::NodeOwners>(program.node().context(), dagda, "fintand",
                                                         std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
     other_shards = std::make_unique<server::NodeShards>(program.node().context(), worker.executor());

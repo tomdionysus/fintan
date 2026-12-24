@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -91,6 +92,30 @@ TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   EXPECT_THROW((void)server_settings(read(with({"--index-tick-ms", "9"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read(with({"--index-tick-ms", "10001"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read(with({"--store-deadline-ms", "99"}))), config::ConfigError);
+}
+
+TEST(ServerSettings, TheBodyAndAnMgetsAnswersAreBoundedAsGiven) {
+  const auto defaults = server_settings(read(with({}))).api;
+  EXPECT_EQ(defaults.document_bytes, std::uint64_t{100} << 20);
+  EXPECT_EQ(defaults.answer_bytes_caller, std::uint64_t{128} << 20);
+  EXPECT_EQ(defaults.answer_bytes_index, std::uint64_t{256} << 20);
+  EXPECT_EQ(defaults.answer_bytes_node, std::uint64_t{512} << 20);
+  const auto given = server_settings(read(with({"--http-body-limit", "10000", "--mget-answer-bytes-caller", "20000", "--mget-answer-bytes-index", "30000",
+                                                "--mget-answer-bytes-node", "40000"})))
+                         .api;
+  EXPECT_EQ(given.document_bytes, 10000u);
+  EXPECT_EQ(given.answer_bytes_caller, 20000u);
+  EXPECT_EQ(given.answer_bytes_index, 30000u);
+  EXPECT_EQ(given.answer_bytes_node, 40000u);
+  EXPECT_THROW((void)server_settings(read(with({"--http-body-limit", "1023"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--http-body-limit", "2147483648"}))), config::ConfigError);
+  // Each bound admits one answer of the largest body's source, or the node does not start.
+  const auto one = 10000 + kAnswerFrame;
+  for (const auto* flag : {"--mget-answer-bytes-caller", "--mget-answer-bytes-index", "--mget-answer-bytes-node"}) {
+    EXPECT_THROW((void)server_settings(read(with({"--http-body-limit", "10000", flag, std::to_string(one - 1)}))), config::ConfigError) << flag;
+    EXPECT_NO_THROW((void)server_settings(read(with({"--http-body-limit", "10000", flag, std::to_string(one)})))) << flag;
+  }
+  EXPECT_THROW((void)server_settings(read(with({"--mget-answer-bytes-node", "1000"}))), config::ConfigError);
 }
 
 TEST(ServerSettings, AnIndexIsScatteredFromAMillionDocumentsOrAsGiven) {

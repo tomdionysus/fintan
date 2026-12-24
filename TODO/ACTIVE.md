@@ -43,8 +43,7 @@ Next, in order, each part red then green:
            work on", relayed by LDC): first this fault, then a build-ahead branch for the
            pair, then the drafts to LDC and Tom before code; commit and push only on Tom's own
            word; no release without his yes. `git stash` holds the superseded in-memory view.
-           The `_mget` byte bound is done, uncommitted (COMPLETED, 2026-12-24); it and the
-           Dagda 0.8.6 pin wait on Tom's word to commit.
+           The `_mget` byte bound and its settings are done (COMPLETED, 2026-12-24).
            Then: whether a search's page of
            large sources has the same fault. Then `_pit`, the scroll and `_delete_by_query`
            per 9.5, after Tom rules on it.
@@ -132,6 +131,10 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **The answer bounds are settings** (Tom, 2026-12-24, by question): read from fintand's
+  configuration, not only ApiOptions defaults; the defaults stay 128/256/512 MiB. Reason:
+  his choice; nodes differ in memory (the Pis). He approved committing the bound and the
+  Dagda 0.8.6 pin, both pushed.
 - **Placings for 0.2.0 and 0.3.0** (2026-12-24, LDC accepting; Tom's to approve by draft).
   In 0.2.0: the pair (Dannan 0.16.0, Dagda 0.10.0, built ahead, not past Dannan 5ad4c7ea
   until LDC says), search evidence, Match with `and`, the keyword bound with ignore_above

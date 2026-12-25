@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <boost/beast/http/verb.hpp>
+#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -663,6 +664,30 @@ TEST(ServerApi, ALongBulkLetsOtherRequestsInBetweenItsTurns) {
   EXPECT_EQ(*call(a.api, Verb::get, "/b/_source/1")->body, parsed(R"({"n": 10, "m": 6})"));
   EXPECT_EQ(text(items[4].at("index"), "result"), "created");
   EXPECT_EQ(call(a.api, Verb::get, "/c/_doc/1")->status, Status::not_found);
+}
+
+// A bulk's took is the steady time from its start to its answer, in whole milliseconds, rounded down.
+TEST(ServerApi, ABulksTookIsItsTime) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .bulk_turn = 1});
+  ASSERT_TRUE(call(a.api, Verb::put, "/b", R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
+  a.holding = true;
+  std::optional<ApiReply> reply;
+  a.api.handle(request(Verb::post, "/b/_bulk",
+                       "{\"index\": {\"_id\": \"1\"}}\n{\"n\": 1}\n{\"index\": {\"_id\": \"2\"}}\n{\"n\": 2}\n"
+                       "{\"index\": {\"_id\": \"3\"}}\n{\"n\": 3}\n"),
+               [&](ApiReply given) { reply = std::move(given); });
+  ASSERT_FALSE(reply);
+  std::size_t turns = 1;
+  for (; !a.held.empty(); ++turns) {
+    a.time.at += std::chrono::microseconds(7999);
+    const auto job = std::move(a.held.front());
+    a.held.pop_front();
+    job();
+  }
+  EXPECT_EQ(turns, 3u);
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(number(*reply->body, "took"), 15);  // two turns of 7.999 ms
 }
 
 TEST(ServerApi, ARefreshWaitsForEveryShard) {

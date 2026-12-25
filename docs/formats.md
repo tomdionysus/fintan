@@ -16,12 +16,17 @@ has format 2, written only when a segment needs it (below).
 | A segment | one object, or chunk objects past the store's bound | SHA-256 of its bytes (Dagda) | "FNTS" | `fintan/segment/segment.h` |
 | A segment's deleted documents | an object | SHA-256 of its bytes (Dagda) | "FNTD" | `fintan/index/manifest.h` |
 | A schema | inside the record | | "FNTS" (its own format) | `fintan/schema/codec.h` |
+| fintand's cluster UUID | a register | `/cluster` | 22 base64url characters | `server/cluster_uuid.h` |
 
 Every index of a host is in one register space the host names. A record's key starts with
 `/`, which no index name does, so no manifest key is ever a record's. In a manifest's key
 the epoch is twenty decimal digits, so keys list in epoch order, and the holder is
 lowercase hex. A manifest register's `refs` name the objects it uses, so Dagda's collector
 frees a segment once no manifest names it; Fintan tracks nothing itself.
+
+fintand keeps one register of its own in the index space, `/cluster`: the cluster's UUID,
+made once by the first node under the owners' lease `_cluster` and read by every node.
+Its key starts with `/` and names no index's record or tombstone.
 
 ## Common ground
 

@@ -126,12 +126,13 @@ struct ReplyOptions {
   // Called for each hit given, with its index and the bytes of its source, as stored, and of its highlight: may throw,
   // and the reply is not made. None holds nothing.
   std::function<void(const std::string& index, std::uint64_t bytes)> hold = {};
+  std::int64_t took = 0;  // the search's time, in whole milliseconds
 };
 
 // "_shards": how many shards there are, how many answered, and the failures, when there are any.
 dannan::json::object search_shards(std::size_t shards, const dannan::json::array& failures);
 
-// The search's answer in Elasticsearch's shape. took is 0: fintand does not time a search yet. Hits are given with
+// The search's answer in Elasticsearch's shape, took as `options` gives it. Hits are given with
 // their _source filtered (none when disabled), their sort values then their id when sorted (their score null unless
 // the score is a sort key), and _version, _seq_no and _primary_term when asked. A terms aggregation's buckets are
 // cut to the size asked, sum_other_doc_count counting the documents in the rest; a date's keys and values are also

@@ -229,6 +229,20 @@ TEST_F(ServerScatteredApi, AnswersAnMsearchsSearchesInTurn) {
   EXPECT_EQ(responses[2].at("hits").at("hits").at(0).at("_index").as_string(), "post");
 }
 
+// took is the steady time from a search's start to its answer, in whole milliseconds: each of an _msearch's for its own
+// search, and the _msearch's for the whole.
+TEST_F(ServerScatteredApi, TookIsTheSearchsTime) {
+  fill("mail");
+  a.shard_nodes.before_gather = [&](const std::string&) { a.time.at += std::chrono::milliseconds(40); };
+  const auto found = call(a, {"mail", "_search"}, kAll);
+  ASSERT_EQ(found.status, Status::ok);
+  EXPECT_EQ(number(found.body->at("took")), 40u);
+  const auto several = call(a, {"mail", "_msearch"}, "{}\n" + kAll + "\n{}\n" + kAll + "\n");
+  ASSERT_EQ(several.status, Status::ok);
+  EXPECT_EQ(number(several.body->at("took")), 80u);
+  for (const auto& response : several.body->at("responses").as_array()) EXPECT_EQ(number(response.at("took")), 40u);
+}
+
 // Searches answered at once must not each deepen the stack.
 TEST_F(ServerScatteredApi, AnswersAVeryLongMsearch) {
   ASSERT_EQ(call(b, {"empty"}, "", {}, Verb::put).status, Status::ok);

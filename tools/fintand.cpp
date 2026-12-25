@@ -28,6 +28,8 @@
 // without it; every caller is then known by it, and may do what the stored roles and the administrators' setting allow.
 // Without it every caller may do everything, and the address must be a loopback one.
 
+#include <algorithm>
+#include <array>
 #include <boost/asio/steady_timer.hpp>
 #include <chrono>
 #include <cstddef>
@@ -39,6 +41,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "dagda/context.h"
@@ -57,6 +60,7 @@
 #include "fintan/version.h"
 #include "server/access.h"
 #include "server/api.h"
+#include "server/cluster_uuid.h"
 #include "server/document_store.h"
 #include "server/http_api.h"
 #include "server/index_mappings.h"
@@ -224,15 +228,31 @@ int main(int argc, char** argv) {
     indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
+    server::ApiOptions api_options = settings.api;
+    // The cluster's UUID (server/cluster_uuid.h): made from 16 bytes of the CSPRNG by the first node, read by the others;
+    // while another node is making it, asked again a moment later, for at most 30 s.
+    const auto new_uuid = [] {
+      const auto bytes = dannan::identity::random_bytes(16);
+      std::array<std::uint8_t, 16> held{};
+      std::copy(bytes.begin(), bytes.end(), held.begin());
+      return server::uuid_from(held);
+    };
+    for (int tries = 0;; ++tries) {
+      if (auto uuid = server::cluster_uuid(*index_registers, *owners, new_uuid)) {
+        api_options.cluster_uuid = std::move(*uuid);
+        break;
+      }
+      if (tries == 300) throw std::runtime_error("another node held the lease of the cluster's UUID for 30 s");
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     // A write for another node's index goes to it over the node's messages, and is waited for longer than a refresh is.
-    const server::ApiOptions api_options = settings.api;
     other_owners = std::make_unique<server::NodeOwners>(program.node().context(), dagda, "fintand",
                                                         std::chrono::milliseconds(api_options.refresh_wait_ms) + std::chrono::seconds(15), worker.executor());
     other_shards = std::make_unique<server::NodeShards>(program.node().context(), worker.executor());
     scatter = std::make_unique<server::Scatter>(*indexes, *other_shards, *other_owners, steady_time, settings.scatter);
     api = std::make_unique<server::Api>(
         *indexes, *documents, *mappings, *roles, *other_owners, *scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id,
-        [&](std::function<void()> job) { worker.post(std::move(job)); }, wall_clock, api_options);
+        [&](std::function<void()> job) { worker.post(std::move(job)); }, wall_clock, steady_time, api_options);
     forwarded = std::make_unique<server::ForwardedRequests>(
         program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
         [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });

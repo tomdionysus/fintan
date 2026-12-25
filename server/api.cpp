@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <deque>
 #include <exception>
 #include <map>
@@ -946,6 +947,7 @@ struct Gathered {
   json::array items;
   std::size_t left;  // the parts not yet answered
   std::function<void(ApiReply)> respond;
+  std::function<std::int64_t()> took;  // the _bulk's time so far
 
   void fail(std::size_t at, const Failure& failure) {
     const auto& action = actions[at];
@@ -981,7 +983,7 @@ struct Gathered {
       const auto& outcome = item.as_object().begin()->value();
       return outcome.is_object() && outcome.as_object().contains("error");
     });
-    respond(answer(Status::ok, json::object{{"took", 0}, {"errors", errors}, {"items", std::move(items)}}));
+    respond(answer(Status::ok, json::object{{"took", took()}, {"errors", errors}, {"items", std::move(items)}}));
   }
 };
 
@@ -1007,6 +1009,7 @@ struct Api::Bulk {
 };
 
 void Api::bulk(const ApiRequest& request, const std::string& default_index, const Respond& respond) {
+  const auto start = _time.now();
   const auto run = std::make_shared<Bulk>();
   run->body = request.body;
   run->access = request.access;
@@ -1078,6 +1081,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
   gathered->items.resize(actions.size());
   gathered->left = others.size() + 1;
   gathered->respond = respond;
+  gathered->took = [this, start] { return took(start); };
   for (const auto& [node, positions] : others) {
     ApiRequest part;
     part.method = request.method;
@@ -1776,10 +1780,12 @@ struct Api::Msearch {
   Respond respond;
   Held held;          // its pages, held until it is answered
   bool over = false;  // a page passed a bound: it is refused whole
+  dannan::contract::TimePoint start;
 };
 
 void Api::search(const Access& access, const Target& target, const json::value& body, const SearchOptions& options, const Respond& respond,
                  const std::shared_ptr<Msearch>& in) {
+  const auto start = _time.now();
   const auto one = target.one();
   std::vector<SearchedIndex> parts;
   for (auto& index : resolve(access, target)) {
@@ -1801,7 +1807,7 @@ void Api::search(const Access& access, const Target& target, const json::value& 
     }
   ask(
       std::move(questions),
-      [this, one, from, size, options, in, caller = access.subject(), parts = std::move(parts)](Answers got) mutable {
+      [this, start, one, from, size, options, in, caller = access.subject(), parts = std::move(parts)](Answers got) mutable {
         if (!options.partial && !got.failures.empty())
           throw Refusal(Status::service_unavailable, "search_phase_execution_exception",
                         "Partial shards failure: " + std::to_string(got.failures.size()) + " of " + std::to_string(got.shards) + " shards did not answer");
@@ -1827,7 +1833,8 @@ void Api::search(const Access& access, const Target& target, const json::value& 
                            .index_in_sort = !one,
                            .typed_keys = options.typed_keys,
                            .total_as_int = options.total_as_int,
-                           .hold = hold_hit});
+                           .hold = hold_hit,
+                           .took = took(start)});
           let_go(_searches_held, mine);
           return answer(Status::ok, std::move(reply));
         } catch (...) {
@@ -1868,6 +1875,7 @@ void Api::msearch(const ApiRequest& request, const Target& default_target, const
   allow(request, {"typed_keys", "rest_total_hits_as_int", "max_concurrent_searches", "max_concurrent_shard_requests", "search_type", "ccs_minimize_roundtrips",
                   "ignore_unavailable", "allow_no_indices", "expand_wildcards"});
   const auto run = std::make_shared<Msearch>();
+  run->start = _time.now();
   run->access = request.access;
   run->target = default_target;
   run->options = {.typed_keys = switch_of(request, "typed_keys"), .total_as_int = switch_of(request, "rest_total_hits_as_int")};
@@ -1929,8 +1937,10 @@ void Api::go_on(const std::shared_ptr<Msearch>& run) {
                                 "search_answer_bytes_index or search_answer_bytes_node"}));
     return;
   }
-  run->respond(answer(Status::ok, json::object{{"took", 0}, {"responses", std::move(run->responses)}}));
+  run->respond(answer(Status::ok, json::object{{"took", took(run->start)}, {"responses", std::move(run->responses)}}));
 }
+
+std::int64_t Api::took(dannan::contract::TimePoint start) const { return std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - start).count(); }
 
 json::object Api::mapping_json(const std::string& name) {
   auto out = to_json(_mappings.get(name).value_or(Mapping{}));

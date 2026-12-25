@@ -116,9 +116,10 @@ class Api {
   using Later = std::function<void(std::function<void()>)>;
 
   // `highlighters` names the engines a search may highlight with; each outlives the API, as `wall` does, which _cat's
-  // times are told by.
+  // times are told by, and `time`, the steady time a search's, an _msearch's or a _bulk's "took" is measured by: from
+  // its start to its answer, in whole milliseconds rounded down.
   Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Scatter& scatter, Highlighters highlighters,
-      NewId new_id, Later later, const dannan::contract::WallClock& wall, ApiOptions options = {})
+      NewId new_id, Later later, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time, ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
@@ -129,6 +130,7 @@ class Api {
         _new_id(std::move(new_id)),
         _later(std::move(later)),
         _wall(wall),
+        _time(time),
         _options(std::move(options)) {
     const auto one = _options.document_bytes + kAnswerFrame;
     for (const auto& [name, bound] : {std::pair<const char*, std::uint64_t>{"answer_bytes_caller", _options.answer_bytes_caller},
@@ -320,6 +322,8 @@ class Api {
   // Answers now, or once the writes are committed when the refresh asks.
   void finish(ApiReply reply, Refresh refresh, Writes writes, const Respond& respond);
   bool landed(const Writes& writes);
+  // The whole milliseconds since `start`, rounded down: a "took".
+  std::int64_t took(dannan::contract::TimePoint start) const;
 
   index::Indexes& _indexes;
   DocumentStore& _documents;
@@ -331,6 +335,7 @@ class Api {
   NewId _new_id;
   Later _later;
   const dannan::contract::WallClock& _wall;
+  const dannan::contract::TimeSource& _time;
   ApiOptions _options;
   std::vector<Wait> _waits;
   std::vector<HealthWait> _health_waits;

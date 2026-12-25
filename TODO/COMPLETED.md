@@ -2,6 +2,25 @@
 
 The record, newest first.
 
+## 2026-12-24: took and cluster_uuid (interop d)
+
+- `took` is measured: Api takes the steady TimeSource (the root's `steady_time`), and a
+  search, an _msearch (each response and the whole) and a _bulk answer the whole milliseconds,
+  rounded down, from their start to their answer (`ReplyOptions::took`).
+- `cluster_uuid` (Tom, "Register made once"; Decisions): `server/cluster_uuid.h`, the register
+  `/cluster` in the index space, made once under the owners' lease `_cluster` (read, acquire,
+  read again, commit, release; none while another node holds it) with a UUID made as
+  Elasticsearch makes one (16 CSPRNG bytes, version 4 and variant bits, base64url unpadded, 22
+  characters). The root asks before making the Api, every 100 ms for at most 30 s. The lease is
+  not `fintan/cluster`: through OwnerLeases that is the owner lease of an index named
+  "cluster". Listed in docs/formats.md.
+- Gate: 410 of 410 on corvus-neptune (2 disabled), 6 new; that tree builds without the Lugh
+  plugin, whose tests are the 35 it lacks against mars's 439 (`fintand` built there). Red first:
+  five failed against the old code or a stub (took 0; no register; empty uuid);
+  ServerClusterUuid.NoneWhileAnotherNodeMakesIt passed against the stub and was seen red by
+  breaking the green code's lease check.
+- Not run: the interop gate, TSan, Valgrind; the suite with the Lugh plugin.
+
 ## 2026-12-24: the keyword bound
 
 - LDC's ruling by Tom's capability-parity rule (Decisions). One term bound for keyword and

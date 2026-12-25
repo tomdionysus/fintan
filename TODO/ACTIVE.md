@@ -47,11 +47,13 @@ Next, in order, each part red then green:
            The `_mget` byte bound and its settings are done (COMPLETED, 2026-12-24).
            The search byte bound is done (COMPLETED, 2026-12-24; landed 8081a45). Owed at the
            release gate: the interop gate, TSan and Valgrind (LDC). Now: the keyword bound
-           (Decisions): done and green, 439 of 439 (COMPLETED, 2026-12-24); uncommitted,
-           waiting on Tom's word to commit and push.
+           (Decisions): done, 40cd502 (COMPLETED, 2026-12-24). Next, LDC 2026-12-24: the
+           build-ahead branch on the shared pair `/root/dagda-0160/prefix` (Dannan 5ad4c7ea, Dagda
+           c32134309; none newer yet; rebase when Dannan 0.16.0 lands), after (d).
            Then `_pit`, the scroll and `_delete_by_query`
            per 9.5, after Tom rules on it.
-        d. `took` is always 0 and `cluster_uuid` empty in the replies seen.
+        d. `took` and `cluster_uuid`: done (COMPLETED, 2026-12-24); committed on Tom's word. Not yet seen on the real cluster: three `fintand`
+           answering one `cluster_uuid` (the interop gate's next run).
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real

@@ -2076,7 +2076,7 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
     if (options.hold) options.hold(index, bytes);
     hits.push_back(std::move(entry));
   }
-  json::object out{{"took", 0},
+  json::object out{{"took", options.took},
                    {"timed_out", false},
                    {"_shards", search_shards(options.shards, options.failures)},
                    {"hits", json::object{{"total", options.total_as_int ? count_json(found.total)

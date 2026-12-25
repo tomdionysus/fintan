@@ -66,7 +66,7 @@ struct ApiNode {
               else
                 job();
             },
-            wall, std::move(options)) {
+            wall, time, std::move(options)) {
     if (peers != nullptr)
       peers->nodes[id] = [this](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api.handle(request, std::move(respond)); };
   }

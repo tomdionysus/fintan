@@ -15,8 +15,8 @@ it follows.
 
 Fintan is built for the people who search and for the systems that hand it documents. Someone
 typing a query, a host asking for results and a client indexing a document through `fintand`
-never wait on Fintan's own work: merges, rebuilds, splits, compaction and cache warming. The laws
-below say who goes first so that this holds.
+come before Fintan's own work: merges, rebuilds, splits, compaction and cache warming, which is
+nonetheless never left undone. The laws below say who goes first so that this holds.
 
 Fintan is built to an elite standard of engineering practice. It recovers by itself: a writer
 lost mid-flush, a node rejoining with old manifests and a shard split cut short all come back
@@ -93,9 +93,11 @@ half-answered. A compatibility path never weakens TLS, authentication or the pri
   work that keeps the "searchable soon" promise; a rebuild a host asked for; `refresh` and
   `refresh=wait_for` waiting on a flush.
 - **Speculative** work is everything nobody is waiting for: merges, splits, compaction, cache
-  warming, removing old epochs' manifests and diagnostics. It may be deferred but not starved
-  without bound: a shard past its segment-count bound, or past its size bound awaiting a split,
-  is owed progress (law 4).
+  warming, removing old epochs' manifests, trimming `fintand`'s change log and diagnostics. It may
+  be deferred, but it must happen: none of it is switched off or starved because the node is busy
+  (law 2). A shard past its segment-count bound, a shard past its size bound awaiting a split,
+  deleted documents not yet merged away, lower epochs' manifests not yet removed and a change log
+  every index has committed past are all owed progress (law 4).
 
 Work has exactly one class, read from Dannan's work classes; no part of Fintan keeps its own
 notion of which work is which. A request's class is the class of answering it; the work it starts
@@ -109,9 +111,15 @@ is loader work, and merging the segments that leaves is speculative.
    has its own reserved admission and execution capacity, which lower classes never occupy. That
    reservation is a floor, set aside first, not a share of the clients'.
 2. **Thou Shalt Not Make The Client Wait. And no client may be allowed to make another client
-   wait.** Queries and acknowledged writes have overwhelming priority, and equal priority among
-   themselves. No merge, rebuild or split is acceptable if a client sees the delay: a query is
-   never queued behind a merge. One caller must not consume a shared resource to the point where
+   wait.** Queries and acknowledged writes have priority over everything but control, to a point,
+   and equal priority among themselves. Maintenance and background work must happen: a share of
+   the node's CPU, store bandwidth, memory and time is always reserved for it, an idle node gives
+   it all of them, and its share rises as its backlog grows (segments past their bound, shards
+   awaiting a split, deletes awaiting a merge), up to a bound, whatever the clients are doing. The
+   loader has a reserved share of its own. Within what is left the client comes first, and loader
+   and background work may cost a client no more than their shares: a query is never queued
+   behind a merge beyond the merge's share. The shares are options with documented defaults, not
+   part of the law; none of them may be zero. One caller must not consume a shared resource to the point where
    another cannot start: query memory, the segment cache, scatter fan-out, result windows,
    aggregation buckets or a shard's writer. So every per-client resource has a bound per index,
    a bound per caller and a bound over the whole node. A query built to be expensive cannot lock
@@ -120,7 +128,8 @@ is loader work, and merging the segments that leaves is speculative.
    contention, flushes and rebuilds use the CPU, memory and store bandwidth available. They may be
    paced by hard limits (memory, a segment's bounds, the store's own pace) and are not paced by an
    artificial quiet period or by the mere existence of other loader work. A flush is never
-   delayed behind a merge. Loader work yields to a client rather than negotiating with one.
+   delayed behind a merge. Loader work yields to a client rather than negotiating with one, down
+   to its reserved share and no further.
 4. **Thou Shalt Not Shoot Thyself In The Foot.** No operation, code path or subsystem may leave a
    node, an index or the cluster in a state it cannot recover from on its own. Laws 1 to 3 decide
    who goes first; this one decides what may not be done at any priority. It vetoes all three,
@@ -160,8 +169,11 @@ control > client >> loader > speculative
 Capacity is used work-conservingly where safe. When a higher class arrives, a lower class may have
 only a bounded amount of work outstanding that cannot be pre-empted: a merge yields between
 blocks, never holding a query's memory or a writer's flush. Flushes must still be shown to keep
-the "searchable soon" bound under a sustained run of queries, and so must merges that are owed
-progress.
+the "searchable soon" bound under a sustained run of queries. The loader's share and the
+background share must each prove continued progress under sustained client work, for every kind
+of work in the class: flushes and rebuilds, merges, splits, compaction, cache warming, removing
+old manifests and trimming the change log alike. A gate that waits for the node to be quiet
+breaks this.
 
 ## Self-healing disciplines
 
@@ -234,6 +246,9 @@ Any material change is reviewed against these questions, beside the gates in `CO
   flushes or merges? (Law 1.)
 - Can a query or a write's acknowledgement wait for a merge, a rebuild or another caller's work?
   Can one caller exhaust memory, the cache, fan-out or a writer that another needs? (Law 2.)
+- Can any loader or background work be switched off, given a zero share or starved because the
+  node is busy? Does an idle node give background work everything, and does its share rise with
+  its backlog? (Laws 2 and 4.)
 - Is a flush held back by anything other than a client or a hard limit? Does it still keep the
   "searchable soon" bound? (Law 3.)
 - If this goes wrong where nobody can reach it, does it come back on its own? Can an acknowledged

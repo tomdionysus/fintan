@@ -62,6 +62,14 @@ Next, in order, each part red then green:
    -DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`. Dannan 0.14.2, the pin, is older
    than `../dannan`: read its headers in `/usr/include` on the cluster.
 
+Owed by law 2's new text (Tom, "Carry it as written", from Dagda eed9af232, 2026-12-25; in
+docs/principles-and-laws.md): background work (merges, splits, compaction, cache warming,
+manifest removal, change-log trim) and the loader each get a reserved share, all of an idle
+node, rising with the backlog to a bound; the shares are documented settings, never zero. Not
+built: today a merge and a flush yield to clients with no reserved floor. To do: the shares as
+settings, the scheduler's floor, and a test per kind of work proving progress under sustained
+client load. A plan for Tom before code.
+
 Waiting:
 - Compaction, and keying the documents by incarnation, wait for Dagda 0.9.0 (Decisions).
 - Known gaps in the document store, for later: `changes_since` lists the whole log each
@@ -148,6 +156,10 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-25, Tom ("Carry it as written", via LDC): law 2's new text, from Dagda eed9af232,
+  in Fintan's nouns. Reason: background work must happen whatever the clients do, so a busy node
+  never degrades without bound (law 4).
 
 - 2026-12-24, LDC (by Tom's capability-parity rule): keyword values to Elasticsearch's 32,766
   bytes, refused past it with 400 document_parsing_exception in the library and fintand alike,

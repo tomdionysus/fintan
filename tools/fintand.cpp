@@ -19,7 +19,7 @@
 // in fintand.documents beside the documents. The Elasticsearch API (server/api.h) is served on http.listen.address and
 // http.listen.port, over TLS when http.tls.certificate and http.tls.key are given (their files read again on SIGHUP) and
 // plain HTTP otherwise (server/http_api.h): the HTTP server runs on the helper's io context and hands each request to the
-// worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the system's CSPRNG.
+// worker; the API is ticked after the indexes. New documents' ids are 20 base64url characters from the Suite's entropy.
 //
 // A large index is searched over the cluster's nodes, in rounds over Dannan's messages (server/scatter.h), from
 // search.scatter_documents documents up; what another node asks of this one runs on the worker too.
@@ -35,6 +35,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -45,13 +46,19 @@
 #include <utility>
 
 #include "dagda/context.h"
+#include "dagda/domain/storage_key.h"
+#include "dagda/domain/wrap.h"
 #include "dagda/node.h"
+#include "dagda/store/local_store_files.h"
 #include "dannan/contract/time_source.h"
+#include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
 #include "dannan/encoding/base.h"
 #include "dannan/http/server.h"
-#include "dannan/identity/crypto.h"
+#include "dannan/identity/cluster_key.h"
 #include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
+#include "dannan/storage/file_system.h"
 #include "dannan/supervise/node_program.h"
 #include "fintan/index/indexes.h"
 #include "fintan/schema/document.h"
@@ -79,6 +86,15 @@
 int main(int argc, char** argv) {
   using namespace fintan;
 
+  // The process's ports, before anything that uses them, so they outlive every thread: the crypto Suite every signature,
+  // seal, key exchange and random byte goes through (post-quantum, Dannan's StandardSuite), the file system and the
+  // store's files. Dagda's wrap suite is lent from the same adapters.
+  const dannan::crypto::openssl::StandardSuite crypto;
+  const auto& suite = crypto.suite();
+  dannan::storage::PosixFileSystem files;
+  dagda::store::PosixLocalStoreFiles store_files;
+  const dagda::domain::WrapSuite wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
+
   dannan::supervise::ProgramSpec spec;
   spec.name = "fintand";
   spec.prefix = std::string(server::settings_prefix);
@@ -93,8 +109,10 @@ int main(int argc, char** argv) {
   // The API's certificate, read with the settings, so one that cannot be served (RSA, or a key not the leaf's) stops
   // the start as a setting does, before any node is built.
   std::shared_ptr<dannan::listen::Certificates> certificates;
+  std::filesystem::path key_file;
   spec.configure = [&](const dannan::config::Settings& read, dannan::NodeConfig& config) {
     server::require_node(read, config);
+    key_file = read.path_of("cluster.key").value_or(std::filesystem::path{});
     settings = server::server_settings(read);
     store_options = server::store_options(read, config);
     extent_size = store_options.store.extent_size;
@@ -106,16 +124,27 @@ int main(int argc, char** argv) {
       }
     }
   };
+  // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by, _cat tells
+  // the time from and the store dates its files by.
+  const dannan::contract::SteadyTimeSource steady_time;
+  const dannan::contract::SystemWallClock wall_clock;
   std::unique_ptr<dagda::Node> dagda_node;
   spec.prepare = [&](dannan::Node& built) {
     server::register_forwarding(built.context().routes());
     server::register_shard_search(built.context().routes());
-    dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{});
+    store_options.wall = &wall_clock;
+    store_options.files = &files;
+    store_options.store_files = &store_files;
+    // Domain v1's key, as Dagda 0.9.0 asks a root to make it: the cluster key file loaded as version 1 (SHA-256,
+    // HKDF-SHA256), derived under Macha's label. The same bytes as before, so a store made under Dagda 0.8 opens; it moves
+    // with Dagda's layout v20.
+    const dannan::crypto::openssl::EvpHash sha256(dannan::crypto::algorithm::sha256);
+    const auto v1 = dannan::identity::load_cluster_key(
+        files, key_file, sha256, std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256), dannan::identity::cluster_key_v1);
+    auto key = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
+    dagda_node = std::make_unique<dagda::Node>(built.context(), wrap, std::move(key), std::move(store_options), dagda::Node::OpenLater{});
   };
 
-  // The steady clock the ticks and deadlines are measured by, and the wall clock the plugin checks tokens by and _cat tells the time from.
-  const dannan::contract::SteadyTimeSource steady_time;
-  const dannan::contract::SystemWallClock wall_clock;
   // The worker: fintand's own thread, on which every call to the indexes and the document store runs.
   server::Worker worker;
   std::optional<boost::asio::steady_timer> timer;
@@ -226,15 +255,18 @@ int main(int argc, char** argv) {
     const auto changed = [&](std::string_view index) { indexes->changed(index); };
     documents = std::make_unique<server::DocumentStore>(*objects, *document_registers, *owners, decode, changed);
     indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
-    // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
-    const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
+    // A new document's id: 15 bytes from the Suite's entropy, 20 base64url characters, as Elasticsearch's are.
+    const auto new_id = [&] {
+      std::array<std::uint8_t, 15> bytes{};
+      suite.entropy.fill(bytes);
+      return dannan::encoding::base64url(bytes);
+    };
     server::ApiOptions api_options = settings.api;
-    // The cluster's UUID (server/cluster_uuid.h): made from 16 bytes of the CSPRNG by the first node, read by the others;
+    // The cluster's UUID (server/cluster_uuid.h): made from 16 bytes of the Suite's entropy by the first node, read by the others;
     // while another node is making it, asked again a moment later, for at most 30 s.
-    const auto new_uuid = [] {
-      const auto bytes = dannan::identity::random_bytes(16);
+    const auto new_uuid = [&] {
       std::array<std::uint8_t, 16> held{};
-      std::copy(bytes.begin(), bytes.end(), held.begin());
+      suite.entropy.fill(held);
       return server::uuid_from(held);
     };
     for (int tries = 0;; ++tries) {
@@ -311,8 +343,11 @@ int main(int argc, char** argv) {
         }
       });
     }
-    listener = std::make_unique<dannan::listen::StreamListener>(program.io(), server::http_listener(settings.http.address, settings.http.port, certificates),
-                                                                &steady_time);
+    // Post-quantum first; X25519 and the operator's ECDSA or Ed25519 certificate each under its relaxation, WARNed at
+    // every connection that uses it (Tom, 2026-12-25).
+    auto tuning = server::http_tls_tuning(suite.tls, settings.http_groups, settings.http_certificate, program.logger("tls"));
+    listener = std::make_unique<dannan::listen::StreamListener>(
+        program.io(), server::http_listener(settings.http.address, settings.http.port, certificates, std::move(tuning)), &steady_time);
     http_server =
         std::make_unique<dannan::http::Server>(program.io().get_executor(), std::move(http_options), std::move(router), nullptr, program.logger("http"));
     http_server->serve(*listener);
@@ -321,5 +356,5 @@ int main(int argc, char** argv) {
     log.info(std::string("the Elasticsearch API is served over ") + (certificates ? "HTTPS" : "HTTP") + " on " + settings.http.address + ":" +
              std::to_string(listener->port()));
   };
-  return dannan::supervise::run_node_program(argc, argv, std::move(spec), serve);
+  return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), serve);
 }

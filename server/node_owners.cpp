@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "dannan/identity/node_id.h"
@@ -21,19 +23,20 @@ namespace fintan::server {
 
 namespace {
 
-// Clear of Dagda's types, 515 to 798.
-constexpr auto kForward = static_cast<dannan::net::MessageType>(1024);
+// A type's number is its name's (Dannan 0.16.0), so it cannot meet Dagda's or another system's.
+constexpr std::string_view kForwardName = "fintan/forward";
+constexpr auto kForward = dannan::net::message_type(kForwardName);
 
 }  // namespace
 
 void register_forwarding(dannan::Routes& routes) {
   // Data frames on the data lane, for a _bulk's size. An owner holding a refresh sends nothing meanwhile, so a call is
   // bounded by its deadline alone.
-  routes.add(kForward, dannan::net::Registration{.name = "fintan.forward",
-                                                 .lanes = dannan::net::Lanes::data,
-                                                 .frames = dannan::net::Frames::not_control,
-                                                 .no_progress = std::chrono::milliseconds(0),
-                                                 .stall_notice = std::chrono::milliseconds(0)});
+  routes.add(dannan::net::Registration{.name = std::string(kForwardName),
+                                       .lanes = dannan::net::Lanes::data,
+                                       .frames = dannan::net::Frames::not_control,
+                                       .no_progress = std::chrono::milliseconds(0),
+                                       .stall_notice = std::chrono::milliseconds(0)});
 }
 
 std::optional<std::string> NodeOwners::elsewhere(std::string_view index) {

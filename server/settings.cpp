@@ -16,7 +16,6 @@
 #include <string>
 #include <utility>
 
-#include "dagda/domain/storage_key.h"
 #include "dannan/supervise/node_program.h"
 
 namespace fintan::server {
@@ -95,6 +94,8 @@ void add_settings(config::Reader& reader) {
        })
     reader.settings.push_back(std::move(s));
   dannan::supervise::add_listener_settings(reader, std::string(settings_prefix), "http", http_default_port);
+  dannan::supervise::add_relaxation_setting(reader, std::string(settings_prefix), http_groups_relaxation, http_groups_allows);
+  dannan::supervise::add_relaxation_setting(reader, std::string(settings_prefix), http_certificate_relaxation, http_certificate_allows);
 }
 
 config::Reader program_reader(const config::Environment& environment) {
@@ -132,6 +133,8 @@ ServerSettings server_settings(const config::Settings& settings) {
   }
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
+  out.http_groups = dannan::supervise::relaxation_setting(settings, http_groups_relaxation, http_groups_allows);
+  out.http_certificate = dannan::supervise::relaxation_setting(settings, http_certificate_relaxation, http_certificate_allows);
   out.authentication = authentication_settings(settings);
   if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost") {
     const auto refuse = [&](const std::string& why) {
@@ -148,7 +151,6 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   require_node(settings, node);
   dagda::NodeOptions out;
   out.state = node.state_path / "dagda";
-  out.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(node.key));
   out.heads = true;
   constexpr std::int64_t most = std::numeric_limits<std::int64_t>::max();
   const auto path = settings.path_of("storage.data.path");

@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "dannan/identity/node_id.h"
 #include "dannan/net/message.h"
@@ -22,9 +24,11 @@ namespace fintan::server {
 
 namespace {
 
-// After the forwarded request's, 1024 (server/node_owners.cpp).
-constexpr auto kGather = static_cast<dannan::net::MessageType>(1025);
-constexpr auto kShare = static_cast<dannan::net::MessageType>(1026);
+// A type's number is its name's (Dannan 0.16.0).
+constexpr std::string_view kGatherName = "fintan/gather";
+constexpr std::string_view kShareName = "fintan/share";
+constexpr auto kGather = dannan::net::message_type(kGatherName);
+constexpr auto kShare = dannan::net::message_type(kShareName);
 
 constexpr dannan::net::MessageType type_of(const GatherAsk&) { return kGather; }
 constexpr dannan::net::MessageType type_of(const ShareAsk&) { return kShare; }
@@ -55,12 +59,12 @@ void answer_on(dannan::Context& node, dannan::net::MessageType type, const std::
 void register_shard_search(dannan::Routes& routes) {
   // Data frames on the data lane, for the statistics' and the hits' size. A node searching sends nothing meanwhile, so a
   // call is bounded by its deadline alone.
-  for (const auto& [type, name] : {std::pair{kGather, "fintan.gather"}, std::pair{kShare, "fintan.share"}})
-    routes.add(type, dannan::net::Registration{.name = name,
-                                               .lanes = dannan::net::Lanes::data,
-                                               .frames = dannan::net::Frames::not_control,
-                                               .no_progress = std::chrono::milliseconds(0),
-                                               .stall_notice = std::chrono::milliseconds(0)});
+  for (const auto name : {kGatherName, kShareName})
+    routes.add(dannan::net::Registration{.name = std::string(name),
+                                         .lanes = dannan::net::Lanes::data,
+                                         .frames = dannan::net::Frames::not_control,
+                                         .no_progress = std::chrono::milliseconds(0),
+                                         .stall_notice = std::chrono::milliseconds(0)});
 }
 
 void NodeShards::gather(const std::string& node, const GatherAsk& ask, std::chrono::milliseconds within, std::function<void(GatherAnswer)> done) {

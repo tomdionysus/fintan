@@ -23,7 +23,7 @@
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|stack|release|asan|tsan|coverage}
-DANNAN_TAG=${DANNAN_TAG:-0.14.2}
+DANNAN_TAG=${DANNAN_TAG:-0.16.0}
 DAGDA_TAG=${DAGDA_TAG:-0.8.6}
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 ROOT=$(pwd)

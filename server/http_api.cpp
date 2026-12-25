@@ -118,7 +118,25 @@ Response core_error(Status status, const std::string& reason) {
   return json_response(status, json::value(json::object{{"error", std::move(error)}, {"status", code}}));
 }
 
-dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates) {
+dannan::listen::TlsTuning http_tls_tuning(const dannan::crypto::TlsAlgorithms& suite, const dannan::crypto::Relaxation& groups,
+                                          const dannan::crypto::Relaxation& certificate, const dannan::status::ScopedLogger& logger) {
+  dannan::listen::TlsTuning out;
+  out.groups = suite.groups;
+  out.signature_algorithms = suite.signature_algorithms;
+  out.classical.logger = logger;
+  if (!groups.refuse) {
+    out.groups += ":X25519";
+    out.classical.groups = groups;
+  }
+  if (!certificate.refuse) {
+    out.signature_algorithms += ":ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ed25519";
+    out.classical.certificate = certificate;
+  }
+  return out;
+}
+
+dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates,
+                                             dannan::listen::TlsTuning tuning) {
   dannan::listen::ListenerConfig out;
   out.name = "http";
   out.host = std::move(address);
@@ -126,13 +144,16 @@ dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t 
   if (certificates) {
     out.tls.alpn = {"http/1.1"};
     out.tls.minimum = dannan::listen::TlsVersion::tls13;  // design 9: TLS 1.3 only, above Dannan's 1.2 default
+    out.tls.tuning = std::move(tuning);
   }
   out.certificates = std::move(certificates);
   return out;
 }
 
 void HttpApi::add_routes(dannan::http::Router& router) {
-  const dannan::http::RouteOptions options{.body_limit = _options.body_limit, .idle = _options.idle, .total = std::nullopt};
+  // The handler is held to the wire's bound, as every route was before Dannan 0.16.0.
+  const dannan::http::RouteOptions options{
+      .body_limit = _options.body_limit, .idle = _options.idle, .handler_idle = std::nullopt, .total = std::nullopt, .total_passed = {}};
   for (const auto method : {Verb::get, Verb::head, Verb::put, Verb::post, Verb::delete_}) {
     for (const auto* pattern : {"/", "/{path...}"})
       router.add(method, pattern, [this](std::shared_ptr<dannan::http::Exchange> exchange) { serve(exchange); }, options);

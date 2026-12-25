@@ -46,10 +46,83 @@ Next, in order, each part red then green:
            word; no release without his yes. `git stash` holds the superseded in-memory view.
            The `_mget` byte bound and its settings are done (COMPLETED, 2026-12-24).
            The search byte bound is done (COMPLETED, 2026-12-24; landed 8081a45). Owed at the
-           release gate: the interop gate, TSan and Valgrind (LDC). Now: the keyword bound
+           release gate (LDC): the whole suite on one tree with the Lugh plugin built (445
+           today, not neptune's 410), the interop gate, TSan and Valgrind. Now: the keyword bound
            (Decisions): done, 40cd502 (COMPLETED, 2026-12-24). Next, LDC 2026-12-24: the
-           build-ahead branch on the shared pair `/root/dagda-0160/prefix` (Dannan 5ad4c7ea, Dagda
-           c32134309; none newer yet; rebase when Dannan 0.16.0 lands), after (d).
+           build-ahead branch, now (d is done). The pair is on every build machine (LDC,
+           2026-12-25): `/root/dagda-0160/prefix` is Dannan develop 5ad4c7ea alone, and
+           `/root/dagda-0160/dagda-prefix/usr` is Dagda c32134309 on it (untagged; its version
+           string still says 0.8.6); CMAKE_PREFIX_PATH names both, and the tree's COMMIT file is
+           checked before each build. A feature branch, nothing packaged or deployed from it,
+           merged only after the upstream tags; rebase when Dannan 0.16.0 lands. The Lugh
+           package (`lugh-deb`) is on Jupiter and Mars only.
+           **In progress** on the local branch `feature/build-ahead-dannan-0160` (uncommitted;
+           tree on Mars at `/root/fintan-ahead/{src,build}`, configured with
+           CMAKE_PREFIX_PATH = the two prefixes plus `/root/fintan-work/lugh-deb/root/usr`).
+           Done so far: FINTAN_DANNAN_MINIMUM and DANNAN_TAG moved to 0.16.0 (Dannan's package
+           takes the same minor only). The first build failed in seven files, every fault a
+           Dannan 0.15/0.16 or Dagda API change:
+           - `run_node_program` takes a `const crypto::Suite&` first (0.15.0, "crypto behind
+             ports, post-quantum by default"; Dannan CHANGELOG "Adopting 0.15.0" and
+             docs/upgrading.md): the root must build the suite (an adapter: list it in the IoC
+             check) and give TLS its groups (`TlsTuning.groups = suite.tls.groups`).
+           - StreamListener takes a TimeSource (tests: server_http_api_test.cpp:60);
+             RouteOptions gains `handler_idle` (http_api.cpp:135).
+           - Routes::add takes a Registration by another shape (node_owners.cpp:32,
+             node_shards.cpp:59).
+           - Dagda: NodeOptions has no `key` and StorageKey no `derive_v1` (settings.cpp:151,
+             server_settings_test.cpp:82); the dagda::Node constructor changed (fintand.cpp).
+           Also check: `dannan_DIR` in the cache still read `/usr/lib/...` though the errors are
+           0.16's; confirm which headers and library the build used (`-isystem` lines,
+           `ldd fintan_tests`) before trusting a green run. Read the pair's headers on a build
+           machine (`/root/dagda-0160/prefix/usr/include`, `.../dagda-prefix/usr/include`); the
+           local hook refuses files at another revision. Lugh's package is built on Dannan
+           0.14: the plugin may not link on 0.16 (unknown until the build reaches it).
+           Scope (read 2026-12-25): two upstream moves at once, each one way for a cluster.
+           Dannan 0.15.0 ("crypto behind ports, post-quantum by default"; ~40 Breaking entries,
+           CHANGELOG lines 244-611, docs/upgrading.md): `Node(io, ports, config)` takes
+           `dannan::Ports` the root builds; no component has a clock, file system, entropy,
+           environment or log sink of its own (each from the root); `run_node_program` takes the
+           `crypto::Suite`; TLS takes the Suite's lists at both ends; no system CAs trusted by
+           default. Dannan 0.16.0 (CHANGELOG "Unreleased"): wire 4; a message type is given its
+           number from its name, so `kForward` = 1024 and NodeShards' numbers become names
+           (`fintand/forward`, ...). Dagda 0.9.0 and 0.10.0 (`git show c32134309:CHANGELOG.md`
+           in ../dagda): `dagda::Node` takes the wrap suite and the storage key (NodeOptions::key
+           and StorageKey::derive_v1 gone), message types are `dagda/<message>`, contract 9.
+           Header facts (read on Jupiter from the prefixes):
+           - `supervise::run_node_program(argc, argv, const crypto::Suite&, spec, host)`; the root
+             makes `const dannan::crypto::openssl::StandardSuite crypto;` (header
+             `dannan/crypto/openssl/standard.h`) and passes `crypto.suite()`; the helper builds
+             the node's other ports. TLS: `TlsTuning.groups = suite.tls.groups`,
+             `.signature_algorithms = suite.tls.signature_algorithms` (http_listener needs the
+             suite). `contract::SteadyTimeSource` and `SystemWallClock` still exist.
+           - `StreamListener(io, ListenerConfig, const contract::TimeSource*)`;
+             `http::Server(executor, options, router, readiness, logger)`.
+           - `http::RouteOptions` gains `std::optional<ms> handler_idle` (server.h:200).
+           - `net::RouteTable::add(Registration)` returns the MessageType; Registration has
+             `name` ("system/message", number from the name), lanes, frames, notification,
+             fast_control, ordered, no_progress, stall_notice, on_session. kForward and
+             NodeShards' types become the values add() returns (or the name's number).
+           - Dagda: `Node(context, const domain::WrapSuite&, shared_ptr<const domain::StorageKey>,
+             NodeOptions[, OpenLater])`; `StorageKey::derive_node_local(identity)` (optional) or
+             `require_node_local(identity)`, or `derive_node_local(custody, kdf_v1)`;
+             `domain::WrapSuite` in `dagda/domain/wrap.h:50` (to read: how a root makes it from
+             the Dannan Suite; `dagda/test/fixtures/crypto.h` shows a test's).
+           Each new port the root makes is an adapter for the IoC check's list. Work through
+           the seven failing files, then whatever the next build shows; the Lugh plugin last.
+           State 2026-12-25 (uncommitted, branch feature/build-ahead-dannan-0160): DONE and
+           green, 413 of 413 on corvus-jupiter (clang 19, Release, warnings as errors, Lugh
+           OFF), `ci.sh check` clean, LLMS.yaml passes. The record is in COMPLETED ("Build-ahead
+           on Dannan 0.16.0 and Dagda c32134309"). Waiting: Tom's word to commit on the branch;
+           the upstream tags (Dannan 0.16.0, Dagda 0.10.0) before it merges; then the pins'
+           Dagda minimum and LLMS.yaml's Dagda version move to the tag.
+           - Lugh: its package is on Dannan 0.14, so the plugin is built OFF here (two Dannans
+             in one process otherwise); configure needs `-Ddannan_DIR=/root/dagda-0160/prefix/
+             usr/lib/cmake/dannan`, or Lugh's or the system's 0.14.2 package is found. The 445
+             gate waits on Lugh's own move to 0.16: tell LDC.
+           - Trees: Mars and Jupiter `/root/fintan-ahead/{src,build}` (Lugh OFF, dannan_DIR
+             as above, -isystem confirmed to be the prefixes). Mars build `b6drztkhf` was
+             listing the remaining errors (claim on Mars, 2 cores, until 03:19Z).
            Then `_pit`, the scroll and `_delete_by_query`
            per 9.5, after Tom rules on it.
         d. `took` and `cluster_uuid`: done (COMPLETED, 2026-12-24); committed on Tom's word. Not yet seen on the real cluster: three `fintand`
@@ -149,6 +222,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2026-12-25, Tom ("PQ first, classical relaxed"): on Dannan 0.15 and later, fintand's HTTPS API
+  offers X25519MLKEM768 first and accepts X25519 and an operator's ECDSA or Ed25519 certificate
+  under two named relaxations, each WARNed per connection and each refusable by setting
+  (Dannan's `add_relaxation_setting`). Reason: today's Elasticsearch clients (curl, the Python and
+  Java clients, Kibana) mostly speak neither ML-KEM nor ML-DSA; an operator who wants post-quantum
+  only refuses both.
 - 2026-12-24, LDC (by Tom's capability-parity rule): keyword values to Elasticsearch's 32,766
   bytes, refused past it with 400 document_parsing_exception in the library and fintand alike,
   never dropped silently; a text word past max_token_length (255 characters by default,

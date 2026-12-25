@@ -28,9 +28,13 @@
 //   http.listen.address, http.listen.port: where the Elasticsearch API is served, default 127.0.0.1:9200 (port 0 for
 //     any). An address that is not loopback needs both an authenticator (auth.plugin.path) and TLS, as callers'
 //     passwords and tokens cross it.
-//   http.tls.certificate, http.tls.key: the API's certificate chain (leaf first) and its key, PEM, ECDSA or Ed25519
-//     (an RSA one is refused); given both, the API is served over TLS only, and reloaded on SIGHUP. http.tls.ca is
-//     refused: client certificates are not asked for yet.
+//   http.tls.certificate, http.tls.key: the API's certificate chain (leaf first) and its key, PEM: ML-DSA-65, or ECDSA
+//     or Ed25519 under tls.relaxations.http.certificate (an RSA one is refused); given both, the API is served over TLS only, and reloaded on SIGHUP.
+//     http.tls.ca is refused: client certificates are not asked for yet.
+//   tls.relaxations.http.groups.refuse, tls.relaxations.http.certificate.refuse: the API's TLS offers the Suite's
+//     post-quantum lists first (X25519MLKEM768, ML-DSA-65) and takes X25519 for a client without ML-KEM, and the
+//     operator's ECDSA or Ed25519 certificate for one without ML-DSA, each with a WARN at every connection that uses it
+//     (Dannan's relaxations, server/http_api.h). Each toggle refuses its case; default no.
 //   auth.plugin.path: the authenticator plugin's shared library (fintand/plugin/authenticator.h), an absolute path. None:
 //     every caller may do everything, and the rest of auth.* is refused, as it would protect nothing.
 //   auth.plugin.settings: the plugin's own settings, a map, from the file and secrets.yaml only, handed to it as YAML.
@@ -38,7 +42,8 @@
 //     callers wait.
 //   auth.administrators.scopes, auth.administrators.groups: who may do everything, the roles included.
 //
-// The Dagda store's state is "dagda" under the node's state directory, its key derived from the cluster key, heads on.
+// The Dagda store's state is "dagda" under the node's state directory, heads on. Its key is made by the root: the cluster
+// key file loaded as version 1, derived under Dagda's storage_key_label_v1 (the bytes Dagda 0.8 derived, so a store opens).
 // Every refusal is a dannan::config::ConfigError naming the key, so a setting that cannot be used stops the start
 // (exit 2).
 
@@ -50,6 +55,7 @@
 
 #include "dagda/node.h"
 #include "dannan/config/config.h"
+#include "dannan/crypto/relaxation.h"
 #include "dannan/node.h"
 #include "dannan/supervise/node_program.h"
 #include "server/access.h"
@@ -62,6 +68,11 @@ namespace fintan::server {
 inline constexpr std::string_view settings_prefix = "FINTAND";
 // The API's port when none is given: Elasticsearch's.
 inline constexpr std::uint16_t http_default_port = 9200;
+// The API's TLS relaxations (Dannan's crypto::Relaxation): their names under tls.relaxations, and what each lets through.
+inline constexpr const char* http_groups_relaxation = "http.groups";
+inline constexpr const char* http_groups_allows = "X25519, a key exchange without ML-KEM, for an API client that lacks it";
+inline constexpr const char* http_certificate_relaxation = "http.certificate";
+inline constexpr const char* http_certificate_allows = "an ECDSA or Ed25519 certificate for the API, for a client without ML-DSA";
 // The file read when none is named, if it exists.
 inline constexpr const char* default_config = "/etc/fintand/config.yaml";
 
@@ -79,6 +90,9 @@ struct ServerSettings {
   std::chrono::milliseconds deadline{10000};
   ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
+  // The API's TLS relaxations, as read: accepted with a WARN unless refused.
+  dannan::crypto::Relaxation http_groups;
+  dannan::crypto::Relaxation http_certificate;
   std::optional<AuthenticationSettings> authentication;
   ApiOptions api;  // its bounds on a body and on _mget answers as given, the rest as ApiOptions has them
 };
@@ -97,8 +111,9 @@ void require_node(const dannan::config::Settings& settings, const dannan::NodeCo
 // fintand's settings, checked. Throws dannan::config::ConfigError for a value that cannot be used.
 ServerSettings server_settings(const dannan::config::Settings& settings);
 
-// The Dagda node's options: its state, its key and its DATA backend. Throws dannan::config::ConfigError as
-// require_node does, and without storage.data.path and storage.data.limit.
+// The Dagda node's options: its state and its DATA backend. The store's key is the root's to make, from the file
+// cluster.key names (Dagda 0.9.0 takes it beside the options). Throws dannan::config::ConfigError as require_node
+// does, and without storage.data.path and storage.data.limit.
 dagda::NodeOptions store_options(const dannan::config::Settings& settings, const dannan::NodeConfig& node);
 
 }  // namespace fintan::server

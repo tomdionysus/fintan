@@ -79,7 +79,6 @@ TEST(ServerSettings, TheStoresDataDirectoryIsRequired) {
   EXPECT_EQ(options.pool.backends[0].limit, 1000000u);
   EXPECT_EQ(options.state, std::filesystem::path("/var/lib/fintand/dagda"));
   EXPECT_TRUE(options.heads);
-  EXPECT_TRUE(options.key);
 }
 
 TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
@@ -154,6 +153,18 @@ TEST(ServerSettings, TheApiIsServedOnLoopbackOnly) {
   EXPECT_THROW((void)server_settings(read(with({"--http-listen-address", "0.0.0.0"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read(with({"--http-listen-address", "10.0.0.1"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read(with({"--http-listen-port", "65536"}))), config::ConfigError);
+}
+
+// Tom, 2026-12-25: the API's classical cases are accepted with a WARN unless the operator refuses each.
+TEST(ServerSettings, TheApisTlsRelaxationsAreTakenUnlessRefused) {
+  const auto defaults = server_settings(read(with({})));
+  EXPECT_EQ(defaults.http_groups.name, "http.groups");
+  EXPECT_FALSE(defaults.http_groups.refuse);
+  EXPECT_EQ(defaults.http_certificate.name, "http.certificate");
+  EXPECT_FALSE(defaults.http_certificate.refuse);
+  const auto refused = server_settings(read(with({"--tls-relaxations-http-groups-refuse=yes", "--tls-relaxations-http-certificate-refuse=yes"})));
+  EXPECT_TRUE(refused.http_groups.refuse);
+  EXPECT_TRUE(refused.http_certificate.refuse);
 }
 
 TEST(ServerSettings, TheApiIsServedOverTlsGivenACertificateAndItsKey) {

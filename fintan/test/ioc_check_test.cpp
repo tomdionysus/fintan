@@ -92,6 +92,11 @@ std::vector<Pattern> patterns() {
        {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "process_environment"},
        std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|process_environment)\b)"),
        "const auto& wall = dannan::contract::system_wall_clock();"},
+      // Dannan's and Dagda's concrete ports (Dannan 0.15.0: crypto, files and the environment behind ports): only the root makes them.
+      {"Dannan or Dagda concrete port",
+       {"StandardSuite", "EvpHash", "EvpHkdf", "PosixFileSystem", "PosixLocalStoreFiles", "ProcessEnvironment"},
+       std::regex(R"(\b(?:StandardSuite|Evp[A-Z]\w*|PosixFileSystem|PosixLocalStoreFiles|ProcessEnvironment)\b)"),
+       "const dannan::crypto::openssl::StandardSuite crypto;"},
       // Every lock is one of Dannan's (dannan/contract/thread_safety.h), so the thread-safety analysis sees every one.
       {"unchecked lock",
        {"std::mutex", "std::shared_mutex", "std::recursive_mutex", "std::lock_guard", "std::unique_lock", "std::scoped_lock", "std::shared_lock"},

@@ -2,6 +2,31 @@
 
 The record, newest first.
 
+## 2026-12-25: build-ahead on Dannan 0.16.0 and Dagda c32134309 (branch, uncommitted)
+
+On `feature/build-ahead-dannan-0160`, against the pair's develop prefixes on the cluster
+(Dannan develop 5ad4c7ea, 0.16.0; Dagda c32134309, 0.10.0 unreleased). Nothing packaged or
+deployed from it; it merges only after the upstream tags.
+- Pins: `FINTAN_DANNAN_MINIMUM` and `DANNAN_TAG` 0.16.0.
+- The root makes the crypto Suite (Dannan's StandardSuite, ML-DSA-65), the file system, the
+  store's files and Dagda's WrapSuite at main's top; it loads `cluster.key` as version 1 and
+  derives the store key under `storage_key_label_v1` (the bytes Dagda 0.8 derived, so a store
+  opens); `run_node_program` takes the Suite; new ids and the UUID come from its entropy.
+  settings.cpp no longer makes the key.
+- Wire 4: "fintan/forward", "fintan/gather" and "fintan/share" are numbered from their names.
+- The API's routes keep the old handler bound (`handler_idle` none).
+- TLS (Tom, 2026-12-25, "PQ first, classical relaxed"): `http_tls_tuning` offers X25519MLKEM768
+  and ML-DSA-65 first, then X25519 under `http.groups` and ECDSA or Ed25519 under
+  `http.certificate`, each WARNed per use; `tls.relaxations.http.groups.refuse` and
+  `tls.relaxations.http.certificate.refuse` refuse them (default no).
+- The IoC check forbids Dannan's and Dagda's concrete ports outside the root (seen red once
+  with a PosixFileSystem named in server/settings.cpp).
+- Tests, each seen red first: HttpApiTls (the lists, both ways) and
+  ServerSettings.TheApisTlsRelaxationsAreTakenUnlessRefused. The HTTP test fixture gives the
+  listener and the server a clock and the server a logger.
+- Gate: 413 of 413 on corvus-jupiter, Lugh OFF (Lugh's package is on Dannan 0.14; the 445 gate
+  waits on Lugh's move to 0.16).
+
 ## 2026-12-24: took and cluster_uuid (interop d)
 
 - `took` is measured: Api takes the steady TimeSource (the root's `steady_time`), and a

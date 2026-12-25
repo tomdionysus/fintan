@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "dannan/crypto/relaxation.h"
+#include "dannan/crypto/suite.h"
 #include "dannan/http/server.h"
 #include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
@@ -59,9 +61,16 @@ dannan::http::Response http_response(const ApiReply& reply, bool head);
 // ServerOptions::error_body.
 dannan::http::Response core_error(dannan::http::Status status, const std::string& reason);
 
+// The API's TLS lists (Tom, 2026-12-25): the Suite's post-quantum group and signature algorithms first, then X25519
+// under `groups` and ECDSA and Ed25519 under `certificate`, each relaxation taken with a WARN through `logger` at every
+// connection that uses it. A refused relaxation adds nothing and is left unset, so its case is refused.
+dannan::listen::TlsTuning http_tls_tuning(const dannan::crypto::TlsAlgorithms& suite, const dannan::crypto::Relaxation& groups,
+                                          const dannan::crypto::Relaxation& certificate, const dannan::status::ScopedLogger& logger);
+
 // The listener the API is served on, named "http": its address and port, and TLS over `certificates` when given,
-// offering http/1.1 by ALPN. None: plain HTTP.
-dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates);
+// offering http/1.1 by ALPN, TLS 1.3 only, under `tuning`. None: plain HTTP.
+dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t port, std::shared_ptr<dannan::listen::Certificates> certificates,
+                                             dannan::listen::TlsTuning tuning);
 
 // The header every answer carries, for ServerOptions::default_headers.
 inline constexpr std::string_view kProductHeader = "X-Elastic-Product";

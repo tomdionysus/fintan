@@ -22,9 +22,13 @@
 #include <utility>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
+#include "dannan/crypto/relaxation.h"
+#include "dannan/crypto/suite.h"
 #include "dannan/http/server.h"
 #include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
+#include "dannan/status/log.h"
 #include "dannan/test/fixtures/temp_dir.h"
 #include "fintan/test/api_node.h"
 #include "fintan/test/certificate.h"
@@ -51,19 +55,31 @@ namespace {
 
 using Strings = std::vector<std::string>;
 
+// The listener's clock: its sockets are real.
+const dannan::contract::SteadyTimeSource steady;
+// The Suite's lists, as dannan::crypto::openssl::StandardSuite gives them.
+const dannan::crypto::TlsAlgorithms kSuiteTls{"X25519MLKEM768", "mldsa65"};
+const dannan::status::ScopedLogger quiet(std::make_shared<dannan::status::NullSink>(), "tls");
+
+// The API's lists as fintand serves them, both relaxations accepted: the test's certificate is ECDSA.
+dannan::listen::TlsTuning served_tuning() {
+  return fintan::server::http_tls_tuning(kSuiteTls, {"http.groups", "X25519", false}, {"http.certificate", "ECDSA", false}, quiet);
+}
+
 struct Wire {
   explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr,
                 std::optional<fintan::server::Authentication> authentication = std::nullopt)
       : http_api(
             node.api, std::move(authentication), [this](std::function<void()> work) { boost::asio::post(io, std::move(work)); },
             HttpApiOptions{.body_limit = 1024, .idle = std::chrono::milliseconds(30000)}),
-        listener(io, fintan::server::http_listener("127.0.0.1", 0, std::move(certificates))) {
+        listener(io, fintan::server::http_listener("127.0.0.1", 0, std::move(certificates), served_tuning()), &steady) {
     http::Router router;
     http_api.add_routes(router);
     http::ServerOptions options;
     options.default_headers.set(fintan::server::kProductHeader, fintan::server::kProduct);
     options.error_body = core_error;
-    server.emplace(io.get_executor(), std::move(options), std::move(router));
+    options.time = &steady;
+    server.emplace(io.get_executor(), std::move(options), std::move(router), nullptr, quiet);
     server->serve(listener);
   }
 
@@ -323,4 +339,25 @@ TEST(ServerHttpApi, ACallerIsKnownBeforeItsRequestIsTaken) {
   EXPECT_EQ(principals, (Strings{"bob", "bob", "bob", "bob"}));
   roles_answer = false;
   EXPECT_EQ(wire.exchange(http::Verb::get, "/mail", "", bearer).result(), http::Status::service_unavailable);
+}
+
+// The API's TLS lists (Tom, 2026-12-25): the Suite's first, the classical cases after them, each under its relaxation.
+TEST(HttpApiTls, TheSuitesListsComeFirstAndTheClassicalCasesAfterThem) {
+  const auto tuning = served_tuning();
+  EXPECT_EQ(tuning.groups, "X25519MLKEM768:X25519");
+  EXPECT_EQ(tuning.signature_algorithms, "mldsa65:ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ed25519");
+  ASSERT_TRUE(tuning.classical.groups);
+  EXPECT_EQ(tuning.classical.groups->name, "http.groups");
+  ASSERT_TRUE(tuning.classical.certificate);
+  EXPECT_EQ(tuning.classical.certificate->name, "http.certificate");
+  EXPECT_TRUE(tuning.classical.logger);
+  EXPECT_FALSE(tuning.classical.peer);
+}
+
+TEST(HttpApiTls, ARefusedRelaxationAddsNothing) {
+  const auto tuning = fintan::server::http_tls_tuning(kSuiteTls, {"http.groups", "X25519", true}, {"http.certificate", "ECDSA", true}, quiet);
+  EXPECT_EQ(tuning.groups, "X25519MLKEM768");
+  EXPECT_EQ(tuning.signature_algorithms, "mldsa65");
+  EXPECT_FALSE(tuning.classical.groups);
+  EXPECT_FALSE(tuning.classical.certificate);
 }

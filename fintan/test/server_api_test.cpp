@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <boost/beast/http/verb.hpp>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -72,24 +73,36 @@ ApiRequest request(Verb method, std::string_view target, std::string body = "") 
   return out;
 }
 
+// Where an answer lands: held by the callback, so one given after the call returns (a refresh=wait_for at a later
+// tick) lands in a live slot, not in the call's ended frame (Valgrind, 2026-12-25).
+struct Slot {
+  std::optional<ApiReply> reply;
+  bool answered = false;
+};
+
+Api::Respond into(const std::shared_ptr<Slot>& slot) {
+  return [slot](ApiReply reply) {
+    EXPECT_FALSE(slot->answered) << "answered twice";
+    slot->answered = true;
+    slot->reply = std::move(reply);
+  };
+}
+
 // The answer given within handle(); none when it waits.
 std::optional<ApiReply> call(Api& api, Verb method, std::string_view target, std::string body = "") {
-  std::optional<ApiReply> out;
-  api.handle(request(method, target, std::move(body)), [&](ApiReply reply) {
-    EXPECT_FALSE(out) << "answered twice";
-    out = std::move(reply);
-  });
-  return out;
+  const auto slot = std::make_shared<Slot>();
+  api.handle(request(method, target, std::move(body)), into(slot));
+  return std::exchange(slot->reply, std::nullopt);
 }
 
 // The same, from a caller with these grants alone; every request here is answered at once.
 ApiReply call_as(const server::Access& access, Api& api, Verb method, std::string_view target, std::string body = "") {
   auto asked = request(method, target, std::move(body));
   asked.access = access;
-  std::optional<ApiReply> out;
-  api.handle(asked, [&](ApiReply reply) { out = std::move(reply); });
-  EXPECT_TRUE(out) << target;
-  return out.value_or(ApiReply{});
+  const auto slot = std::make_shared<Slot>();
+  api.handle(asked, into(slot));
+  EXPECT_TRUE(slot->reply) << target;
+  return std::exchange(slot->reply, std::nullopt).value_or(ApiReply{});
 }
 
 json::value parsed(std::string_view text) {

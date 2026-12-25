@@ -2,6 +2,29 @@
 
 ## Resume here
 
+**Now (2026-12-25), the release gate's sanitizers on develop 2632e22, asked by LDC:**
+- Valgrind DONE once, on corvus-saturn (`/root/fintan-gate`, RelWithDebInfo, clang 19, Lugh
+  OFF; Valgrind 3.24 installed there; log `valgrind.log`): 410 of 410 pass, but memcheck fails
+  (exit 99): leaks only, no invalid reads or writes. 10 blocks, 1,800 bytes definitely lost and
+  18,807 indirectly, 85 contexts. Two sites: `Api::wrote` under `index_document`
+  (server/api.cpp, 2 records), and a boost::json object made in `Gathered::settle()`
+  (api.cpp:986, from the `_bulk` path `Api::go_on` lambda at 1184, test `three_large` in
+  server_api_test.cpp:423; 6 records). CAUSE FOUND, in the tests, not the server: the helpers
+  `call` and `call_as` (server_api_test.cpp) and `Fixture::call` (server_several_indexes_test.cpp)
+  captured their local `out` by reference; a refresh=wait_for answer given at a later tick was
+  moved into the ended frame (undefined behaviour) and never destroyed. Fixed (uncommitted):
+  the slot is a shared_ptr the callback holds. Valgrind's leak records were the red; the rerun
+  is green: 410 of 410, 0 errors, 0 bytes definitely or indirectly lost (saturn, 13:5xZ).
+  LDC told. The commit waits on Tom.
+- TSan: not yet run. Saturn was yielded to Dagda after Valgrind; queued again (`claim-board
+  wait --any`, 2 cores). Then `tools/ci.sh tsan` on a fresh develop export
+  (JOBS=2; it builds the pinned stack under TSan). Counts to LDC.
+- Build-ahead committed 156811c on feature/build-ahead-dannan-0160 (Tom's word), pushed to
+  origin and forge; not merged until the upstream tags. Its plan text is on that branch's
+  ACTIVE.md (item 11d part 3 c); develop's copy of this file does not carry it.
+- Law 2's new text committed d3ea15c on develop and pushed (Tom's word); the reserved shares
+  it owes are a plan for Tom before code (below).
+
 Fintan, "The Full-Text Index", is a library and a server. The scaffold and design step 1
 (section 8) are done (record: `TODO/COMPLETED.md`): the Unicode layer, the stemmer, the
 analyser, the schema and the document, and the in-memory reference index every later format

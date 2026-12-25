@@ -9,6 +9,7 @@
 
 #include <boost/beast/http/verb.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -57,10 +58,11 @@ struct Several : testing::Test {
     for (const auto& [name, value] : query) request.query.emplace(name, value);
     request.body = std::move(body);
     request.access = access;
-    std::optional<ApiReply> out;
-    node.api.handle(request, [&](ApiReply reply) { out = std::move(reply); });
-    EXPECT_TRUE(out);
-    return out.value_or(ApiReply{});
+    // Held by the callback, so an answer given after the call returns lands in a live slot (Valgrind, 2026-12-25).
+    const auto out = std::make_shared<std::optional<ApiReply>>();
+    node.api.handle(request, [out](ApiReply reply) { *out = std::move(reply); });
+    EXPECT_TRUE(*out);
+    return std::exchange(*out, std::nullopt).value_or(ApiReply{});
   }
 
   void create(const std::string& index, const std::string& properties) {

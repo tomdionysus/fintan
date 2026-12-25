@@ -19,6 +19,7 @@
 #include "fintan/reference/reference_index.h"
 #include "fintan/store/store.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_store.h"
 
 // Merging a shard (design 4): the tiered policy's choice, and a writer merging behind its writes, within its budget,
@@ -39,6 +40,9 @@ namespace query = fintan::query;
 
 namespace {
 
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
+
 using namespace fintan::test::differential;
 
 const ShardName kShard{"mail", 0};
@@ -48,7 +52,7 @@ const std::string kLease = "fintan/mail/0";
 MergePolicy eager() { return MergePolicy{3, std::uint64_t{1} << 40, std::uint64_t{1} << 40, 30, std::uint64_t{1} << 40}; }
 
 ShardWriter writer_on(FakeNode& node, const WriterLease& lease, MergePolicy policy, FlushBounds bounds = {}) {
-  return ShardWriter(node, node, node, kLease, lease, schema(), kShard, bounds, policy);
+  return ShardWriter(node, node, node, at_once, kLease, lease, schema(), kShard, bounds, policy);
 }
 
 Searcher reader_of(ShardReader& reader) {
@@ -194,7 +198,8 @@ TEST(ShardMerge, MergesWithChangesPendingAndAnswersAsTheReferenceIndex) {
   EXPECT_GT(tally.hits, 10 * 20 / 5) << tally.refused << " refused";
 }
 
-TEST(ShardMerge, StaysBehindADueFlushAndWithinItsBudget) {
+// Law 2: a merge waits on its budget, never on a due flush, so that merges keep up under a steady stream of writes.
+TEST(ShardMerge, MergesBesideADueFlushAndWithinItsBudget) {
   Generator generate(901);
   const auto documents = generate.corpus(40);
   ASSERT_GE(documents.size(), 6u);
@@ -213,29 +218,182 @@ TEST(ShardMerge, StaysBehindADueFlushAndWithinItsBudget) {
   EXPECT_TRUE(writer.merge_due(0));
   writer.put(documents[next++], 0);
   EXPECT_TRUE(writer.due(100));
-  EXPECT_FALSE(writer.merge_due(100));  // behind the due flush
-  EXPECT_FALSE(writer.merge(100));
-  EXPECT_TRUE(writer.merge_due(99));  // not yet due: the pending change waits
+  EXPECT_TRUE(writer.merge_due(100));  // beside the due flush
   std::uint64_t merged = 0;
   for (const auto& entry : writer.manifest().segments) merged += entry.bytes;
   const auto generation = writer.manifest().generation;
-  EXPECT_TRUE(writer.merge(99));
+  EXPECT_TRUE(writer.merge(100));
   EXPECT_EQ(writer.manifest().generation, generation + 1);
   EXPECT_EQ(writer.manifest().cursor, "c");
   EXPECT_EQ(writer.manifest().segments.size(), 1u);
-  EXPECT_EQ(writer.pending(), 1u);
+  EXPECT_EQ(writer.pending(), 1u);  // the pending change waits for its flush
 
   // The budget: merging those bytes at 1000 a second holds the next merge back merged milliseconds.
   writer.flush("d");
-  writer.put(documents[next++], 99);
+  writer.put(documents[next++], 100);
   writer.flush("e");
   ASSERT_EQ(writer.manifest().segments.size(), 3u);
-  const auto after = static_cast<std::int64_t>(99 + merged);
+  const auto after = static_cast<std::int64_t>(100 + merged);
   EXPECT_FALSE(writer.merge_due(after - 1));
   EXPECT_FALSE(writer.merge(after - 1));
   EXPECT_TRUE(writer.merge_due(after));
   EXPECT_TRUE(writer.merge(after));
   EXPECT_EQ(writer.manifest().segments.size(), 1u);
+}
+
+// Law 2: the merge's reading, merging and writing run on the background; the call that starts it does none of them and
+// commits nothing, and a later call commits what the background made.
+TEST(ShardMerge, RunsOnTheBackgroundAndCommitsAtALaterCall) {
+  Generator generate(905);
+  const auto documents = generate.corpus(40);
+  ASSERT_GE(documents.size(), 6u);
+  FakeCluster cluster;
+  FakeNode node(cluster, "n1");
+  const auto lease = node.acquire(kLease);
+  ASSERT_TRUE(lease);
+  fintan::test::HeldBackground background;
+  ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
+  ReferenceIndex reference(schema());
+  for (std::size_t d = 0; d < 6; ++d) {
+    reference.put(documents[d]);
+    writer.put(documents[d], 0);
+    if (d % 2 == 1) writer.flush("c");
+  }
+  const auto before = writer.manifest();
+  const auto objects = cluster.object_count();
+  const auto commits = cluster.commits();
+  EXPECT_TRUE(writer.merge_due(0));
+  EXPECT_FALSE(writer.merge(0));  // started, not committed
+  EXPECT_EQ(background.held(), 1u);
+  EXPECT_EQ(cluster.object_count(), objects);  // nothing read into a merge, nothing written
+  EXPECT_EQ(writer.manifest(), before);
+  EXPECT_FALSE(writer.merge_due(1));  // one at a time, and that one not done
+  EXPECT_FALSE(writer.merge(1));
+  EXPECT_EQ(background.held(), 1u);
+
+  EXPECT_EQ(background.run_all(), 1u);
+  EXPECT_GT(cluster.object_count(), objects);
+  EXPECT_EQ(cluster.commits(), commits);  // the background never commits
+  EXPECT_TRUE(writer.merge_due(2));
+  EXPECT_TRUE(writer.merge(2));
+  EXPECT_EQ(writer.manifest().generation, before.generation + 1);
+  EXPECT_EQ(writer.manifest().segments.size(), 1u);
+  ShardReader reader(node, node, kShard);
+  reader.refresh();
+  Tally tally;
+  for (int r = 0; r < 30; ++r) differ(tally, reference, reader_of(reader), generate.request(true), true, "request " + std::to_string(r));
+  EXPECT_GT(tally.hits, 0);
+}
+
+// What the shard changes while a merge runs stands after it commits: a document removed or put again since the merge
+// read its inputs is deleted in its output, and later flushes find the output's documents where they are.
+TEST(ShardMerge, KeepsWhatChangedWhileItRan) {
+  Generator generate(906);
+  auto documents = generate.corpus(40);
+  ASSERT_GE(documents.size(), 6u);
+  FakeCluster cluster;
+  FakeNode node(cluster, "n1");
+  const auto lease = node.acquire(kLease);
+  ASSERT_TRUE(lease);
+  fintan::test::HeldBackground background;
+  ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
+  ReferenceIndex reference(schema());
+  for (std::size_t d = 0; d < 6; ++d) {
+    reference.put(documents[d]);
+    writer.put(documents[d], 0);
+    if (d % 2 == 1) writer.flush("c");
+  }
+  EXPECT_FALSE(writer.merge(0));
+  ASSERT_EQ(background.held(), 1u);
+
+  ASSERT_TRUE(writer.remove(documents[0].id, documents[0].version + 1, 1));
+  reference.remove(documents[0].id, documents[0].version + 1);
+  auto again = documents[3];
+  again.version += 1;
+  ASSERT_TRUE(writer.put(again, 1));
+  reference.put(again);
+  writer.flush("d");  // segment 0 keeps document 1 live; segment 1 loses document 3
+  ASSERT_EQ(writer.manifest().segments.size(), 4u);
+
+  background.run_all();
+  EXPECT_TRUE(writer.merge(2));
+  ASSERT_EQ(writer.manifest().segments.size(), 2u);
+  const auto& output = writer.manifest().segments.back();
+  EXPECT_EQ(output.documents, 6u);
+  EXPECT_EQ(output.deleted, 2u);
+  EXPECT_FALSE(output.deletes.empty());
+  EXPECT_EQ(writer.manifest().cursor, "d");
+
+  auto third = documents[2];
+  third.version += 1;
+  ASSERT_TRUE(writer.put(third, 3));
+  reference.put(third);
+  writer.flush("e");
+  EXPECT_EQ(writer.manifest().segments[1].deleted, 3u);  // found in the output
+  ShardReader reader(node, node, kShard);
+  reader.refresh();
+  Tally tally;
+  for (int r = 0; r < 40; ++r) differ(tally, reference, reader_of(reader), generate.request(false), false, "request " + std::to_string(r));
+  EXPECT_GT(tally.hits, 0);
+}
+
+// A merge whose inputs left the manifest while it ran (every document of one deleted) commits nothing; nor does one
+// the background failed, whose failure the next call throws, the shard as it was.
+TEST(ShardMerge, DropsAMergeWhoseInputsWentAndThrowsOneThatFailed) {
+  Generator generate(907);
+  const auto documents = generate.corpus(40);
+  ASSERT_GE(documents.size(), 6u);
+  FakeCluster cluster;
+  FakeNode node(cluster, "n1");
+  const auto lease = node.acquire(kLease);
+  ASSERT_TRUE(lease);
+  fintan::test::HeldBackground background;
+  ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
+  ReferenceIndex reference(schema());
+  for (std::size_t d = 0; d < 3; ++d) {
+    reference.put(documents[d]);
+    writer.put(documents[d], 0);
+    writer.flush("c");
+  }
+  EXPECT_FALSE(writer.merge(0));
+  ASSERT_TRUE(writer.remove(documents[0].id, documents[0].version + 1, 1));
+  reference.remove(documents[0].id, documents[0].version + 1);
+  writer.flush("d");
+  ASSERT_EQ(writer.manifest().segments.size(), 2u);
+  background.run_all();
+  const auto commits = cluster.commits();
+  const auto before = writer.manifest();
+  EXPECT_FALSE(writer.merge(2));
+  EXPECT_EQ(cluster.commits(), commits);
+  EXPECT_EQ(writer.manifest(), before);
+
+  for (std::size_t d = 3; d < 5; ++d) {
+    reference.put(documents[d]);
+    writer.put(documents[d], 3);
+    writer.flush("e");
+  }
+  ASSERT_EQ(writer.manifest().segments.size(), 4u);
+  EXPECT_FALSE(writer.merge(3));
+  ASSERT_EQ(background.held(), 1u);
+  cluster.refuse_next(1);
+  background.run_all();
+  cluster.refuse_next(0);
+  const auto standing = writer.manifest();
+  EXPECT_THROW(writer.merge(4), fintan::store::Unavailable);
+  EXPECT_EQ(writer.manifest(), standing);
+  background.refuse(true);  // a full queue: nothing started, asked again later
+  EXPECT_FALSE(writer.merge(5));
+  EXPECT_EQ(background.held(), 0u);
+  EXPECT_FALSE(writer.merging());
+  background.refuse(false);
+  EXPECT_FALSE(writer.merge(5));  // started again
+  background.run_all();
+  EXPECT_TRUE(writer.merge(6));
+  ShardReader reader(node, node, kShard);
+  reader.refresh();
+  Tally tally;
+  for (int r = 0; r < 40; ++r) differ(tally, reference, reader_of(reader), generate.request(false), false, "request " + std::to_string(r));
+  EXPECT_GT(tally.hits, 0);
 }
 
 TEST(ShardMerge, AFaultOrALostLeaseCommitsNothing) {

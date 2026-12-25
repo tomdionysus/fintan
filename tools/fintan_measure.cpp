@@ -23,6 +23,7 @@
 
 #include "fintan/index/indexes.h"
 #include "fintan/index/source.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_store.h"
 #include "fintan/test/generator.h"
 
@@ -82,7 +83,8 @@ void measure(const Shape& shape, std::uint64_t seed) {
   MemorySource source;
   IndexesBounds bounds;
   bounds.readers = std::max<std::size_t>(shape.indexes, 1);
-  Indexes indexes(node, node, node, source, bounds);
+  fintan::test::InlineBackground at_once;  // merges within the tick, as the measured rates assume
+  Indexes indexes(node, node, node, at_once, source, bounds);
 
   std::vector<std::string> names;
   std::size_t documents = 0;

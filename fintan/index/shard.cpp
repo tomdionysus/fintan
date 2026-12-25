@@ -8,6 +8,8 @@
 #include "fintan/index/shard.h"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
 #include <map>
 #include <utility>
 
@@ -112,11 +114,12 @@ void check_id(std::string_view id) {
 
 }  // namespace
 
-ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, std::string lease_name, WriterLease lease,
-                         schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy)
+ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, std::string lease_name,
+                         WriterLease lease, schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy)
     : _objects(objects),
       _registers(registers),
       _leases(leases),
+      _background(background),
       _lease_name(std::move(lease_name)),
       _schema(std::move(schema)),
       _name(std::move(name)),
@@ -305,27 +308,89 @@ std::vector<std::size_t> choose_merge(const std::vector<SegmentEntry>& segments,
   return {};
 }
 
+struct ShardWriter::Merging {
+  Merging(std::vector<SegmentEntry> inputs, std::vector<std::vector<bool>> deleted, schema::Schema schema)
+      : inputs(std::move(inputs)), deleted(std::move(deleted)), schema(std::move(schema)) {}
+
+  // On the background: reads the inputs, merges them and writes the output, catching what that throws; the writer reads
+  // the result once done is set.
+  void run(store::Objects& objects) {
+    try {
+      std::vector<segment::Segment> segments;
+      for (const auto& entry : inputs) segments.push_back(segment::Segment::open(fetch_segment(objects, entry)));
+      std::vector<segment::MergeSource> sources;
+      for (std::size_t i = 0; i < segments.size(); ++i) sources.push_back({&segments[i], deleted[i]});
+      std::string bytes = segment::merge(schema, sources);
+      const auto added = segment::Segment::open(bytes);
+      for (std::uint32_t d = 0; d < added.size(); ++d) ids.push_back(added.id(d));
+      if (added.size() > 0) output = entry_of(added, put_segment(objects, bytes), bytes.size(), schema);
+    } catch (...) {
+      failure = std::current_exception();
+    }
+    done.store(true, std::memory_order_release);
+  }
+
+  // What it read, fixed before it starts.
+  const std::vector<SegmentEntry> inputs;
+  const std::vector<std::vector<bool>> deleted;
+  const schema::Schema schema;
+  // What it made: written before done, read after it.
+  std::optional<SegmentEntry> output;  // none when no document of the inputs was live
+  std::vector<std::string> ids;        // the output's documents, in order
+  std::exception_ptr failure;
+  std::atomic<bool> done{false};
+};
+
 bool ShardWriter::merge_due(std::int64_t now_ms) const {
-  if (due(now_ms) || (_merge_after_ms && now_ms < *_merge_after_ms)) return false;
+  if (_merging) return _merging->done.load(std::memory_order_acquire);
+  if (_merge_after_ms && now_ms < *_merge_after_ms) return false;
   return !choose_merge(_manifest.segments, _policy).empty();
 }
 
 bool ShardWriter::merge(std::int64_t now_ms) {
   if (!merge_due(now_ms)) return false;
-  const auto chosen = choose_merge(_manifest.segments, _policy);
-  if (!_leases.stands(_lease_name, _manifest.lease)) throw LostLease("the writer's lease no longer stands");
+  if (!_merging) {
+    const auto chosen = choose_merge(_manifest.segments, _policy);
+    if (!_leases.stands(_lease_name, _manifest.lease)) throw LostLease("the writer's lease no longer stands");
+    std::vector<SegmentEntry> inputs;
+    std::vector<std::vector<bool>> deleted;
+    for (const std::size_t s : chosen) {
+      inputs.push_back(_manifest.segments[s]);
+      deleted.push_back(_deleted[s]);
+    }
+    _merging = std::make_shared<Merging>(std::move(inputs), std::move(deleted), _schema);
+    if (!_background.run([job = _merging, &objects = _objects] { job->run(objects); })) {
+      _merging.reset();  // refused: asked again at the next call
+      return false;
+    }
+    if (!_merging->done.load(std::memory_order_acquire)) return false;
+  }
+  const auto job = std::move(_merging);
+  _merging.reset();
+  return finish_merge(*job, now_ms);
+}
+
+bool ShardWriter::finish_merge(const Merging& job, std::int64_t now_ms) {
+  if (job.failure) std::rethrow_exception(job.failure);
+  std::uint64_t input_bytes = 0;
+  for (const auto& entry : job.inputs) input_bytes += entry.bytes;
+  const auto budget = now_ms + static_cast<std::int64_t>(input_bytes * 1000 / _policy.bytes_per_second);
+
+  // The inputs where the manifest holds them now: a flush since may have moved them, or dropped one wholly deleted.
+  std::vector<std::size_t> chosen;
+  for (const auto& input : job.inputs) {
+    const auto key = key_of(input);
+    std::size_t s = 0;
+    while (s < _manifest.segments.size() && key_of(_manifest.segments[s]) != key) ++s;
+    if (s == _manifest.segments.size() || job.schema.version() != _schema.version()) {
+      _merge_after_ms = budget;
+      return false;
+    }
+    chosen.push_back(s);
+  }
+  std::sort(chosen.begin(), chosen.end());
 
   // As flush: nothing of this writer's changes until the commit has landed.
-  std::vector<segment::Segment> inputs;
-  std::uint64_t input_bytes = 0;
-  for (const std::size_t s : chosen) {
-    inputs.push_back(segment::Segment::open(fetch_segment(_objects, _manifest.segments[s])));
-    input_bytes += _manifest.segments[s].bytes;
-  }
-  std::vector<segment::MergeSource> sources;
-  for (std::size_t i = 0; i < chosen.size(); ++i) sources.push_back({&inputs[i], _deleted[chosen[i]]});
-  std::string bytes = segment::merge(_schema, sources);
-
   Manifest next = _manifest;
   next.generation += 1;
   std::vector<std::vector<bool>> deleted;
@@ -337,11 +402,20 @@ bool ShardWriter::merge(std::int64_t now_ms) {
     next.segments.push_back(_manifest.segments[s]);
     deleted.push_back(_deleted[s]);
   }
-  std::optional<segment::Segment> added;
-  added = segment::Segment::open(bytes);
-  if (added->size() > 0) {
-    next.segments.push_back(entry_of(*added, put_segment(_objects, bytes), bytes.size(), _schema));
-    deleted.emplace_back(added->size());
+  // An output document is live while the id's live copy is still in an input; one removed or put again since is not.
+  std::vector<bool> gone(job.ids.size());
+  for (std::size_t d = 0; d < job.ids.size(); ++d) {
+    const auto at = _where.find(job.ids[d]);
+    gone[d] = at == _where.end() || !std::binary_search(chosen.begin(), chosen.end(), at->second.first);
+  }
+  const auto deletions = static_cast<std::uint32_t>(std::count(gone.begin(), gone.end(), true));
+  const bool added = job.output && deletions < job.output->documents;
+  if (added) {
+    auto entry = *job.output;
+    entry.deleted = deletions;
+    if (deletions > 0) entry.deletes = _objects.put(encode_deletes(gone));
+    next.segments.push_back(std::move(entry));
+    deleted.push_back(gone);
   }
   commit(next);
 
@@ -353,11 +427,12 @@ bool ShardWriter::merge(std::int64_t now_ms) {
       ++at;
     }
   }
-  if (added->size() > 0)
-    for (std::uint32_t d = 0; d < added->size(); ++d) _where.insert_or_assign(added->id(d), std::pair{next.segments.size() - 1, d});
+  if (added)
+    for (std::uint32_t d = 0; d < job.ids.size(); ++d)
+      if (!gone[d]) _where.insert_or_assign(job.ids[d], std::pair{next.segments.size() - 1, d});
   _manifest = std::move(next);
   _deleted = std::move(deleted);
-  _merge_after_ms = now_ms + static_cast<std::int64_t>(input_bytes * 1000 / _policy.bytes_per_second);
+  _merge_after_ms = budget;
   return true;
 }
 

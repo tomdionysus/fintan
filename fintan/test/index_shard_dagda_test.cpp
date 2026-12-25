@@ -23,6 +23,7 @@
 #include "fintan/reference/reference_index.h"
 #include "fintan/store/dagda_store.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 
 // One shard over Dagda on three in-process nodes (design 4): a writer losing its lease in the middle of a flush, a stale
 // writer's register coming back, and a node rejoining with old manifests. Each reader answers as the reference index.
@@ -36,6 +37,9 @@ namespace query = fintan::query;
 namespace store = fintan::store;
 
 namespace {
+
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
 
 using namespace fintan::test::differential;
 
@@ -79,7 +83,7 @@ struct On {
   store::DagdaRegisters registers;
   store::DagdaLeases leases;
 
-  ShardWriter writer(const WriterLease& lease) { return ShardWriter(objects, registers, leases, kLease, lease, schema(), kShard, {}); }
+  ShardWriter writer(const WriterLease& lease) { return ShardWriter(objects, registers, leases, at_once, kLease, lease, schema(), kShard, {}); }
   std::vector<std::string> keys() {
     std::vector<std::string> out;
     for (const auto& [key, value] : registers.list(fintan::index::shard_prefix(kShard.index, kShard.shard))) out.push_back(key);
@@ -127,7 +131,7 @@ TEST(ShardDagda, AWriterLosingItsLeaseMidFlushCommitsNothing) {
   const auto lease = a.leases.acquire(kLease);
   ASSERT_TRUE(lease);
   Interrupted objects(a.objects);
-  ShardWriter old(objects, a.registers, a.leases, kLease, *lease, schema(), kShard, {});
+  ShardWriter old(objects, a.registers, a.leases, at_once, kLease, *lease, schema(), kShard, {});
   for (std::size_t d = 0; d < documents.size() / 2; ++d) old.put(documents[d], 0);
   old.flush("half");
 

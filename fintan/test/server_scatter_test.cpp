@@ -18,6 +18,7 @@
 
 #include "fintan/reference/reference_index.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_owners.h"
 #include "fintan/test/fake_shard_nodes.h"
 #include "fintan/test/fake_source.h"
@@ -45,6 +46,9 @@ namespace query = fintan::query;
 
 namespace {
 
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
+
 using fintan::test::differential::schema;
 
 constexpr milliseconds kDeadline{8000};
@@ -62,7 +66,7 @@ struct Three : testing::Test {
   FakeCluster cluster, leases;
   FakeSource source;
   FakeNode node_a{cluster, "a"}, node_b{cluster, "b"}, node_c{cluster, "c"};
-  Indexes a{node_a, node_a, node_a, source}, b{node_b, node_b, node_b, source}, c{node_c, node_c, node_c, source};
+  Indexes a{node_a, node_a, node_a, at_once, source}, b{node_b, node_b, node_b, at_once, source}, c{node_c, node_c, node_c, at_once, source};
   FakePeers peers;
   FakeOwners owners{leases, "a", &peers};
   SetTime time;
@@ -206,7 +210,7 @@ TEST_F(ServerScatter, GoesRoundANodeThatFails) {
   others.silent.clear();
   FakeCluster empty;
   FakeNode behind(empty, "b");
-  Indexes sees_nothing(behind, behind, behind, source);
+  Indexes sees_nothing(behind, behind, behind, at_once, source);
   others.nodes["b"] = &sees_nothing;
   answer = ask("mail", everything());
   ASSERT_TRUE(answer.results);

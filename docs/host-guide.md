@@ -26,7 +26,7 @@ One `fintan::index::Indexes` (`fintan/index/indexes.h`) serves every index in on
 space on one node. The host's composition root makes it, hands it the ports, and owns it:
 
 ```cpp
-Indexes indexes(objects, registers, leases, source, bounds);
+Indexes indexes(objects, registers, leases, background, source, bounds);
 ```
 
 | It is given | What it is | Header |
@@ -34,6 +34,7 @@ Indexes indexes(objects, registers, leases, source, bounds);
 | `store::Objects&` | immutable objects by content id: segments and delete bitmaps | `fintan/store/store.h` |
 | `store::Registers&` | one register space: index records and shard manifests | `fintan/store/store.h` |
 | `store::Leases&` | writer leases by name: Dagda's, or the host's own | `fintan/store/store.h` |
+| `index::Background&` | where a merge's reading, merging and writing run, off the caller's thread; only its commit comes back, at a later tick | `fintan/index/background.h` |
 | `index::DocumentSource&` | the host's documents, as changes past a cursor | `fintan/index/source.h` |
 | `IndexesBounds` | readers held open, flush and merge bounds, idle time, pull sizes, split size | `fintan/index/indexes.h` |
 
@@ -42,6 +43,15 @@ that needs it, and calls `tick` from its own timer.
 
 **One caller at a time.** `Indexes` is not locked: the host serialises its calls, from one
 thread or under its own lock. Searches and ticks are calls like any other.
+
+**Merges run on the host's background** (law 2: a client never waits behind background
+work). A tick starts a merge with `Background::run` and returns; a later tick commits what
+it made, or drops it if the segments it read have gone. The work touches only
+`store::Objects`, which must be callable from that thread beside the host's caller. The
+host stops its background (waiting for the work under way) before it lets the objects go.
+A host with no other thread may run the work at once, inside `run`; its merges then hold
+its ticks, as `fintan_measure` does. fintand runs them on Dannan's node pool, as
+speculative frames the node's gate paces (`server/node_background.h`).
 
 ## Wiring the ports over Dagda
 

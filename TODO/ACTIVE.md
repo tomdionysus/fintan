@@ -2,28 +2,60 @@
 
 ## Resume here
 
-**Now (2026-12-25), the release gate's sanitizers on develop 2632e22, asked by LDC:**
-- Valgrind DONE once, on corvus-saturn (`/root/fintan-gate`, RelWithDebInfo, clang 19, Lugh
-  OFF; Valgrind 3.24 installed there; log `valgrind.log`): 410 of 410 pass, but memcheck fails
-  (exit 99): leaks only, no invalid reads or writes. 10 blocks, 1,800 bytes definitely lost and
-  18,807 indirectly, 85 contexts. Two sites: `Api::wrote` under `index_document`
-  (server/api.cpp, 2 records), and a boost::json object made in `Gathered::settle()`
-  (api.cpp:986, from the `_bulk` path `Api::go_on` lambda at 1184, test `three_large` in
-  server_api_test.cpp:423; 6 records). CAUSE FOUND, in the tests, not the server: the helpers
-  `call` and `call_as` (server_api_test.cpp) and `Fixture::call` (server_several_indexes_test.cpp)
-  captured their local `out` by reference; a refresh=wait_for answer given at a later tick was
-  moved into the ended frame (undefined behaviour) and never destroyed. Fixed (uncommitted):
-  the slot is a shared_ptr the callback holds. Valgrind's leak records were the red; the rerun
-  is green: 410 of 410, 0 errors, 0 bytes definitely or indirectly lost (saturn, 13:5xZ).
-  LDC told. The commit waits on Tom.
-- TSan: not yet run. Saturn was yielded to Dagda after Valgrind; queued again (`claim-board
-  wait --any`, 2 cores). Then `tools/ci.sh tsan` on a fresh develop export
-  (JOBS=2; it builds the pinned stack under TSan). Counts to LDC.
-- Build-ahead committed 156811c on feature/build-ahead-dannan-0160 (Tom's word), pushed to
-  origin and forge; not merged until the upstream tags. Its plan text is on that branch's
-  ACTIVE.md (item 11d part 3 c); develop's copy of this file does not carry it.
-- Law 2's new text committed d3ea15c on develop and pushed (Tom's word); the reserved shares
-  it owes are a plan for Tom before code (below).
+**Now (2026-12-25): law 2's defects on develop, red first (LDC's ruling, Tom's defaults).**
+Plan and answers: `TODO/2026-12-25-law2-shares-plan.md` (uncommitted; LDC asked that it be
+committed, which waits on Tom's word like every commit). Two defects break law 2 today:
+(a) `ShardWriter::merge_due` refuses while a flush is due, so merges starve under steady
+writes (e.g. ticks at least `flush.age_ms` apart with writes between); (b) a merge (up to
+256 MiB) runs on the worker, so clients wait behind it. State (uncommitted, not yet built):
+- WRITTEN: port `fintan/index/background.h`; fakes `fintan/test/fake_background.h`
+  (InlineBackground, HeldBackground); `store::Objects` contract line; ShardWriter and Indexes
+  take `Background&` (every test site passes a file-scope `at_once`; fintan_measure inline);
+  host-guide row and paragraph. ShardWriter: `struct Merging` (shard.cpp) run on the
+  background, `finish_merge` commits on the caller (inputs found by key_of, a gone input or
+  changed schema discards, ids not still live in an input marked deleted, budget set on
+  commit or discard, a failure rethrown at the call that finds it), `merging()`;
+  `merge_due` drops the due() rule. Indexes::tick_writer: flush, then merge (no else); a
+  writer is not let go idle while merging.
+- TESTS, red seen 2026-12-25 on saturn (new tests over the old merge code and a stub adapter,
+  snapshot `/private/tmp/claude-501/s/352019121132/scratchpad/red`): red were ShardMerge
+  MergesBesideADueFlushAndWithinItsBudget (replaces StaysBehindADueFlush),
+  RunsOnTheBackgroundAndCommitsAtALaterCall, KeepsWhatChangedWhileItRan,
+  DropsAMergeWhoseInputsWentAndThrowsOneThatFailed; IndexesStatus.SaysWhenAMergeIsOwed; all
+  four ServerNodeBackground cases. Indexes.MergesKeepUpUnderSustainedWrites was red only on a
+  miscounted document total (a tick every flush age flushes every second tick, so 64, not 63);
+  defect (a) cannot show through Indexes, whose pull loop flushes before the merge test, so the
+  test was dropped as never red for its reason: (a) shows at the writer's merge_due, where
+  MergesBesideADueFlush... covers it. Say so to LDC.
+- GREEN run 1 (working tree): 415 of 418. Besides the dropped test, KeepsWhatChanged... and
+  DropsAMerge... compared scores, but both delete documents, and a segment's statistics count
+  its deleted documents (Lucene's way), so scores cannot match the reference; they now compare
+  as the other delete tests do (`request(false), false`, 40 requests). DropsAMerge... had also
+  found no hits in 30 scored requests over four documents.
+- WRITTEN since: `Background::run` returns bool (false: refused, nothing runs; ShardWriter
+  drops the job and asks again at its next call; HeldBackground::refuse tests it inside
+  DropsAMerge...). Server adapter `server/node_background.{h,cpp}` (NodeBackground over
+  Dannan's WorkerPool: speculative WorkContext "fintan/merge", a cancel flag, an in-flight
+  count held by a move-only Flight inside the task, `stop()` cancels and waits).
+  The red snapshot carries the bool port and a `merging()` stub so it compiles.
+- WIRED: tools/fintand.cpp makes NodeBackground in `spec.prepare` from
+  `built.context().workers()` (0.14.2 has it), passes it to Indexes, stops it in on_stop
+  after `worker.stop()`; server/CMakeLists.txt; kAdapters; LLMS.yaml (host requirement;
+  passes). Adapter test `fintan/test/server_node_background_test.cpp` (4 cases; written for
+  0.14.2's `WorkerPool(config, gates)`: the build-ahead branch needs develop's time argument
+  at its merge). stop() waits only for running tasks: the pool sweeps a cancelled queued task
+  only when a worker wakes, so a task holds shared state and runs nothing after stop().
+  DagdaObjects checked: no mutable state, callers must not be io threads (pool threads are not).
+- GREEN run 2 (working tree, 2026-12-25): 417 of 417. Sent to LDC for review (Tom: "All
+  resume please"). NEXT: Tom's word to commit (fix, plan doc, ACTIVE, COMPLETED) and push;
+  then TSan once on develop (a new claim; `tools/ci.sh tsan` on a fresh develop export,
+  JOBS=2, nice 19); counts to LDC.
+- Owed after: a merge yielding between blocks (the laws' "a merge yields between blocks"):
+  today it is one pool task (Turn::should_yield unused), holding a pool thread, never the
+  worker. Split copies on the background too (LDC's ruling names them); the
+  0.16.0 shares replace `bytes_per_second`.
+- Done today: leak fix 1d99307 (Valgrind 410 of 410, clean), law 2 text d3ea15c, build-ahead
+  156811c on its branch (not merged until the tags). All pushed on Tom's word.
 
 Fintan, "The Full-Text Index", is a library and a server. The scaffold and design step 1
 (section 8) are done (record: `TODO/COMPLETED.md`): the Unicode layer, the stemmer, the
@@ -91,7 +123,9 @@ manifest removal, change-log trim) and the loader each get a reserved share, all
 node, rising with the backlog to a bound; the shares are documented settings, never zero. Not
 built: today a merge and a flush yield to clients with no reserved floor. To do: the shares as
 settings, the scheduler's floor, and a test per kind of work proving progress under sustained
-client load. A plan for Tom before code.
+client load. Plan drafted, `TODO/2026-12-25-law2-shares-plan.md`, sent to Tom through LDC
+2026-12-25; it waits on his three answers. It found two defects that break law 2 today: merges
+never run while a flush is due, and a merge holds the worker.
 
 Waiting:
 - Compaction, and keying the documents by incarnation, wait for Dagda 0.9.0 (Decisions).
@@ -179,6 +213,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-25: `index::Background::run` answers whether it took the work. Reason: Dannan's
+  pool refuses on a full queue or when stopping, and a refused merge must neither hang
+  (`merging()` true for ever, the writer never let go) nor be faked as a store failure;
+  the writer drops it and asks again at its next call.
+- 2026-12-25, rulings relayed by LDC: law 2's shares are Dannan 0.16.0's (g5) Demands,
+  "fintan/merge" and "fintan/loader", raised from Fintan's measured backlog; merges and split
+  copies run on a background-class pool with only the commit on the worker (LDC); defaults
+  are Tom's (background 10% rising to about 50%, loader 10% with its own bound), Dannan's
+  ShareConfig defaults on 0.16.0. Defects (a) and (b) are fixed now on develop with the 0.14.2
+  pool and gate. Reason: they break law 2 today, and the 0.16.0 repin waits on the tags.
 
 - 2026-12-25, Tom ("Carry it as written", via LDC): law 2's new text, from Dagda eed9af232,
   in Fintan's nouns. Reason: background work must happen whatever the clients do, so a busy node

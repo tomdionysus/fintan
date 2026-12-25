@@ -42,6 +42,7 @@ add_executable(fintan_tests
   server_index_mappings_test.cpp
   server_mapping_test.cpp
   server_merge_test.cpp
+  server_node_background_test.cpp
   server_node_owners_dagda_test.cpp
   server_node_shards_dagda_test.cpp
   server_owner_leases_test.cpp

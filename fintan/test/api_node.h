@@ -16,6 +16,7 @@
 
 #include "dannan/contract/time_source.h"
 #include "fintan/index/indexes.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_owners.h"
 #include "fintan/test/fake_shard_nodes.h"
 #include "fintan/test/fake_store.h"
@@ -54,7 +55,7 @@ struct ApiNode {
             docs, docs, docs,
             [this](std::string_view index, std::string_view source) { return server::read_source(source, mappings.get(index).value_or(server::Mapping{})); },
             [this](std::string_view index) { indexes.changed(index); }),
-        indexes(space, space, leases, store),
+        indexes(space, space, leases, at_once, store),
         owners(documents, id, peers),
         scatter(indexes, shard_nodes, owners, time, scatter_options),
         api(
@@ -77,6 +78,8 @@ struct ApiNode {
   server::Roles roles;
   server::OwnerLeases leases;
   server::DocumentStore store;
+  // Merges at once, between the API's requests.
+  InlineBackground at_once;
   index::Indexes indexes;
   FakeOwners owners;
   SetTime time;

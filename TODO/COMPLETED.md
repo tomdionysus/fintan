@@ -2,6 +2,28 @@
 
 The record, newest first.
 
+## 2026-12-25: law 2's defects (a) and (b) fixed
+
+- (a) a merge no longer waits on a due flush, only on its budget (`ShardWriter::merge_due`), and
+  the tick flushes then merges. (b) a merge reads, merges and writes on the background port
+  `index::Background` (server adapter `NodeBackground` over Dannan 0.14.2's WorkerPool,
+  "fintan/merge"), and commits on the worker at a later call. Red first: four ShardMerge cases,
+  IndexesStatus.SaysWhenAMergeIsOwed, four ServerNodeBackground cases. Whole suite 417 of 417
+  (saturn, Release). Sent to LDC for review; committed on Tom's word.
+
+## 2026-12-25: Valgrind clean, law 2's text, build-ahead
+
+- Valgrind once on develop 2632e22 (saturn, clang 19 RelWithDebInfo, Lugh OFF): 410 of 410
+  passed, but it found leaks: 1,800 bytes definitely lost, 18,807 indirectly. The cause was in
+  the tests: `call`/`call_as` (server_api_test.cpp) and `Fixture::call`
+  (server_several_indexes_test.cpp) captured a local by reference, and a refresh=wait_for
+  answer given at a later tick was moved into the ended frame. The slot is now shared and held
+  by the callback. Rerun: 410 of 410, 0 errors, nothing lost. 1d99307, Tom's word.
+- Law 2's new text (Dagda eed9af232), in Fintan's nouns, with its review gate. d3ea15c,
+  Tom's word. The shares it owes are in hand (ACTIVE).
+- Build-ahead on Dannan 0.16.0 and Dagda c32134309: 156811c on
+  feature/build-ahead-dannan-0160, 413 of 413 on jupiter, not merged until the tags.
+
 ## 2026-12-24: took and cluster_uuid (interop d)
 
 - `took` is measured: Api takes the steady TimeSource (the root's `steady_time`), and a

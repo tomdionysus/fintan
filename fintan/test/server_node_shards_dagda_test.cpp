@@ -22,6 +22,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dannan/identity/node_id.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_owners.h"
 #include "fintan/test/fake_shard_nodes.h"
 #include "fintan/test/fake_source.h"
@@ -36,6 +37,9 @@
 
 namespace fintan::test {
 namespace {
+
+// Merges at once, on the caller's thread: the worker.
+InlineBackground at_once;
 
 using server::GatherAnswer;
 using server::GatherAsk;
@@ -64,7 +68,8 @@ struct ServerNodeShardsDagda : testing::Test {
   FakeCluster cluster, leases;
   FakeSource source;
   FakeNode store_a{cluster, "a"}, store_b{cluster, "b"}, store_c{cluster, "c"};
-  index::Indexes index_a{store_a, store_a, store_a, source}, index_b{store_b, store_b, store_b, source}, index_c{store_c, store_c, store_c, source};
+  index::Indexes index_a{store_a, store_a, store_a, at_once, source}, index_b{store_b, store_b, store_b, at_once, source},
+      index_c{store_c, store_c, store_c, at_once, source};
   server::Worker worker;
   std::atomic<int> questions{0};
 

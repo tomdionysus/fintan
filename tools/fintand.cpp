@@ -65,6 +65,7 @@
 #include "server/http_api.h"
 #include "server/index_mappings.h"
 #include "server/mapping.h"
+#include "server/node_background.h"
 #include "server/node_owners.h"
 #include "server/node_shards.h"
 #include "server/owner_leases.h"
@@ -107,7 +108,10 @@ int main(int argc, char** argv) {
     }
   };
   std::unique_ptr<dagda::Node> dagda_node;
+  // The library's background (law 2): merges as speculative work on the node's worker pool.
+  std::unique_ptr<server::NodeBackground> background;
   spec.prepare = [&](dannan::Node& built) {
+    background = std::make_unique<server::NodeBackground>(built.context().workers());
     server::register_forwarding(built.context().routes());
     server::register_shard_search(built.context().routes());
     dagda_node = std::make_unique<dagda::Node>(built.context(), std::move(store_options), dagda::Node::OpenLater{});
@@ -149,10 +153,10 @@ int main(int argc, char** argv) {
     auto log = program.logger("fintand");
     // In reverse order of making, after the drain and before the node stops: the HTTP server and its listener stop; other
     // nodes' questions and requests are taken no more; the plugin stops and its library is closed; the worker stops (a tick or a request
-    // under way finishes, one still queued is dropped). A request the drain left may lose its connection before its answer
-    // is written. Then the HTTP server, the listener, the handlers of other nodes' questions and requests, the API, the
-    // scattered search, its way to the other nodes and the API's to the other owners, the indexes, the document store, the
-    // roles, the mappings, the leases, the register spaces' adapters and the objects', then the store.
+    // under way finishes, one still queued is dropped), and so does the background (a merge under way finishes). A request the drain left may lose its
+    // connection before its answer is written. Then the HTTP server, the listener, the handlers of other nodes' questions and requests, the API, the scattered
+    // search, its way to the other nodes and the API's to the other owners, the indexes, the document store, the roles, the mappings, the leases, the register
+    // spaces' adapters and the objects', then the store.
     program.on_stop([&] {
       if (http_server) http_server->stop();
       if (listener) listener->stop();
@@ -161,6 +165,8 @@ int main(int argc, char** argv) {
       if (authenticator) authenticator->stop();
       if (plugin) plugin->close();
       worker.stop();
+      // Work under way on the background ends before the indexes and the objects it reaches go.
+      if (background) background->stop();
       timer.reset();
       http_server.reset();
       listener.reset();
@@ -225,7 +231,7 @@ int main(int argc, char** argv) {
     // A write is told to the indexes on the worker, where it was made.
     const auto changed = [&](std::string_view index) { indexes->changed(index); };
     documents = std::make_unique<server::DocumentStore>(*objects, *document_registers, *owners, decode, changed);
-    indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *documents);
+    indexes = std::make_unique<index::Indexes>(*objects, *index_registers, *leases, *background, *documents);
     // A new document's id: 15 bytes from the system's CSPRNG, 20 base64url characters, as Elasticsearch's are.
     const auto new_id = [] { return dannan::encoding::base64url(dannan::identity::random_bytes(15)); };
     server::ApiOptions api_options = settings.api;

@@ -25,6 +25,7 @@
 #include "fintan/segment/encoding.h"
 #include "fintan/segment/segment.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_source.h"
 #include "fintan/test/fake_store.h"
 
@@ -50,6 +51,9 @@ namespace query = fintan::query;
 
 namespace {
 
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
+
 using fintan::test::differential::schema;
 
 IndexesBounds within_bounds(std::size_t readers, std::size_t batch = 1000, std::size_t pulls = 10) {
@@ -65,7 +69,7 @@ void write(FakeNode& node, const std::string& index, const std::vector<std::stri
   const std::string lease_name = "fintan/" + index + "/0";
   const auto lease = node.acquire(lease_name);
   ASSERT_TRUE(lease);
-  ShardWriter writer(node, node, node, lease_name, *lease, schema(), ShardName{index, 0}, {});
+  ShardWriter writer(node, node, node, at_once, lease_name, *lease, schema(), ShardName{index, 0}, {});
   for (const auto& id : ids) writer.put(Document{id, 1, {{"body", std::string("red fox")}}}, 0);
   writer.flush(cursor);
   node.release(lease_name, *lease);
@@ -104,7 +108,7 @@ TEST(Indexes, CreatesListsAndDropsIndexes) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   EXPECT_TRUE(indexes.list().empty());
   EXPECT_TRUE(indexes.create("mail", schema()));
   EXPECT_TRUE(indexes.create("logs-2026.12", schema()));
@@ -126,7 +130,7 @@ TEST(Indexes, SearchesAnIndexsStandingManifest) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   const auto empty = indexes.search("mail", everything());
   ASSERT_TRUE(empty);
@@ -144,8 +148,8 @@ TEST(Indexes, CreatingAgainStartsEmpty) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   write(a, "mail", {"a", "b"}, "c1");
   EXPECT_EQ(ids_of(on_a.search("mail", everything())).size(), 2u);
@@ -170,7 +174,7 @@ TEST(Indexes, CountsEachCreationOfAName) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   const auto incarnation = [&](const std::string& name) { return fintan::index::decode_record(*node.read("/index/" + name)).incarnation; };
   ASSERT_TRUE(indexes.create("mail", schema()));
   EXPECT_EQ(incarnation("mail"), 1u);
@@ -194,7 +198,7 @@ TEST(Indexes, ChangesARecordOnlyUnderTheIndexsLease) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
+  Indexes on_a(a, a, a, at_once, source);
   auto held = b.acquire("fintan/mail");
   ASSERT_TRUE(held);
   EXPECT_THROW(on_a.create("mail", schema()), fintan::store::Unavailable);
@@ -215,7 +219,7 @@ TEST(Indexes, HoldsReadersWithinItsBound) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source, within_bounds(2));
+  Indexes indexes(node, node, node, at_once, source, within_bounds(2));
   for (const auto* name : {"a", "b", "c"}) {
     ASSERT_TRUE(indexes.create(name, schema()));
     write(node, name, {std::string(name) + "1"}, "c1");
@@ -228,14 +232,14 @@ TEST(Indexes, HoldsReadersWithinItsBound) {
   EXPECT_EQ(indexes.open_readers(), 2u);
   EXPECT_EQ(ids_of(indexes.search("b", everything())), (std::vector<std::string>{"b1"}));  // and opened again
   EXPECT_EQ(indexes.open_readers(), 2u);
-  EXPECT_THROW(Indexes(node, node, node, source, within_bounds(0)), std::invalid_argument);
+  EXPECT_THROW(Indexes(node, node, node, at_once, source, within_bounds(0)), std::invalid_argument);
 }
 
 TEST(Indexes, ChecksNamesAsElasticsearchDoes) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   for (const std::string& bad : std::vector<std::string>{"",
                                                          ".",
                                                          "..",
@@ -268,7 +272,7 @@ TEST(Indexes, RefusesARecordNotOfItsFormat) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   node.commit({fintan::store::RegisterOp::put("/index/bad", "not a schema", {})});
   EXPECT_EQ(indexes.list(), (std::vector<std::string>{"bad"}));
   EXPECT_THROW(indexes.schema("bad"), fintan::segment::FormatError);
@@ -284,14 +288,14 @@ TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
   FakeSource source;
   FakeNode node(cluster, "n1");
   {
-    Indexes writer(node, node, node, source);
+    Indexes writer(node, node, node, at_once, source);
     ASSERT_TRUE(writer.create("mail", schema()));
   }
   write(node, "mail", {"a", "b"}, "c1");
   write(node, "mail", {"c", "d"}, "c2");
   std::uint64_t incarnation = 0;
   {
-    Indexes warm(node, node, node, source);
+    Indexes warm(node, node, node, at_once, source);
     EXPECT_EQ(ids_of(warm.search("mail", everything())).size(), 4u);
     incarnation = warm.status("mail").value().incarnation;
   }
@@ -316,7 +320,7 @@ TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
     out.replace(out.size() - 8, 4, checksum.out());
     return out;
   });
-  Indexes cold(node, node, node, source);
+  Indexes cold(node, node, node, at_once, source);
   try {
     const auto results = cold.search("mail", everything());
     ADD_FAILURE() << "answered with " << ids_of(results).size() << " documents";
@@ -330,7 +334,7 @@ TEST(IndexesWriting, WritesAChangedIndexFromItsSource) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   for (const auto* id : {"a", "b", "c"}) source.put("mail", id);
   indexes.changed("mail");
@@ -363,7 +367,7 @@ TEST(IndexesWriting, CommitsACursorPastAnotherShardsChanges) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema(), 2));
   source.put("mail", "a");  // one shard's: the other pulls it and passes it
   indexes.changed("mail");
@@ -391,8 +395,8 @@ TEST(IndexesScattered, SharesOfTheShardsMakeTheWholeAnswer) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema(), 4));
   for (int i = 0; i < 40; ++i) source.put("mail", "d" + std::to_string(i));
   on_a.changed("mail");
@@ -430,8 +434,8 @@ TEST(IndexesScattered, AShardPastItsManifestHasNoShare) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   EXPECT_FALSE(on_a.gather("other", 1, {0}, everything().query));
   EXPECT_FALSE(on_a.gather("mail", 2, {0}, everything().query));  // another incarnation
@@ -466,7 +470,7 @@ TEST(IndexesWriting, PullsInBatchesWithinATick) {
   IndexesBounds bounds;
   bounds.batch = 2;
   bounds.pulls = 2;
-  Indexes indexes(node, node, node, source, bounds);
+  Indexes indexes(node, node, node, at_once, source, bounds);
   ASSERT_TRUE(indexes.create("mail", schema()));
   for (int i = 0; i < 7; ++i) source.put("mail", "d" + std::to_string(i));
   indexes.changed("mail");
@@ -478,8 +482,8 @@ TEST(IndexesWriting, PullsInBatchesWithinATick) {
   EXPECT_EQ(source.asked.size(), 4u);
   indexes.tick(1000);
   EXPECT_EQ(sole(indexes.committed("mail")), "7");
-  EXPECT_THROW(Indexes(node, node, node, source, within_bounds(1, 0, 1)), std::invalid_argument);
-  EXPECT_THROW(Indexes(node, node, node, source, within_bounds(1, 1, 0)), std::invalid_argument);
+  EXPECT_THROW(Indexes(node, node, node, at_once, source, within_bounds(1, 0, 1)), std::invalid_argument);
+  EXPECT_THROW(Indexes(node, node, node, at_once, source, within_bounds(1, 1, 0)), std::invalid_argument);
 }
 
 TEST(IndexesWriting, LetsAnIdleWritersLeaseGo) {
@@ -487,7 +491,7 @@ TEST(IndexesWriting, LetsAnIdleWritersLeaseGo) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes indexes(a, a, a, source);
+  Indexes indexes(a, a, a, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "x");
   indexes.changed("mail");
@@ -508,8 +512,8 @@ TEST(IndexesWriting, CatchesUpFromTheStandingCursorOnAnotherNode) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   for (const auto* id : {"a", "b", "c"}) source.put("mail", id);
   on_a.changed("mail");
@@ -534,8 +538,8 @@ TEST(IndexesWriting, LeavesAnIndexToTheNodeHoldingItsLease) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   source.put("mail", "x");
   on_a.changed("mail");
@@ -555,8 +559,8 @@ TEST(IndexesWriting, ADroppedIndexsWriterCommitsNothingBack) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   source.put("mail", "x");
   on_a.changed("mail");
@@ -576,8 +580,8 @@ TEST(IndexesWriting, AWriterOfAnIndexMadeAgainCommitsNothingBack) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema()));
   source.put("mail", "x");
   on_a.changed("mail");
@@ -595,7 +599,7 @@ TEST(IndexesWriting, ReportsAndPassesARefusedDocument) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "a");
   source.put("mail", "bad", 1, "nope");
@@ -615,7 +619,7 @@ TEST(IndexesWriting, RetriesWhatTheStoreOrSourceDidNotAnswer) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "a");
   source.put("mail", "b");
@@ -641,7 +645,7 @@ TEST(IndexesWriting, ALostLeaseLetsTheWriterGo) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "a");
   indexes.changed("mail");
@@ -664,7 +668,7 @@ TEST(IndexesSharding, AnswersAsTheReferenceIndex) {
     FakeCluster cluster;
     FakeSource source;
     FakeNode node(cluster, "n1");
-    Indexes indexes(node, node, node, source);
+    Indexes indexes(node, node, node, at_once, source);
     ASSERT_TRUE(indexes.create("mail", schema(), 1 + seed % 5));
     fintan::reference::ReferenceIndex reference(schema());
     for (const auto& document : generate.corpus(60)) {
@@ -689,7 +693,7 @@ TEST(IndexesSharding, KeepsEachShardsOwnIds) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema(), 4));
   for (int i = 0; i < 200; ++i) source.put("mail", "m" + std::to_string(i));
   source.remove("mail", "m7", 2);
@@ -717,7 +721,7 @@ TEST(IndexesSharding, RefusesAShardCountItCannotHold) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   EXPECT_THROW(indexes.create("mail", schema(), 0), std::invalid_argument);
   EXPECT_THROW(indexes.create("mail", schema(), kMaxShards + 1), std::invalid_argument);
   EXPECT_TRUE(indexes.list().empty());
@@ -730,8 +734,8 @@ TEST(IndexesSharding, TakesEachShardsLeaseOnItsOwn) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema(), 3));
   for (int i = 0; i < 30; ++i) source.put("mail", "m" + std::to_string(i));
   const auto held = b.acquire("fintan/mail/1");  // b holds shard 1's lease, as its writer would
@@ -784,7 +788,7 @@ TEST(IndexesSplitting, SplitsAShardPastItsBound) {
     FakeCluster cluster;
     FakeSource source;
     FakeNode node(cluster, "n1");
-    Indexes indexes(node, node, node, source, splitting_at(25));
+    Indexes indexes(node, node, node, at_once, source, splitting_at(25));
     ASSERT_TRUE(indexes.create("mail", schema()));
     fintan::reference::ReferenceIndex reference(schema());
     for (const auto& document : generate.corpus(120)) {
@@ -819,7 +823,7 @@ TEST(IndexesSplitting, KeepsAnsweringWhileAShardSplits) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source, splitting_at(40, 10, 1));
+  Indexes indexes(node, node, node, at_once, source, splitting_at(40, 10, 1));
   ASSERT_TRUE(indexes.create("mail", schema()));
   for (int i = 0; i < 60; ++i) source.put("mail", "m" + std::to_string(i));
   indexes.changed("mail");
@@ -854,7 +858,7 @@ TEST(IndexesSplitting, ALostChildLeaseAbandonsTheSplit) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source, splitting_at(40, 10, 1));
+  Indexes indexes(node, node, node, at_once, source, splitting_at(40, 10, 1));
   ASSERT_TRUE(indexes.create("mail", schema()));
   for (int i = 0; i < 60; ++i) source.put("mail", "m" + std::to_string(i));
   indexes.changed("mail");
@@ -881,7 +885,7 @@ TEST(IndexesWriting, ReportsAnIndexWhoseRecordIsNotOfItsFormat) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   node.commit({fintan::store::RegisterOp::put("/index/bad", "not a record", {})});
   source.put("mail", "a");
@@ -911,8 +915,8 @@ TEST(IndexesStatus, CountsEachShardsDocumentsSegmentsAndBytes) {
   FakeSource source;
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
-  Indexes on_a(a, a, a, source);
-  Indexes on_b(b, b, b, source);
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
   EXPECT_FALSE(on_a.status("mail"));
   ASSERT_TRUE(on_a.create("mail", schema(), 2));
   for (int i = 0; i < 30; ++i) source.put("mail", "m" + std::to_string(i));
@@ -965,13 +969,16 @@ TEST(IndexesStatus, CountsEachShardsDocumentsSegmentsAndBytes) {
   for (const auto& shard : seen->shards) EXPECT_FALSE(shard.written_here);
 }
 
+// Law 2: the tick that flushes a merge's last input starts the merge on the host's background and returns, the
+// manifest as it was; a tick after the background has run it commits it.
 TEST(IndexesStatus, SaysWhenAMergeIsOwed) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
   auto bounds = within_bounds(256);
   bounds.merge.segments_per_tier = 2;
-  Indexes indexes(node, node, node, source, bounds);
+  fintan::test::HeldBackground background;
+  Indexes indexes(node, node, node, background, source, bounds);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "a");
   indexes.changed("mail");
@@ -980,13 +987,18 @@ TEST(IndexesStatus, SaysWhenAMergeIsOwed) {
   source.put("mail", "b");
   indexes.changed("mail");
   indexes.tick(2000);
-  indexes.tick(3000);  // the second flush: a merge is owed, and runs at the next tick
+  indexes.tick(3000);  // the second flush, and the merge it owes started in the same tick
+  EXPECT_EQ(background.held(), 1u);
   auto status = indexes.status("mail");
   EXPECT_EQ(status->segments, 2u);
   EXPECT_EQ(status->merges_owed, 1u);
   ASSERT_EQ(status->shards.size(), 1u);
   EXPECT_TRUE(status->shards[0].merge_owed);
-  indexes.tick(4000);
+  indexes.tick(4000);  // not yet run: nothing to commit, and nothing started again
+  EXPECT_EQ(background.held(), 1u);
+  EXPECT_EQ(indexes.status("mail")->segments, 2u);
+  EXPECT_EQ(background.run_all(), 1u);
+  indexes.tick(5000);
   status = indexes.status("mail");
   EXPECT_EQ(status->segments, 1u);
   EXPECT_EQ(status->merges_owed, 0u);
@@ -999,7 +1011,7 @@ TEST(Indexes, EvolvesAnIndexsSchema) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   auto fields = schema().fields();
   EXPECT_FALSE(indexes.evolve("other", fields));
@@ -1028,7 +1040,7 @@ TEST(IndexesWriting, AWriterTakesItsIndexsLaterSchema) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, source);
+  Indexes indexes(node, node, node, at_once, source);
   ASSERT_TRUE(indexes.create("mail", schema()));
   source.put("mail", "a");
   indexes.changed("mail");

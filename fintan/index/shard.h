@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fintan/index/background.h"
 #include "fintan/index/manifest.h"
 #include "fintan/query/search.h"
 #include "fintan/schema/document.h"
@@ -72,8 +73,8 @@ class ShardWriter {
   // Loads the standing manifest, if any, and the ids its segments hold. `lease` is held already (a Dagda lease taken
   // through store::Leases, or a host's own); `leases` checks it stands before each commit. Throws LostLease when a
   // manifest standing over `lease` is found, store::Unavailable when the store does not answer.
-  ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, std::string lease_name, WriterLease lease, schema::Schema schema,
-              ShardName name, FlushBounds bounds, MergePolicy policy = {});
+  ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, std::string lease_name, WriterLease lease,
+              schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy = {});
 
   // Pending until the next flush; `now_ms` starts the age bound. A version below the one held for the id (live,
   // pending, or removed while this writer runs) changes nothing and answers false; an equal one replaces (a replay).
@@ -88,14 +89,20 @@ class ShardWriter {
   // no longer stands.
   void flush(std::string cursor);
 
-  // Whether merge(now_ms) would run one: the policy chooses segments, no flush is due (merges stay behind writes), and
-  // the budget allows, the time the caller's.
+  // Whether merge(now_ms) would do something: commit a merge the background has finished, or, with none under way,
+  // start one the policy chooses within the budget, the time the caller's. A due flush does not hold a merge back
+  // (law 2: merges keep up under steady writes).
   bool merge_due(std::int64_t now_ms) const;
 
-  // When merge_due, merges the segments the policy chooses and commits the manifest naming the merged segment in place
-  // of them, its cursor unchanged; answers whether it did. Pending changes stay pending, for the next flush. Throws as
-  // flush does, having changed nothing.
+  // Merges off the caller's thread (law 2): starts the merge the policy chooses on the background, which reads its
+  // segments, merges them and writes the output, and at a later call commits the manifest naming the output in place of
+  // them, its cursor unchanged; answers whether it committed one (in the same call when the background runs it at once).
+  // What changed meanwhile stands: a document removed or put again since is deleted in the output, and a merge whose
+  // segments have left the manifest, or made under an earlier schema, commits nothing. Pending changes stay pending, for
+  // the next flush. Throws as flush does, having changed nothing: a failure on the background at the call that finds it.
   bool merge(std::int64_t now_ms);
+  // Whether a merge is under way on the background.
+  bool merging() const { return _merging != nullptr; }
 
   // Takes the index's later schema (fintan/schema/schema.h, Schema::evolve): documents put from now on may hold its new
   // fields, and the next commit names its version. Pending documents and standing segments, which lack the new fields,
@@ -109,9 +116,14 @@ class ShardWriter {
   // store::Unavailable, having committed nothing of this writer's own.
   void commit(const Manifest& next);
 
+  // A merge under way on the background: what it reads, and, once done, what it made.
+  struct Merging;
+  bool finish_merge(const Merging& job, std::int64_t now_ms);
+
   store::Objects& _objects;
   store::Registers& _registers;
   store::Leases& _leases;
+  Background& _background;
   std::string _lease_name;
   schema::Schema _schema;
   ShardName _name;
@@ -125,6 +137,7 @@ class ShardWriter {
   std::size_t _pending_bytes = 0;
   std::optional<std::int64_t> _first_pending_ms;
   std::optional<std::int64_t> _merge_after_ms;  // the budget: no merge before then
+  std::shared_ptr<Merging> _merging;            // shared with the background's job, which may outlive the writer
 };
 
 class ShardReader {

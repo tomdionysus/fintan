@@ -136,7 +136,8 @@ struct Shared {
 class Indexes {
  public:
   // Throws std::invalid_argument for a bound of 0 readers, batch or pulls, or a merge policy choose_merge refuses.
-  Indexes(store::Objects& objects, store::Registers& registers, store::Leases& leases, DocumentSource& source, IndexesBounds bounds = {});
+  Indexes(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, DocumentSource& source,
+          IndexesBounds bounds = {});
 
   // Creates the index with this schema and this many shards, splitting the ids' hashes evenly, its record committed
   // together with the removal of any register left under its name; false, changing nothing, when this node already sees
@@ -267,6 +268,7 @@ class Indexes {
   store::Objects& _objects;
   store::Registers& _registers;
   store::Leases& _leases;
+  Background& _background;
   DocumentSource& _source;
   IndexesBounds _bounds;
   std::map<std::string, Open, std::less<>> _open;

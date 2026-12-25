@@ -112,6 +112,8 @@ const std::set<std::string> kAdapters = {
     "plugins/auth_lugh/plugin.cpp",           // the Lugh plugin's root: its thread, over the host's clocks
     "server/http_api.h",                      // the Elasticsearch API over Dannan's HTTP server
     "server/http_api.cpp",                    // the Elasticsearch API over Dannan's HTTP server
+    "server/node_background.h",               // the library's background, over the node's worker pool
+    "server/node_background.cpp",             // the library's background, over the node's worker pool
     "server/node_owners.h",                   // the indexes' other owners, over Dannan's messages and Dagda's leases
     "server/node_owners.cpp",                 // the indexes' other owners, over Dannan's messages and Dagda's leases
     "server/node_shards.h",                   // the other nodes as searchers of shards, over Dannan's messages

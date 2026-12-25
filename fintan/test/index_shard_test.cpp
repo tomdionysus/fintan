@@ -19,6 +19,7 @@
 #include "fintan/reference/reference_index.h"
 #include "fintan/store/store.h"
 #include "fintan/test/differential.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/fake_store.h"
 
 // One shard over the fake store: a writer's flushes and commits, read back by a reader and compared with the
@@ -37,13 +38,16 @@ namespace query = fintan::query;
 
 namespace {
 
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
+
 using namespace fintan::test::differential;
 
 const ShardName kShard{"mail", 0};
 const std::string kLease = "fintan/mail/0";
 
 ShardWriter writer_on(FakeNode& node, const WriterLease& lease, FlushBounds bounds = {}) {
-  return ShardWriter(node, node, node, kLease, lease, schema(), kShard, bounds);
+  return ShardWriter(node, node, node, at_once, kLease, lease, schema(), kShard, bounds);
 }
 
 Searcher reader_of(ShardReader& reader) {
@@ -334,7 +338,7 @@ TEST(ShardIndex, TakesALaterSchemaWhileItWrites) {
   // A successor opens under the later schema over the manifest, and not under the earlier one.
   const auto successor = cluster.take_over(kLease, "n2");
   FakeNode second(cluster, "n2");
-  EXPECT_THROW(ShardWriter(second, second, second, kLease, successor, schema(), kShard, {}), std::invalid_argument);
-  ShardWriter next(second, second, second, kLease, successor, later, kShard, {});
+  EXPECT_THROW(ShardWriter(second, second, second, at_once, kLease, successor, schema(), kShard, {}), std::invalid_argument);
+  ShardWriter next(second, second, second, at_once, kLease, successor, later, kShard, {});
   EXPECT_EQ(next.manifest().cursor, "2");
 }

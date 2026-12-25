@@ -68,8 +68,9 @@ void check_index_name(std::string_view name) {
   if (unicode::encode_utf8(unicode::decode_utf8(name)) != name) refuse("a name is well-formed UTF-8");
 }
 
-Indexes::Indexes(store::Objects& objects, store::Registers& registers, store::Leases& leases, DocumentSource& source, IndexesBounds bounds)
-    : _objects(objects), _registers(registers), _leases(leases), _source(source), _bounds(bounds) {
+Indexes::Indexes(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, DocumentSource& source,
+                 IndexesBounds bounds)
+    : _objects(objects), _registers(registers), _leases(leases), _background(background), _source(source), _bounds(bounds) {
   if (_bounds.readers == 0) throw std::invalid_argument("an index service holding no readers");
   if (_bounds.batch == 0 || _bounds.pulls == 0) throw std::invalid_argument("an index service pulling no changes");
   choose_merge({}, _bounds.merge);  // refuses a policy no writer can follow
@@ -245,7 +246,8 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     const auto lease = _leases.acquire(lease_at);
     if (!lease) continue;  // another node writes the shard
     try {
-      ShardWriter writer(_objects, _registers, _leases, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush, _bounds.merge);
+      ShardWriter writer(_objects, _registers, _leases, _background, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush,
+                         _bounds.merge);
       auto cursor = writer.manifest().cursor;
       _writing.emplace(std::move(key),
                        Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms, std::nullopt, std::nullopt});
@@ -356,8 +358,8 @@ bool Indexes::tick_split(const WriterKey& key, Writing& writing, std::int64_t no
       const auto schema = decode_record(writing.record).schema;
       const auto child = [&](const ShardRange& range, const WriterLease& lease) {
         return Child{range, lease,
-                     ShardWriter(_objects, _registers, _leases, lease_name(name, range.shard), lease, schema, ShardName{name, range.shard}, _bounds.flush,
-                                 _bounds.merge),
+                     ShardWriter(_objects, _registers, _leases, _background, lease_name(name, range.shard), lease, schema, ShardName{name, range.shard},
+                                 _bounds.flush, _bounds.merge),
                      "", false};
       };
       writing.splitting.emplace(Splitting{child(chosen->low, taken[0].second), child(chosen->high, taken[1].second)});
@@ -480,9 +482,8 @@ bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t n
   if (writer.due(now_ms)) {
     writer.flush(writing.cursor);
     writing.active_ms = now_ms;
-  } else if (writer.merge_due(now_ms)) {
-    writer.merge(now_ms);
   }
+  if (writer.merge_due(now_ms)) writer.merge(now_ms);  // beside the flush, never behind it (law 2)
   if (writer.pending() == 0 && writing.cursor != writer.manifest().cursor) {
     if (!writing.moved_ms) writing.moved_ms = now_ms;
     if (now_ms - *writing.moved_ms >= _bounds.flush.age_ms) {
@@ -494,7 +495,8 @@ bool Indexes::tick_writer(const WriterKey& key, Writing& writing, std::int64_t n
     writing.moved_ms.reset();
   }
   if (!tick_split(key, writing, now_ms)) return false;  // switched to its children
-  if (!writing.splitting && !writing.changed && writer.pending() == 0 && !writing.moved_ms && now_ms - writing.active_ms >= _bounds.idle_ms) {
+  if (!writing.splitting && !writing.changed && writer.pending() == 0 && !writer.merging() && !writing.moved_ms &&
+      now_ms - writing.active_ms >= _bounds.idle_ms) {
     let_go(key, writing);
     return false;
   }

@@ -113,6 +113,7 @@ integration:
     requirements:
       - Dannan and Dagda development packages at the pinned versions.
       - The host's composition root builds the index service and hands it Dagda's context, a Dannan node, a clock and an executor.
+      - The host also hands it a background (index::Background, docs/host-guide.md) that merges run on, off the caller's thread; fintand's runs them as speculative work on the node's worker pool.
   - kind: self-hosted
     name: Run fintand
     description: Run a cluster of fintand nodes and use any Elasticsearch 8 client against it.

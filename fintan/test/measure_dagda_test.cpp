@@ -24,6 +24,7 @@
 #include "fintan/index/indexes.h"
 #include "fintan/index/source.h"
 #include "fintan/store/dagda_store.h"
+#include "fintan/test/fake_background.h"
 #include "fintan/test/generator.h"
 
 // Measured, not asserted (design 7): the index service over Dagda on three in-process nodes, written on one and searched
@@ -38,6 +39,9 @@ using fintan::test::differential::Generator;
 namespace store = fintan::store;
 
 namespace {
+
+// The background that runs a merge at once, within the call that starts it.
+fintan::test::InlineBackground at_once;
 
 using Clock = std::chrono::steady_clock;
 
@@ -180,8 +184,8 @@ void measure(const Shape& shape, std::uint64_t seed) {
   IndexesBounds bounds;
   bounds.readers = std::max<std::size_t>(shape.indexes, 1);
   Timed timed(a);
-  Indexes writing(timed, timed, timed, source, bounds);
-  Indexes reading(b.objects, b.registers, b.leases, none, bounds);
+  Indexes writing(timed, timed, timed, at_once, source, bounds);
+  Indexes reading(b.objects, b.registers, b.leases, at_once, none, bounds);
 
   std::vector<std::string> names;
   std::size_t documents = 0;

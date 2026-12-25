@@ -38,7 +38,8 @@ struct Put {
   std::exception_ptr failed;
 };
 
-// Immutable objects by content: segments and delete bitmaps.
+// Immutable objects by content: segments and delete bitmaps. Callable from the host's background (index::Background)
+// beside the library's caller: an adapter keeps no state between calls, or locks what it keeps.
 class Objects {
  public:
   virtual ~Objects() = default;

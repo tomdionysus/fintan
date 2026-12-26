@@ -27,6 +27,7 @@
 #include "server/access.h"
 #include "server/api_request.h"
 #include "server/cat.h"
+#include "server/cluster.h"
 #include "server/document_store.h"
 #include "server/highlight.h"
 #include "server/index_mappings.h"
@@ -118,14 +119,17 @@ class Api {
   // `highlighters` names the engines a search may highlight with; each outlives the API, as `wall` does, which _cat's
   // times are told by, and `time`, the steady time a search's, an _msearch's or a _bulk's "took" is measured by: from
   // its start to its answer, in whole milliseconds rounded down.
-  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Scatter& scatter, Highlighters highlighters,
-      NewId new_id, Later later, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time, ApiOptions options = {})
+  // `cluster` is this node's standing in the cluster, read at each request.
+  Api(index::Indexes& indexes, DocumentStore& documents, IndexMappings& mappings, Roles& roles, Owners& owners, Scatter& scatter, const ClusterState& cluster,
+      Highlighters highlighters, NewId new_id, Later later, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time,
+      ApiOptions options = {})
       : _indexes(indexes),
         _documents(documents),
         _mappings(mappings),
         _roles(roles),
         _owners(owners),
         _scatter(scatter),
+        _cluster(cluster),
         _highlighters(std::move(highlighters)),
         _new_id(std::move(new_id)),
         _later(std::move(later)),
@@ -331,6 +335,7 @@ class Api {
   Roles& _roles;
   Owners& _owners;
   Scatter& _scatter;
+  const ClusterState& _cluster;
   Highlighters _highlighters;
   NewId _new_id;
   Later _later;

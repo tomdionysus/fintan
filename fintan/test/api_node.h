@@ -19,6 +19,7 @@
 #include "fintan/test/fake_background.h"
 #include "fintan/test/fake_owners.h"
 #include "fintan/test/fake_shard_nodes.h"
+#include "fintan/test/fake_standing.h"
 #include "fintan/test/fake_store.h"
 #include "server/api.h"
 #include "server/document_store.h"
@@ -59,7 +60,7 @@ struct ApiNode {
         owners(documents, id, peers),
         scatter(indexes, shard_nodes, owners, time, scatter_options),
         api(
-            indexes, store, mappings, roles, owners, scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
+            indexes, store, mappings, roles, owners, scatter, standing, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
             [this] { return "id-" + std::to_string(++ids); },
             [this](std::function<void()> job) {
               if (holding)
@@ -85,6 +86,8 @@ struct ApiNode {
   SetTime time;
   FakeShardNodes shard_nodes{time};
   server::Scatter scatter;
+  // Founded, unless the test says otherwise.
+  FakeStanding standing;
   server::PlainHighlighter plain;
   int ids = 0;
   bool holding = false;  // what the API leaves for later is put in `held`, for the test to run; otherwise it runs at once

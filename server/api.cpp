@@ -383,6 +383,11 @@ void Api::handle(const ApiRequest& request, Respond respond) {
     respond(std::move(reply));
   })
                                                            : respond;
+  // A node never founded that holds no store serves nothing (docs/cluster.md, "Founding and waiting").
+  if (const auto standing = _cluster.standing(); !standing.founded && !standing.holds_stores) {
+    answer_with(blocked_reply("not_founded", "waiting for the cluster"));
+    return;
+  }
   try {
     route(request, answer_with);
   } catch (const std::exception&) {

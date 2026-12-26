@@ -60,6 +60,7 @@
 #include "fintan/version.h"
 #include "server/access.h"
 #include "server/api.h"
+#include "server/cluster.h"
 #include "server/cluster_uuid.h"
 #include "server/document_store.h"
 #include "server/http_api.h"
@@ -76,6 +77,16 @@
 #include "server/scatter.h"
 #include "server/settings.h"
 #include "server/worker.h"
+
+namespace {
+
+// This node's standing while a node is founded by starting: until Dannan's cluster contract 2 serves its states, and
+// `fintand found` replaces the founding at start (docs/cluster.md).
+struct FoundedByStarting final : fintan::server::ClusterState {
+  fintan::server::Standing standing() const override { return {.founded = true}; }
+};
+
+}  // namespace
 
 int main(int argc, char** argv) {
   using namespace fintan;
@@ -139,6 +150,9 @@ int main(int argc, char** argv) {
   // The other nodes' side of a large index's search, and the search itself.
   std::unique_ptr<server::NodeShards> other_shards;
   std::unique_ptr<server::Scatter> scatter;
+  // This node's standing. Until Dannan's cluster contract 2 serves its states, a node is founded by starting, as before
+  // (docs/cluster.md: `fintand found` replaces that).
+  const FoundedByStarting standing;
   std::unique_ptr<server::Api> api;
   std::unique_ptr<server::ForwardedRequests> forwarded;
   std::unique_ptr<server::ShardQuestions> shard_questions;
@@ -257,8 +271,8 @@ int main(int argc, char** argv) {
     other_shards = std::make_unique<server::NodeShards>(program.node().context(), worker.executor());
     scatter = std::make_unique<server::Scatter>(*indexes, *other_shards, *other_owners, steady_time, settings.scatter);
     api = std::make_unique<server::Api>(
-        *indexes, *documents, *mappings, *roles, *other_owners, *scatter, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"}, new_id,
-        [&](std::function<void()> job) { worker.post(std::move(job)); }, wall_clock, steady_time, api_options);
+        *indexes, *documents, *mappings, *roles, *other_owners, *scatter, standing, server::Highlighters{.engines = {{"plain", &plain}}, .fallback = "plain"},
+        new_id, [&](std::function<void()> job) { worker.post(std::move(job)); }, wall_clock, steady_time, api_options);
     forwarded = std::make_unique<server::ForwardedRequests>(
         program.node().context(), [&](std::function<void()> job) { worker.post(std::move(job)); },
         [&](const server::ApiRequest& request, std::function<void(server::ApiReply)> respond) { api->handle(request, std::move(respond)); });

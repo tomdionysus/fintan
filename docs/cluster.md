@@ -12,9 +12,13 @@ Status: a plan being built. Nothing below is code yet unless it says so.
 ## Founding and waiting
 
 - A node founds only by the operator's explicit act (R26). `fintand found` runs Dannan's
-  found act, then seeds the administrators and the sign-in method from the node's settings
-  into `fintand.access` and `fintand.signin`. The seeding is Fintan's own act on the operator's loopback route
-  (draft 4g entries 113 and 114: an Ed25519 key, registered behind the same key check). A lone fintand no longer founds by itself.
+  found act. On the member event with cause `founded`, the founding node seeds the
+  administrators and the sign-in method from its settings into `fintand.access` and
+  `fintand.signin`, once: the seed is never read into the spaces again (draft 4g entry 124).
+  Each seeded id is derived from the founding's id and the entry's place in the seed, so a
+  seeding cut short runs again and writes the same records. The act is on the operator's
+  loopback route (entries 113 and 114: an Ed25519 key, registered behind the same key check).
+  A lone fintand no longer founds by itself.
 - A node that was never founded and holds no store serves nothing (R27). Every call is
   answered 503 `cluster_block_exception`, with the reason "waiting for the cluster" and
   Dannan's `not_founded`.
@@ -95,7 +99,7 @@ changes. The fold's winner is a new write with a new number.
 | `no_entry` for anything else, `no_such_class` | 404 `index_not_found_exception`; 400 `illegal_argument_exception` |
 | `domain_not_decided`, `numbers_spent` | 503, retryable, naming the reason |
 | `no_majority` | 503 `cluster_block_exception` naming the set, for a decided call only |
-| `change_pending`, `directory_recovering`, `lease_wait` | 503, retryable, naming the reason (and the time left for `lease_wait`) |
+| `change_pending`, `directory_recovering`, `lease_wait` | 503, retryable, naming the reason; for `lease_wait`, a `Retry-After` header from the answer's `lease_wait_left`, the longest wait still running among the members that answered (entry 125) |
 | `copies_unreachable` | 503 for a get; a failed shard in a search's `_shards` |
 | `named_and_gone` | a named error for a get; the shard is rebuilt |
 | outcome not known, `timed_out` with `not_known` (any end after the change was sent) | 500 `outcome_unknown_exception`, saying the write may or may not have happened; Fintan puts its own id in decided values, so a strict read settles which change stands |
@@ -105,6 +109,11 @@ changes. The fold's winner is a new write with a new number.
 | `stores_lost`, `store_unavailable` | 503 naming the store |
 | mark `behind` | served; the reply's header says the node may be behind |
 | mark `late` | handed to the fold (merge design, 8a): kept until Fintan answers each item |
+
+## Changes over several keys
+
+None: Fintan builds no change over several keys or several sets. `_bulk` is one change per
+item. Dannan's hold (4.7 has not passed the model) does not touch Fintan's work.
 
 ## Leases
 

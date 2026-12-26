@@ -21,8 +21,10 @@ Status: a plan being built. Nothing below is code yet unless it says so.
   harm, and a removal made since is never undone. When it ends, the run writes a `seeded`
   mark into `fintand.access`, kept for good. A node restored, or whose stores were lost,
   never seeds of itself: the operator starts the seeding again with `fintand seed`. At a
-  founding over old stores, Fintan does not seed where those stores had an administrators'
-  space, and seeds once where none had. That is judged once, from every named node's copy,
+  founding over old stores, Fintan does not seed where those stores held administrators in
+  any form, and carries them over instead, once, by the node that ran the act; it seeds once
+  where none had (entry 132). Fintan before the cluster design kept administrators only in
+  settings, never in a store, so Fintan says of such stores that they hold none. That is judged once, from every named node's copy,
   and written down before anything else. The act is on the operator's
   loopback route (entries 113 and 114: an Ed25519 key, registered behind the same key check).
   A lone fintand no longer founds by itself.
@@ -123,7 +125,7 @@ changes. The fold's winner is a new write with a new number.
 | spread (copies held) | the write reply's `_shards`: `total`, `successful` as the copies held; a `_bulk` item reports its own |
 | `stores_lost`, `store_unavailable` | 503 naming the store |
 | mark `behind` | served; the reply's header says the node may be behind |
-| mark `late` | handed to the fold (merge design, 8a): kept until Fintan answers each item |
+| mark `late` | handed to the fold (merge design, 8a): kept until Fintan answers each item. A decided value handed over carries its accepted ballot; what several former members bring for one key comes ordered, later formation first, then higher ballot, again when another returns. The first stays "not known to be decided" unless its bringer knew, and Fintan never treats it as decided (entry 134) |
 
 ## Changes over several keys
 

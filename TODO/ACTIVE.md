@@ -2,102 +2,45 @@
 
 ## Resume here
 
-**2026-12-26 14:41Z: the build stop is lifted (Tom, relayed by LDC).** The focus is now to conform
-to Dannan's cluster design, draft 4f (`/Users/tom/devroot/dannan/build/cluster-design-draft4f-2026-12-26.md`);
-everything else waits behind it. Questions go to LDC (`uds:/tmp/cc-socks/61681.sock`), who
-puts them to Tom. **Feature branches are free (Tom, asked directly, 2026-12-26):** commit and push
-`feature/*` to origin and forge, design documents included. **Since 2026-12-26 (Tom, directly):
-commit, merge to develop and push without asking;** tags, version bumps and releases still wait
-for Tom's own yes. After each merge, send LDC the sha and the gate counts (LDC, confirmed
-with Tom). Nothing on 4.7's several-keys rule is built until its model passes
-(round 31). Fintan has no live host. The plan, in order:
-1. The two fixes in flight at the stop. node-background-throw: DONE, squashed to develop 766ba02,
-   pushed to origin and forge, branch deleted. owners-test-teardown: DONE, TSan on mars 417 of 417 with no
-   warnings, on develop efde4e2, pushed to origin and forge.
-2. `docs/cluster.md`, Fintan mapped onto 4f: DONE, `feature/cluster-4f` cddde21, pushed (with the
-   merge design).
-3. NEXT, on `feature/cluster-4f`: ports with fakes for the seams, written against the first
-   headers (declarations only; corrections go to LDC until Dannan's step 7):
-   - Dannan contract 2, `feature/contract-2` 875d1233, in
-     `/Users/tom/devroot/dannan/build/wt-contract2/dannan/cluster/`: `cluster.h` (NodeStates,
-     events with cause, `own_numbers` = the number block, `Operator::found_here`, the founding),
-     `list.h` (settings with F and rates), `registers.h` (Decided: change, strict read, lease with
-     number and term), `reason.h`;
-   - Dagda v10, `feature/cluster-contract` 6ed22b571, `/Users/tom/devroot/dagda/build/wt-contract/dagda/context_v10.h`:
-     the four-answer read (found plus Absence), `LateDataPort::read_handover`, `ObjectClass`. Not
-     yet: open naming kind and merge rule (Dagda's step 6).
-   Fintan's ports are its own types (no contract-2 include until the adapters, so the branch
-   builds on today's pins); each port comes with its first red test. LDC, 16:00Z: the 4f line
-   replaces Dannan 0.16.0 and Dagda 0.9.0 as releases; headers now Dagda b0d1aeaf7
-   (DomainSpaces::open by DomainId), Dannan 5c406365 (store.h ed3c64ce; NodeId is
-   dannan::identity::NodeId). Write adapters against those.
-   IN PROGRESS (uncommitted on feature/cluster-4f): `server/cluster.h` (Standing, ClusterState,
-   `blocked_reply`), `server/cluster.cpp`, fake `fintan/test/fake_standing.h` (in ApiNode),
-   the root's interim `FoundedByStarting` in tools/fintand.cpp, Api takes `const ClusterState&`.
-   Red test `fintan/test/server_cluster_test.cpp` (ServerCluster.*: never founded gives 503
-   cluster_block_exception naming not_founded, for every call; waiting with stores serves; founded
-   serves). Next: build on mars, see the first case red (Api does not yet read the standing),
-   then the check at the top of `Api::handle` (not founded and no stores: `blocked_reply("not_founded",
-   "waiting for the cluster")`), green, whole suite, commit and push. Then Decided and
-   NumberBlock ports with their tests, then the four-answer object read.
-4. Red tests from 4f's text: waiting or not_founded gives a 503; R22 calls refused when cut off;
-   `change_pending`, `lease_wait`, `directory_recovering` give a retryable 503; the T17 faults;
-   nothing configured grants nothing.
-5. Remove what 4f replaces: the loopback grant (`server/settings.cpp:136-140`,
-   `server/access.h:57`); the unnamed space opens (`tools/fintand.cpp:213`); implicit founding,
-   replaced by `fintand found`.
-6. The term-chain fold and the cut-off overlay, against the fakes
-   (`TODO/2026-12-25-merge-design.md`, section 8c).
-What Fintan needs of Dannan and Dagda is listed at the end of `docs/cluster.md`.
+**2026-12-26: conforming to Dannan's cluster design, draft 4g** (`/Users/tom/devroot/dannan/build/cluster-design-draft4g-2026-12-26.md`,
+changes in `draft4g-changes.md`). Everything else waits behind it. Questions go to LDC
+(`uds:/tmp/cc-socks/61681.sock`; a send that times out usually arrives), who puts them to Tom.
+Tom, directly: commit, merge to develop and push without asking; after each merge send LDC the
+sha and the gate counts; tags, version bumps and releases wait for Tom's own yes. **HOLD (Dannan,
+from the model): build no decided change over several keys or several sets.** Fintan has none.
+Fintan has no live host. Draft 4g passes 1 to 10 answered, no objection; `docs/cluster.md` is
+brought to them on `feature/cluster-4f` (pushed). Next pass expected: entry 132 (old
+administrators' records stop the seed and are carried over, once, by the founding node).
 
-**Now (2026-12-25): law 2 follow-ups. (a) and (b) are done: c7ab5b0 on develop, pushed on
-Tom's word, accepted by LDC (record in COMPLETED).** Plan for the shares:
-`TODO/2026-12-25-law2-shares-plan.md`.
-- DONE, branch `feature/node-background-throw` 238753c, pushed to origin and forge (feature
-  branches are free on Tom's word, 2026-12-26): a throwing background task no longer hangs
-  stop(). Red was a hang; green on corvus-mars, the whole suite 453 of 453. Its merge to develop
-  waits for Tom's yes.
-- TSan once on develop c7ab5b0 (corvus-mars, `/root/fintan-tsan/tsan.log`, copy in the
-  scratchpad's `tsan.log`): exit 66, one race, the suite halted there.
-  `ServerNodeOwnersDagda.AnOwnerThatHoldsItsAnswerIsGivenUpOn`: the test's `server::Worker`
-  io_context was destroyed (pthread_cond_destroy) while the Dagda cluster's io thread posted a
-  late answer to its executor (dannan::Node::place_call). Cause: the test declared the Workers
-  after the cluster, so they went first; fintand's root has the worker outlive the node
-  (`supervise::run` returns inside its scope), so production is not affected.
-  `ServerNodeShardsDagda`'s fixture had the same order. Not from c7ab5b0 (those tests do not
-  merge). FIX on branch `fix/owners-test-teardown` (worktree `../fintan-teardown`,
-  uncommitted, ci check passes): Workers declared before the cluster in both. LDC accepted the
-  cause. Sweep of the other fixtures (LDC asked): no others with that order; the other
-  cluster tests post only to the node's own executor, and the other io_contexts have no cluster. Gate: TSan on the
-  branch, the whole suite under it, IN PROGRESS on corvus-mars (`/root/fintan-tsan/tsan.log`);
-  then commit and push it as `feature/owners-test-teardown`, and tell LDC.
-- NEXT, LDC's review item 2 = the owed "a merge yields between blocks": make segment::merge
-  steppable so the background task ends its turn at `Turn::should_yield()` (0.14.2 has it:
-  true when the gate's slice is spent, or cancelled, or past deadline) and is resubmitted;
-  the yield point also reads the cancel flag, so `NodeBackground::stop()` returns within one
-  block (today it waits for a whole merge, up to max_bytes 256 MiB). The port will need the
-  turn (or a yield callback) passed to the work. Test: a stepped fake merge cancelled midway,
-  stop() returning after one block. On its own branch, red first.
-- AT THE 0.16 REPIN (LDC's notice, Dannan 87575b7: a ClientTls with no trust is refused, no
-  fallback to the system's CAs): the auth_lugh plugin's LdapsDirectory makes
-  `ClientTrust(settings.ca)`, and `ca` empty means "the system's" (plugins/auth_lugh/settings.h).
-  On 0.16, `ClientTrust("")` throws invalid_argument, so a plugin with ldap and no ca would fail
-  at load. Fix on feature/build-ahead-dannan-0160: the plugin's root makes one ClientTrust (the
-  ca path, or `ClientTrust(environment)` over Dannan's process environment adapter, added to
-  the IoC check) and shares it. Test, red first: a real loopback LDAPS call with ca empty and the
-  environment's SSL_CERT_FILE naming the test CA; a mismatched CA is refused. Lugh's
-  HttpsClient (issuers' HTTPS, plugin.cpp:104) takes the same `ca`: Lugh's to fix at its move.
-  LDC accepted the plan (after the two queued gates) and asked Lugh to prove its empty-ca path.
-- AT THE NEXT BUILD ON LUGH: take Lugh 902ce5f (key and token sources after stop(); untagged,
-  to develop after Dannan 0.16.0). auth_lugh was checked (2026-12-25, told LDC): its
-  RelyingParty and TokenSources are stopped while the plugin's own io thread runs, then the io
-  is stopped and joined, and `_io` and `_https` outlive them, so Lir's misuse is not repeated.
-  Residue to prove under ASan then: a handler left queued in the stopped io may hold the last
-  reference to a key or token source, freed when `_io` goes, after `_https`.
-- Then: split copies on the background; 0.16.0 shares ("fintan/merge", "fintan/loader")
-  replace `bytes_per_second` at the repin; merge `feature/build-ahead-dannan-0160` after the
-  tags (adjust the WorkerPool constructor in server_node_background_test: develop's takes a
-  time source).
+The plan, in order:
+1. DONE: the two fixes in flight at the stop (develop 766ba02, efde4e2); `docs/cluster.md`.
+2. IN PROGRESS on `feature/cluster-4f`, uncommitted: the standing port. `server/cluster.h`
+   (Standing, ClusterState, `blocked_reply`), `server/cluster.cpp` (in server/CMakeLists.txt),
+   fake `fintan/test/fake_standing.h` (in ApiNode), the root's interim `FoundedByStarting` in
+   tools/fintand.cpp, Api takes `const ClusterState&` and answers 503 `cluster_block_exception`
+   naming `not_founded` at the top of `Api::handle` when not founded and holding no stores.
+   Test `fintan/test/server_cluster_test.cpp` (ServerCluster.*, 3 cases). GREEN on mars (3 of 3)
+   and the whole suite 455 of 455. Red copy: scratchpad `red3` (with `[[maybe_unused]]` on the
+   member so it compiles), its run on mars in flight. Once red is seen: ci check, commit, push.
+3. Ports with fakes, then their first red tests: Decided (change, strict read, lease with number,
+   term and `lease_wait_left`), NumberBlock, the four-answer object read. Headers: Dagda
+   b0d1aeaf7, Dannan 5c406365 (store.h ed3c64ce; NodeId is dannan::identity::NodeId, 16 bytes,
+   32 hex). Fintan's ports are its own types until the adapters.
+4. Red tests from the text and the refusal table in docs/cluster.md: not_founded and no_entry on
+   `fintand` give 503 waiting; R22 calls refused when cut off; retryable 503s; Retry-After from
+   lease_wait_left; outcome unknown; T17 faults; nothing configured grants nothing; removal stops
+   break-glass.
+5. Remove what 4g replaces: the loopback grant (`server/settings.cpp:136-140`,
+   `server/access.h:57`); the unnamed space opens (`tools/fintand.cpp:213`), every space naming
+   its kind and concurrent rule; implicit founding, replaced by `fintand found` and `fintand seed`.
+6. The term-chain fold and the cut-off overlay, against the fakes (merge design, section 8c).
+
+Owed behind conformance: a merge yields between blocks (segment::merge steppable at
+`Turn::should_yield()`); at the Dannan repin, auth_lugh's ClientTrust with ca empty (one trust
+from the plugin root, `ClientTrust(environment)`); Lugh 902ce5f at the next Lugh build; the
+0.16 shares; merge `feature/build-ahead-dannan-0160` after the tags. Details in git history of
+this file (before 2026-12-26 19:20Z).
+
 
 Fintan, "The Full-Text Index", is a library and a server. The scaffold and design step 1
 (section 8) are done (record: `TODO/COMPLETED.md`): the Unicode layer, the stemmer, the
@@ -255,6 +198,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-26, draft 4g passes 1 to 10 and the rulings since, as docs/cluster.md now has them:
+  administrators in `fintand.access` alone (merged, later_write_wins, tombstone_wins,
+  TombstonePolicy::never; removal final, Tom 18:05Z), the sign-in method in `fintand.signin`
+  (a space's marker policy is the whole space's, Dagda); the seed once, by the founding node,
+  ids from the founding and the sign-in name, a `seeded` mark, `fintand seed` after a restore;
+  removal stops break-glass (Tom, about 18:48Z); every merged space names its concurrent rule
+  (an unnamed one differs between Dagda 0.8.6 and the 0.9 line); no_entry on the fixed domain
+  `fintand` is a 503 waiting, never a 404 (Louhi's catch); a voided condition is a 409;
+  `cancelled` is a retryable 503, `timed_out` with not_known is outcome unknown; spread is the
+  reply's `_shards`. Reason: conformance to the cluster design, as ruled.
 
 - 2026-12-26 18:05Z, Tom's ruling via LDC: removing an administrator is final. In
   `fintand.access` a removal marker beats any later edit of that id and is kept for good; adding

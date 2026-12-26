@@ -34,17 +34,25 @@ Status: a plan being built. Nothing below is code yet unless it says so.
   writes follow the cut-off rules: a local term, no owner lease, no forward.
 - With nothing configured, nothing is granted (R13). The loopback grant ends. Once the node
   is founded, the administrators and the sign-in method are cluster data. A node's own
-  setting is then a logged break-glass, and it never crosses a join.
+  setting is then a logged break-glass, and it never crosses a join. Removal stops it (the
+  maintainer's ruling, 2026-12-26): a node's settings never let in a token, credential or
+  administrator that the node's copy of the cluster data shows as removed; an operator who
+  needs break-glass puts a new one in the file. A node cut off still honours its own setting
+  until the removal reaches it.
 
 ## Domain, spaces and objects
 
 Fintan has one domain, fixed, named `fintand`. Spaces are opened at start, before any call,
-and each names its kind (R17):
+and each names its kind (R17). Every merged space names its concurrent rule at opening,
+`later_write_wins`, starting from Dagda's `Registers::defaults()`: an unnamed rule is
+`later_write_wins` for a space founded by Dagda 0.8.6 or before but `keep_both` for one founded
+on the 0.9 line, so code that left it out would give an upgraded cluster one rule and a new
+cluster the other. A test cluster's space founded on the 0.9 line's defaults is founded again.
 
 | Space | Kind | Holds |
 |---|---|---|
-| `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
-| `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
+| `fintand.documents` | merged, `later_write_wins` by Dagda's order | documents' records (`{index}/doc/...`), mappings |
+| `fintand.indexes` | merged, `later_write_wins` by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
 | `fintand.access` | merged, opened naming `ConcurrentRule::later_write_wins`, `tombstone_wins` and `TombstonePolicy::never` (a space's options are fixed at its founding; the default rule is `keep_both`) | the administrators only, nothing else ever (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity; other edits are later-write-wins, but a removal is final (the maintainer's ruling, 18:05Z): its marker beats any later edit of that identity and is kept for good, and adding the person again makes a new identity. An edit of an administrator this node holds as removed is refused by Dagda (the conflict names the key and what was found is the removal); Fintan answers 404, the administrator is gone, and writes one key a commit so no other edit is refused with it. An edit whose removal was made elsewhere and has not arrived is saved here and lost at the merge: Fintan answers it as saved on this node (the reply's `_shards`), watches the space, reads the key again on each head move, and logs the edit as lost to a removal when it shows the marker. Fintan never removes an entry it meant to expire: expiry leaves no marker, removal leaves one for good. The marker policy is the whole space's, so anything else kept here could never be written again once removed |
 | `fintand.signin` | merged, opened naming `ConcurrentRule::later_write_wins`, with the default markers | the sign-in method (R13), a record that is replaced and may be removed and set again |
 | `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |

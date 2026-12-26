@@ -2,6 +2,13 @@
 
 ## Resume here
 
+**STOOD DOWN 2026-12-26 19:40Z on Tom's order (via LDC). Start nothing until LDC says work
+starts again.** State at the stand-down: `feature/cluster-4f` at the commit after 33d7745 on
+GitHub (origin), clean tree, no cores held, no wait in the queue. The forge is stuck at 98f6fba
+(its control store is full; Ilmarinen's fix first): push it once when LDC says it is mended.
+Draft 4g answered to entry 134. Next on resuming: step 3 below (Decided, NumberBlock, the
+object read).
+
 **2026-12-26: conforming to Dannan's cluster design, draft 4g** (`/Users/tom/devroot/dannan/build/cluster-design-draft4g-2026-12-26.md`,
 changes in `draft4g-changes.md`). Everything else waits behind it. Questions go to LDC
 (`uds:/tmp/cc-socks/61681.sock`; a send that times out usually arrives), who puts them to Tom.

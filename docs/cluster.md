@@ -13,7 +13,8 @@ Status: a plan being built. Nothing below is code yet unless it says so.
 
 - A node founds only by the operator's explicit act (R26). `fintand found` runs Dannan's
   found act, then seeds the administrators and the sign-in method from the node's settings
-  into Fintan's decided space. A lone fintand no longer founds by itself.
+  into `fintand.access`. The seeding is Fintan's own act on the operator's loopback route
+  (draft 4g entries 113 and 114: an Ed25519 key, registered behind the same key check). A lone fintand no longer founds by itself.
 - A node that was never founded and holds no store serves nothing (R27). Every call is
   answered 503 `cluster_block_exception`, with the reason "waiting for the cluster" and
   Dannan's `not_founded`.
@@ -33,7 +34,8 @@ and each names its kind (R17):
 |---|---|---|
 | `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
 | `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
-| `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20), the administrators and the sign-in method (R13, R16) |
+| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space) |
+| `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |
 
 Objects: a document's source and a segment chunk. Both are immutable and named by content,
 and both are kept alive by the registers that name them. A read of an object gives one of
@@ -55,7 +57,12 @@ other nodes:
 - an index created by its first write;
 - `PUT /{index}/_mapping`: a union; a field type that clashes is held per index, as the
   named exception;
-- reads and searches, from what the node holds, marked as possibly behind.
+- reads and searches, from what the node holds, marked as possibly behind;
+- writes to the administrators and the sign-in method (`fintand.access`).
+
+A condition on absence (`op_type=create`) is on the key's decided state, where "nothing held"
+is one kind: never written and removed are the same to it, as they are to Elasticsearch
+(draft 4g, rule 4).
 
 Decided (R22, an outside protocol's optional condition; the promise is "held as far as a
 majority had seen"); a cut-off node refuses these by name, as a 409 or 503 naming
@@ -66,7 +73,7 @@ majority had seen"); a cut-off node refuses these by name, as a 409 or 503 namin
 
 Decided (its own kind):
 - `PUT /{index}` (R16.3, a unique name), `DELETE /{index}` (R18);
-- role writes, and writes to the administrators and the sign-in method.
+- role writes.
 
 The node's own guard: none today. Fintan has no version that an outside protocol forces on
 every call (R19).
@@ -83,11 +90,16 @@ changes. The fold's winner is a new write with a new number.
 | Dannan or Dagda | Fintan's answer |
 |---|---|
 | `not_founded` | 503 `cluster_block_exception`, "waiting for the cluster" |
+| `no_entry` for `fintand`, the fixed domain not yet reached | 503 `cluster_block_exception`, "waiting for the cluster", never a 404 (draft 4g; Fintan waits for the event that the identity arrived, entry 106) |
+| `no_entry` for anything else, `no_such_class` | 404 `index_not_found_exception`; 400 `illegal_argument_exception` |
+| `domain_not_decided`, `numbers_spent` | 503, retryable, naming the reason |
 | `no_majority` | 503 `cluster_block_exception` naming the set, for a decided call only |
 | `change_pending`, `directory_recovering`, `lease_wait` | 503, retryable, naming the reason (and the time left for `lease_wait`) |
 | `copies_unreachable` | 503 for a get; a failed shard in a search's `_shards` |
 | `named_and_gone` | a named error for a get; the shard is rebuilt |
-| outcome not known | 500 `outcome_unknown_exception`, saying the write may or may not have happened |
+| outcome not known, `timed_out` with `not_known` (any end after the change was sent) | 500 `outcome_unknown_exception`, saying the write may or may not have happened; Fintan puts its own id in decided values, so a strict read settles which change stands |
+| `cancelled` (nothing was sent) | 503, retryable: the write did not happen |
+| spread (copies held) | the write reply's `_shards`: `total`, `successful` as the copies held; a `_bulk` item reports its own |
 | `stores_lost`, `store_unavailable` | 503 naming the store |
 | mark `behind` | served; the reply's header says the node may be behind |
 | mark `late` | handed to the fold (merge design, 8a): kept until Fintan answers each item |

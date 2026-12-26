@@ -256,6 +256,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2026-12-26 18:05Z, Tom's ruling via LDC: removing an administrator is final. In
+  `fintand.access` a removal marker beats any later edit of that id and is kept for good; adding
+  the person again makes a new id; other edits are later-write-wins. One record per
+  administrator under a random id (docs/cluster.md).
+
 - 2026-12-26, Tom (directly): "You can commit, merge, push on your own." Commits, merges to develop
   and pushes no longer wait for a question; tags, version bumps and releases still need his yes.
   First use: feature/node-background-throw squashed to develop 766ba02 (tree equal to the branch's),

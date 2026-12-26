@@ -34,7 +34,7 @@ and each names its kind (R17):
 |---|---|---|
 | `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
 | `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
-| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity, so an edit and a removal made apart touch one record each (until the maintainer rules whether a removal stays final against a later edit made cut off) |
+| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity; other edits are later-write-wins, but a removal is final (the maintainer's ruling, 18:05Z): its marker beats any later edit of that identity and is kept for good, and adding the person again makes a new identity |
 | `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |
 
 Objects: a document's source and a segment chunk. Both are immutable and named by content,

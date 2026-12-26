@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-26: conforming to draft 4f begins
+
+- `docs/cluster.md`: Fintan mapped onto Dannan's draft 4f (one domain, two merged spaces and a
+  decided one, R22's conditions decided, refusals as Elasticsearch answers, needs of Dannan and
+  Dagda). `feature/cluster-4f` cddde21, pushed, with the merge design.
+- A background task that throws no longer hangs `NodeBackground::stop()` (a guard ends its
+  flight). Red was a hang of ServerNodeBackground.WorkThatThrowsIsNoLongerUnderWay; green on
+  mars, whole suite 453 of 453. `feature/node-background-throw` 238753c, pushed.
+
 ## 2026-12-25: law 2's defects (a) and (b) fixed
 
 - (a) a merge no longer waits on a due flush, only on its budget (`ShardWriter::merge_due`), and

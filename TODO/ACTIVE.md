@@ -4,50 +4,37 @@
 
 **2026-12-26 14:41Z: the build stop is lifted (Tom, relayed by LDC).** The focus is now to conform
 to Dannan's cluster design, draft 4f (`/Users/tom/devroot/dannan/build/cluster-design-draft4f-2026-12-26.md`);
-everything else waits behind it. Questions now go to LDC (`uds:/tmp/cc-socks/61681.sock`), who
-puts them to Tom. Commits and pushes still wait for Tom's own word, asked by AskUserQuestion.
-Nothing on 4.7's several-keys rule is built until its model passes (round 31). Fintan has no
-live host. The plan sent to LDC, in order:
-1. Finish the two fixes that were in flight at the stop: node-background-throw, below, then
-   owners-test-teardown. Red then green on corvus-mars, which is claimed with 2 cores.
-2. Write `docs/cluster.md`, mapping Fintan onto 4f:
-   - one fixed domain;
-   - `fintand.documents` and `fintand.indexes` opened as merged, with their rules;
-   - a new decided space holding caller conditions, index ends with their counts, roles
-     under random identities, the administrators and the sign-in method;
-   - object classes for a document's source and a segment chunk;
-   - every call classified as merged, decided (R22) or the node's own guard.
-3. Ports with fakes for the seams. Objects, Registers and Leases are already ports in
-   `fintan/store/store.h`. Add:
-   - ClusterState: the node's states and events;
-   - Decided: change, strict read, register lease;
-   - NumberBlock;
-   - the four-answer object read.
-4. Red tests from 4f's text:
-   - waiting or not_founded gives a 503;
-   - R22 calls are refused when cut off;
-   - `change_pending`, `lease_wait` and `directory_recovering` give a retryable 503;
-   - the T17 faults;
-   - nothing configured grants nothing.
-5. Remove what 4f replaces:
-   - the loopback grant (`server/settings.cpp:136-140`, `server/access.h:57`);
-   - the unnamed space opens (`tools/fintand.cpp:213`);
-   - implicit founding, replaced by a `fintand found` command.
-6. The term-chain fold and the cut-off overlay, built against the fakes
+everything else waits behind it. Questions go to LDC (`uds:/tmp/cc-socks/61681.sock`), who
+puts them to Tom. **Feature branches are free (Tom, asked directly, 2026-12-26):** commit and push
+`feature/*` to origin and forge, design documents included; merges to develop, tags and releases
+still wait for Tom's yes. Nothing on 4.7's several-keys rule is built until its model passes
+(round 31). Fintan has no live host. The plan, in order:
+1. The two fixes in flight at the stop. node-background-throw: DONE, `feature/node-background-throw`
+   238753c, pushed. owners-test-teardown: TSan gate IN PROGRESS on corvus-mars (claim held,
+   2 cores), then push as `feature/owners-test-teardown`.
+2. `docs/cluster.md`, Fintan mapped onto 4f: DONE, `feature/cluster-4f` cddde21, pushed (with the
+   merge design).
+3. NEXT, on `feature/cluster-4f`: ports with fakes for the seams, written against the first
+   headers (declarations only; corrections go to LDC until Dannan's step 7):
+   - Dannan contract 2, `feature/contract-2` 875d1233, in
+     `/Users/tom/devroot/dannan/build/wt-contract2/dannan/cluster/`: `cluster.h` (NodeStates,
+     events with cause, `own_numbers` = the number block, `Operator::found_here`, the founding),
+     `list.h` (settings with F and rates), `registers.h` (Decided: change, strict read, lease with
+     number and term), `reason.h`;
+   - Dagda v10, `feature/cluster-contract` 6ed22b571, `/Users/tom/devroot/dagda/build/wt-contract/dagda/context_v10.h`:
+     the four-answer read (found plus Absence), `LateDataPort::read_handover`, `ObjectClass`. Not
+     yet: open naming kind and merge rule (Dagda's step 6).
+   Fintan's ports: ClusterState (states and events), Decided, NumberBlock, the four-answer
+   object read; Objects, Registers and Leases are already in `fintan/store/store.h`.
+4. Red tests from 4f's text: waiting or not_founded gives a 503; R22 calls refused when cut off;
+   `change_pending`, `lease_wait`, `directory_recovering` give a retryable 503; the T17 faults;
+   nothing configured grants nothing.
+5. Remove what 4f replaces: the loopback grant (`server/settings.cpp:136-140`,
+   `server/access.h:57`); the unnamed space opens (`tools/fintand.cpp:213`); implicit founding,
+   replaced by `fintand found`.
+6. The term-chain fold and the cut-off overlay, against the fakes
    (`TODO/2026-12-25-merge-design.md`, section 8c).
-
-Needs from Dannan and Dagda, as told to LDC:
-- open a space naming its kind;
-- decided change, strict read and lease;
-- the four-answer read;
-- the hand-over of late data;
-- stamps;
-- object classes;
-- the found act;
-- state events;
-- the node's number block;
-- the founding id;
-- F readable from the list.
+What Fintan needs of Dannan and Dagda is listed at the end of `docs/cluster.md`.
 
 **Now (2026-12-25): law 2 follow-ups. (a) and (b) are done: c7ab5b0 on develop, pushed on
 Tom's word, accepted by LDC (record in COMPLETED).** Plan for the shares:
@@ -255,6 +242,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2026-12-26, commits: feature branches are free (Tom, asked directly after LDC relayed it).
+  Reason: conformance work moves faster without a question per commit; develop, tags and
+  releases keep Tom's yes as the gate.
+- 2026-12-26, branches: the conformance work goes on `feature/cluster-4f` and merges after
+  Dannan's contract 2 and Dagda v10 tag (build-ahead rule).
 - 2026-12-26, cluster design rounds 12 to 31 and drafts 3 to 4f: Fintan answered "no
   objection" to each. What each means for Fintan is in section 8c of
   `TODO/2026-12-25-merge-design.md`. The ones that change Fintan's code:

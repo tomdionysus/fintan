@@ -286,6 +286,10 @@ documentation:
     path: docs/measurements.md
     kind: reference
     authority: informative
+  - title: Fintan on the cluster design
+    path: docs/cluster.md
+    kind: design
+    authority: informative
   - title: Plan
     path: TODO/ACTIVE.md
     kind: design

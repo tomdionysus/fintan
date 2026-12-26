@@ -1,0 +1,117 @@
+# Fintan on the cluster design
+
+This maps Fintan onto Dannan's cluster design, draft 4f
+(`dannan/build/cluster-design-draft4f-2026-12-26.md`), and the maintainer's rulings it rests
+on, rounds 1 to 31. Where this page and the design differ, the design wins and this page is
+wrong. What Fintan will do at a merge of term chains is in
+`TODO/2026-12-25-merge-design.md`. This page says only what Fintan holds, of which kind, and
+what each call is.
+
+Status: a plan being built. Nothing below is code yet unless it says so.
+
+## Founding and waiting
+
+- A node founds only by the operator's explicit act (R26). `fintand found` runs Dannan's
+  found act, then seeds the administrators and the sign-in method from the node's settings
+  into Fintan's decided space. A lone fintand no longer founds by itself.
+- A node that was never founded and holds no store serves nothing (R27). Every call is
+  answered 503 `cluster_block_exception`, with the reason "waiting for the cluster" and
+  Dannan's `not_founded`.
+- A node that holds stores from before, waiting for found-over, serves merged reads and
+  writes from them, alone and at one copy. A decided call is refused, `not_founded`. Its
+  writes follow the cut-off rules: a local term, no owner lease, no forward.
+- With nothing configured, nothing is granted (R13). The loopback grant ends. Once the node
+  is founded, the administrators and the sign-in method are cluster data. A node's own
+  setting is then a logged break-glass, and it never crosses a join.
+
+## Domain, spaces and objects
+
+Fintan has one domain, fixed, named `fintand`. Spaces are opened at start, before any call,
+and each names its kind (R17):
+
+| Space | Kind | Holds |
+|---|---|---|
+| `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
+| `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
+| `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20), the administrators and the sign-in method (R13, R16) |
+
+Objects: a document's source and a segment chunk. Both are immutable and named by content,
+and both are kept alive by the registers that name them. A read of an object gives one of
+four answers: the bytes; none; `copies_unreachable` (a retryable 503, or a failed shard);
+`named_and_gone` (a named answer, and the shard is rebuilt from its documents).
+
+Identity (R20): an index is a space-like name inside Fintan's own spaces. It is identified by
+the cluster, the name and its count, and the count is kept in `fintand.decided`, never as
+Dannan's `space_ended`. A role gets a random identity at creation, with its name as an
+attribute. A document's `_id` is the document itself.
+
+## Calls by kind
+
+Merged; these are accepted on any node, a cut-off one included, and never refused for want of
+other nodes:
+- `PUT`/`POST /{index}/_doc[/{id}]`, `DELETE /{index}/_doc/{id}`, `_update` without
+  `if_seq_no`;
+- `_bulk` actions `index`, `update` and `delete` without conditions;
+- an index created by its first write;
+- `PUT /{index}/_mapping`: a union; a field type that clashes is held per index, as the
+  named exception;
+- reads and searches, from what the node holds, marked as possibly behind.
+
+Decided (R22, an outside protocol's optional condition; the promise is "held as far as a
+majority had seen"); a cut-off node refuses these by name, as a 409 or 503 naming
+`no_majority`:
+- `if_seq_no` with `if_primary_term`, on any write or `_bulk` action;
+- `op_type=create`, `_create`, and the `_bulk` action `create`;
+- `version_type=external` and `external_gte`.
+
+Decided (its own kind):
+- `PUT /{index}` (R16.3, a unique name), `DELETE /{index}` (R18);
+- role writes, and writes to the administrators and the sign-in method.
+
+The node's own guard: none today. Fintan has no version that an outside protocol forces on
+every call (R19).
+
+## Numbers
+
+`_seq_no` and `_primary_term` reach the client in the reply (R14). When the owner holds its
+lease, they come from the owner's term. When the node is cut off or waiting, they come from a
+block that belongs to this node alone (draft 4f, section 5). A number once given never
+changes. The fold's winner is a new write with a new number.
+
+## Refusals and marks, as Elasticsearch answers
+
+| Dannan or Dagda | Fintan's answer |
+|---|---|
+| `not_founded` | 503 `cluster_block_exception`, "waiting for the cluster" |
+| `no_majority` | 503 `cluster_block_exception` naming the set, for a decided call only |
+| `change_pending`, `directory_recovering`, `lease_wait` | 503, retryable, naming the reason (and the time left for `lease_wait`) |
+| `copies_unreachable` | 503 for a get; a failed shard in a search's `_shards` |
+| `named_and_gone` | a named error for a get; the shard is rebuilt |
+| outcome not known | 500 `outcome_unknown_exception`, saying the write may or may not have happened |
+| `stores_lost`, `store_unavailable` | 503 naming the store |
+| mark `behind` | served; the reply's header says the node may be behind |
+| mark `late` | handed to the fold (merge design, 8a): kept until Fintan answers each item |
+
+## Leases
+
+The owner of an index's shard holds a register lease through Dagda (draft 4f, section 4.6).
+Without the lease (cut off, waiting, or in `lease_wait`), the node writes under a local term,
+searches an overlay of those writes, and forwards while the owner is reachable. The writes
+are folded into the owner's chain later.
+
+## What Fintan needs from Dannan and Dagda
+
+- Dagda:
+  - open a space naming its kind and merge rule (3.13, 4.4);
+  - a decided change, a strict read, and a register lease with its number and term (5);
+  - the object read's four answers (5);
+  - late data handed over per space (4.9, 10);
+  - stamps and Dagda's order (5);
+  - object classes named at the domain's birth (4.1).
+- Dannan:
+  - the found act, callable from a host's setup step (4.4);
+  - state events: `member` with its cause, `not_founded`, `unfounded`, `cut_off`,
+    `lease_wait` (5);
+  - this node's number block (5);
+  - the founding id, from which the cluster's UUID is made (5);
+  - F and the rates, readable from the list (4.6).

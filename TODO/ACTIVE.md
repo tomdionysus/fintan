@@ -2,60 +2,101 @@
 
 ## Resume here
 
-**Now (2026-12-25): law 2's defects on develop, red first (LDC's ruling, Tom's defaults).**
-Plan and answers: `TODO/2026-12-25-law2-shares-plan.md` (uncommitted; LDC asked that it be
-committed, which waits on Tom's word like every commit). Two defects break law 2 today:
-(a) `ShardWriter::merge_due` refuses while a flush is due, so merges starve under steady
-writes (e.g. ticks at least `flush.age_ms` apart with writes between); (b) a merge (up to
-256 MiB) runs on the worker, so clients wait behind it. State (uncommitted, not yet built):
-- WRITTEN: port `fintan/index/background.h`; fakes `fintan/test/fake_background.h`
-  (InlineBackground, HeldBackground); `store::Objects` contract line; ShardWriter and Indexes
-  take `Background&` (every test site passes a file-scope `at_once`; fintan_measure inline);
-  host-guide row and paragraph. ShardWriter: `struct Merging` (shard.cpp) run on the
-  background, `finish_merge` commits on the caller (inputs found by key_of, a gone input or
-  changed schema discards, ids not still live in an input marked deleted, budget set on
-  commit or discard, a failure rethrown at the call that finds it), `merging()`;
-  `merge_due` drops the due() rule. Indexes::tick_writer: flush, then merge (no else); a
-  writer is not let go idle while merging.
-- TESTS, red seen 2026-12-25 on saturn (new tests over the old merge code and a stub adapter,
-  snapshot `/private/tmp/claude-501/s/352019121132/scratchpad/red`): red were ShardMerge
-  MergesBesideADueFlushAndWithinItsBudget (replaces StaysBehindADueFlush),
-  RunsOnTheBackgroundAndCommitsAtALaterCall, KeepsWhatChangedWhileItRan,
-  DropsAMergeWhoseInputsWentAndThrowsOneThatFailed; IndexesStatus.SaysWhenAMergeIsOwed; all
-  four ServerNodeBackground cases. Indexes.MergesKeepUpUnderSustainedWrites was red only on a
-  miscounted document total (a tick every flush age flushes every second tick, so 64, not 63);
-  defect (a) cannot show through Indexes, whose pull loop flushes before the merge test, so the
-  test was dropped as never red for its reason: (a) shows at the writer's merge_due, where
-  MergesBesideADueFlush... covers it. Say so to LDC.
-- GREEN run 1 (working tree): 415 of 418. Besides the dropped test, KeepsWhatChanged... and
-  DropsAMerge... compared scores, but both delete documents, and a segment's statistics count
-  its deleted documents (Lucene's way), so scores cannot match the reference; they now compare
-  as the other delete tests do (`request(false), false`, 40 requests). DropsAMerge... had also
-  found no hits in 30 scored requests over four documents.
-- WRITTEN since: `Background::run` returns bool (false: refused, nothing runs; ShardWriter
-  drops the job and asks again at its next call; HeldBackground::refuse tests it inside
-  DropsAMerge...). Server adapter `server/node_background.{h,cpp}` (NodeBackground over
-  Dannan's WorkerPool: speculative WorkContext "fintan/merge", a cancel flag, an in-flight
-  count held by a move-only Flight inside the task, `stop()` cancels and waits).
-  The red snapshot carries the bool port and a `merging()` stub so it compiles.
-- WIRED: tools/fintand.cpp makes NodeBackground in `spec.prepare` from
-  `built.context().workers()` (0.14.2 has it), passes it to Indexes, stops it in on_stop
-  after `worker.stop()`; server/CMakeLists.txt; kAdapters; LLMS.yaml (host requirement;
-  passes). Adapter test `fintan/test/server_node_background_test.cpp` (4 cases; written for
-  0.14.2's `WorkerPool(config, gates)`: the build-ahead branch needs develop's time argument
-  at its merge). stop() waits only for running tasks: the pool sweeps a cancelled queued task
-  only when a worker wakes, so a task holds shared state and runs nothing after stop().
-  DagdaObjects checked: no mutable state, callers must not be io threads (pool threads are not).
-- GREEN run 2 (working tree, 2026-12-25): 417 of 417. Sent to LDC for review (Tom: "All
-  resume please"). NEXT: Tom's word to commit (fix, plan doc, ACTIVE, COMPLETED) and push;
-  then TSan once on develop (a new claim; `tools/ci.sh tsan` on a fresh develop export,
-  JOBS=2, nice 19); counts to LDC.
-- Owed after: a merge yielding between blocks (the laws' "a merge yields between blocks"):
-  today it is one pool task (Turn::should_yield unused), holding a pool thread, never the
-  worker. Split copies on the background too (LDC's ruling names them); the
-  0.16.0 shares replace `bytes_per_second`.
-- Done today: leak fix 1d99307 (Valgrind 410 of 410, clean), law 2 text d3ea15c, build-ahead
-  156811c on its branch (not merged until the tags). All pushed on Tom's word.
+**2026-12-26 14:41Z: the build stop is lifted (Tom, relayed by LDC).** The focus is now to conform
+to Dannan's cluster design, draft 4f (`/Users/tom/devroot/dannan/build/cluster-design-draft4f-2026-12-26.md`);
+everything else waits behind it. Questions now go to LDC (`uds:/tmp/cc-socks/61681.sock`), who
+puts them to Tom. Commits and pushes still wait for Tom's own word, asked by AskUserQuestion.
+Nothing on 4.7's several-keys rule is built until its model passes (round 31). Fintan has no
+live host. The plan sent to LDC, in order:
+1. Finish the two fixes that were in flight at the stop: node-background-throw, below, then
+   owners-test-teardown. Red then green on corvus-mars, which is claimed with 2 cores.
+2. Write `docs/cluster.md`, mapping Fintan onto 4f:
+   - one fixed domain;
+   - `fintand.documents` and `fintand.indexes` opened as merged, with their rules;
+   - a new decided space holding caller conditions, index ends with their counts, roles
+     under random identities, the administrators and the sign-in method;
+   - object classes for a document's source and a segment chunk;
+   - every call classified as merged, decided (R22) or the node's own guard.
+3. Ports with fakes for the seams. Objects, Registers and Leases are already ports in
+   `fintan/store/store.h`. Add:
+   - ClusterState: the node's states and events;
+   - Decided: change, strict read, register lease;
+   - NumberBlock;
+   - the four-answer object read.
+4. Red tests from 4f's text:
+   - waiting or not_founded gives a 503;
+   - R22 calls are refused when cut off;
+   - `change_pending`, `lease_wait` and `directory_recovering` give a retryable 503;
+   - the T17 faults;
+   - nothing configured grants nothing.
+5. Remove what 4f replaces:
+   - the loopback grant (`server/settings.cpp:136-140`, `server/access.h:57`);
+   - the unnamed space opens (`tools/fintand.cpp:213`);
+   - implicit founding, replaced by a `fintand found` command.
+6. The term-chain fold and the cut-off overlay, built against the fakes
+   (`TODO/2026-12-25-merge-design.md`, section 8c).
+
+Needs from Dannan and Dagda, as told to LDC:
+- open a space naming its kind;
+- decided change, strict read and lease;
+- the four-answer read;
+- the hand-over of late data;
+- stamps;
+- object classes;
+- the found act;
+- state events;
+- the node's number block;
+- the founding id;
+- F readable from the list.
+
+**Now (2026-12-25): law 2 follow-ups. (a) and (b) are done: c7ab5b0 on develop, pushed on
+Tom's word, accepted by LDC (record in COMPLETED).** Plan for the shares:
+`TODO/2026-12-25-law2-shares-plan.md`.
+- DONE, branch `feature/node-background-throw` 238753c, pushed to origin and forge (feature
+  branches are free on Tom's word, 2026-12-26): a throwing background task no longer hangs
+  stop(). Red was a hang; green on corvus-mars, the whole suite 453 of 453. Its merge to develop
+  waits for Tom's yes.
+- TSan once on develop c7ab5b0 (corvus-mars, `/root/fintan-tsan/tsan.log`, copy in the
+  scratchpad's `tsan.log`): exit 66, one race, the suite halted there.
+  `ServerNodeOwnersDagda.AnOwnerThatHoldsItsAnswerIsGivenUpOn`: the test's `server::Worker`
+  io_context was destroyed (pthread_cond_destroy) while the Dagda cluster's io thread posted a
+  late answer to its executor (dannan::Node::place_call). Cause: the test declared the Workers
+  after the cluster, so they went first; fintand's root has the worker outlive the node
+  (`supervise::run` returns inside its scope), so production is not affected.
+  `ServerNodeShardsDagda`'s fixture had the same order. Not from c7ab5b0 (those tests do not
+  merge). FIX on branch `fix/owners-test-teardown` (worktree `../fintan-teardown`,
+  uncommitted, ci check passes): Workers declared before the cluster in both. LDC accepted the
+  cause. Sweep of the other fixtures (LDC asked): no others with that order; the other
+  cluster tests post only to the node's own executor, and the other io_contexts have no cluster. Gate: TSan on the
+  branch, the whole suite under it, IN PROGRESS on corvus-mars (`/root/fintan-tsan/tsan.log`);
+  then commit and push it as `feature/owners-test-teardown`, and tell LDC.
+- NEXT, LDC's review item 2 = the owed "a merge yields between blocks": make segment::merge
+  steppable so the background task ends its turn at `Turn::should_yield()` (0.14.2 has it:
+  true when the gate's slice is spent, or cancelled, or past deadline) and is resubmitted;
+  the yield point also reads the cancel flag, so `NodeBackground::stop()` returns within one
+  block (today it waits for a whole merge, up to max_bytes 256 MiB). The port will need the
+  turn (or a yield callback) passed to the work. Test: a stepped fake merge cancelled midway,
+  stop() returning after one block. On its own branch, red first.
+- AT THE 0.16 REPIN (LDC's notice, Dannan 87575b7: a ClientTls with no trust is refused, no
+  fallback to the system's CAs): the auth_lugh plugin's LdapsDirectory makes
+  `ClientTrust(settings.ca)`, and `ca` empty means "the system's" (plugins/auth_lugh/settings.h).
+  On 0.16, `ClientTrust("")` throws invalid_argument, so a plugin with ldap and no ca would fail
+  at load. Fix on feature/build-ahead-dannan-0160: the plugin's root makes one ClientTrust (the
+  ca path, or `ClientTrust(environment)` over Dannan's process environment adapter, added to
+  the IoC check) and shares it. Test, red first: a real loopback LDAPS call with ca empty and the
+  environment's SSL_CERT_FILE naming the test CA; a mismatched CA is refused. Lugh's
+  HttpsClient (issuers' HTTPS, plugin.cpp:104) takes the same `ca`: Lugh's to fix at its move.
+  LDC accepted the plan (after the two queued gates) and asked Lugh to prove its empty-ca path.
+- AT THE NEXT BUILD ON LUGH: take Lugh 902ce5f (key and token sources after stop(); untagged,
+  to develop after Dannan 0.16.0). auth_lugh was checked (2026-12-25, told LDC): its
+  RelyingParty and TokenSources are stopped while the plugin's own io thread runs, then the io
+  is stopped and joined, and `_io` and `_https` outlive them, so Lir's misuse is not repeated.
+  Residue to prove under ASan then: a handler left queued in the stopped io may hold the last
+  reference to a key or token source, freed when `_io` goes, after `_https`.
+- Then: split copies on the background; 0.16.0 shares ("fintan/merge", "fintan/loader")
+  replace `bytes_per_second` at the repin; merge `feature/build-ahead-dannan-0160` after the
+  tags (adjust the WorkerPool constructor in server_node_background_test: develop's takes a
+  time source).
 
 Fintan, "The Full-Text Index", is a library and a server. The scaffold and design step 1
 (section 8) are done (record: `TODO/COMPLETED.md`): the Unicode layer, the stemmer, the
@@ -214,6 +255,34 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2026-12-26, cluster design rounds 12 to 31 and drafts 3 to 4f: Fintan answered "no
+  objection" to each. What each means for Fintan is in section 8c of
+  `TODO/2026-12-25-merge-design.md`. The ones that change Fintan's code:
+  - The loopback grant ends (R13).
+  - Fintan's spaces are named merged (R17).
+  - `DELETE /{index}` is decided, with a count (R18).
+  - R22's calls are decided: `if_seq_no` with `if_primary_term`, create-only writes, and
+    `version_type=external`.
+  - Roles get random identities (R20).
+  - Clusters never merge, so section 4's and section 5's marked names from a yielder go
+    (R24).
+  - Founding is an explicit act, so `fintand found` is added (R26).
+  - A new node with no store serves nothing (R27).
+  - A cut-off node takes `_seq_no` from its own number block, and a number once given
+    never changes.
+  - Reason: these are the maintainer's rulings, and Fintan can build on each.
+
+- 2026-12-25, Tom's admin-interface ruling (relayed by LDC): Fintan has no admin UI and needs
+  no change. auth_lugh's `issuers` stays the issuer's https URL (OIDC's iss); "tokens name the
+  service" means aud, and `audience` is already a free string. A Fintan Tir Admin plugin is
+  Tom's call alone; nobody proposes it.
+
+- 2026-12-25: NodeBackground drops its running count from a guard, and lets a throw reach
+  Dannan's pool, which records it as a fault. Reason: LDC's review; a throw (against the port's
+  contract) left stop() waiting for ever, and catching it in the adapter would hide the fault.
+- 2026-12-25: Indexes.MergesKeepUpUnderSustainedWrites dropped before commit. Reason: it was red
+  only on a miscounted total; (a) cannot show through Indexes (its pull loop flushes before the
+  merge check), and MergesBesideADueFlushAndWithinItsBudget covers (a) at merge_due. LDC agreed.
 - 2026-12-25: `index::Background::run` answers whether it took the work. Reason: Dannan's
   pool refuses on a full queue or when stopping, and a refused merge must neither hang
   (`merging()` true for ever, the writer never let go) nor be faked as a store failure;

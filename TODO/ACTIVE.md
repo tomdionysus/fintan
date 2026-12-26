@@ -6,11 +6,12 @@
 to Dannan's cluster design, draft 4f (`/Users/tom/devroot/dannan/build/cluster-design-draft4f-2026-12-26.md`);
 everything else waits behind it. Questions go to LDC (`uds:/tmp/cc-socks/61681.sock`), who
 puts them to Tom. **Feature branches are free (Tom, asked directly, 2026-12-26):** commit and push
-`feature/*` to origin and forge, design documents included; merges to develop, tags and releases
-still wait for Tom's yes. Nothing on 4.7's several-keys rule is built until its model passes
+`feature/*` to origin and forge, design documents included. **Since 2026-12-26 (Tom, directly):
+commit, merge to develop and push without asking;** tags, version bumps and releases still wait
+for Tom's own yes. Nothing on 4.7's several-keys rule is built until its model passes
 (round 31). Fintan has no live host. The plan, in order:
-1. The two fixes in flight at the stop. node-background-throw: DONE, `feature/node-background-throw`
-   238753c, pushed. owners-test-teardown: TSan gate IN PROGRESS on corvus-mars (claim held,
+1. The two fixes in flight at the stop. node-background-throw: DONE, squashed to develop 766ba02,
+   pushed to origin and forge, branch deleted. owners-test-teardown: TSan gate IN PROGRESS on corvus-mars (claim held,
    2 cores), then push as `feature/owners-test-teardown`.
 2. `docs/cluster.md`, Fintan mapped onto 4f: DONE, `feature/cluster-4f` cddde21, pushed (with the
    merge design).
@@ -24,8 +25,20 @@ still wait for Tom's yes. Nothing on 4.7's several-keys rule is built until its 
    - Dagda v10, `feature/cluster-contract` 6ed22b571, `/Users/tom/devroot/dagda/build/wt-contract/dagda/context_v10.h`:
      the four-answer read (found plus Absence), `LateDataPort::read_handover`, `ObjectClass`. Not
      yet: open naming kind and merge rule (Dagda's step 6).
-   Fintan's ports: ClusterState (states and events), Decided, NumberBlock, the four-answer
-   object read; Objects, Registers and Leases are already in `fintan/store/store.h`.
+   Fintan's ports are its own types (no contract-2 include until the adapters, so the branch
+   builds on today's pins); each port comes with its first red test. LDC, 16:00Z: the 4f line
+   replaces Dannan 0.16.0 and Dagda 0.9.0 as releases; headers now Dagda b0d1aeaf7
+   (DomainSpaces::open by DomainId), Dannan 5c406365 (store.h ed3c64ce; NodeId is
+   dannan::identity::NodeId). Write adapters against those.
+   IN PROGRESS (uncommitted on feature/cluster-4f): `server/cluster.h` (Standing, ClusterState,
+   `blocked_reply`), `server/cluster.cpp`, fake `fintan/test/fake_standing.h` (in ApiNode),
+   the root's interim `FoundedByStarting` in tools/fintand.cpp, Api takes `const ClusterState&`.
+   Red test `fintan/test/server_cluster_test.cpp` (ServerCluster.*: never founded gives 503
+   cluster_block_exception naming not_founded, for every call; waiting with stores serves; founded
+   serves). Next: build on mars, see the first case red (Api does not yet read the standing),
+   then the check at the top of `Api::handle` (not founded and no stores: `blocked_reply("not_founded",
+   "waiting for the cluster")`), green, whole suite, commit and push. Then Decided and
+   NumberBlock ports with their tests, then the four-answer object read.
 4. Red tests from 4f's text: waiting or not_founded gives a 503; R22 calls refused when cut off;
    `change_pending`, `lease_wait`, `directory_recovering` give a retryable 503; the T17 faults;
    nothing configured grants nothing.
@@ -241,6 +254,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-26, Tom (directly): "You can commit, merge, push on your own." Commits, merges to develop
+  and pushes no longer wait for a question; tags, version bumps and releases still need his yes.
+  First use: feature/node-background-throw squashed to develop 766ba02 (tree equal to the branch's),
+  pushed to origin and forge, branch deleted on both. Hosted CI and CodeQL are disabled (since the
+  2026-12-14 failures), so the cluster's runs are the gates.
+
+- 2026-12-26, the 4f ports are Fintan's own types in `server/` (Standing and ClusterState first),
+  not Dannan's contract-2 headers. Reason: the headers are declarations on unmerged branches and
+  may change until Dannan's step 7; the branch must build and test on today's pins; the adapters
+  translate once the contracts are served.
 
 - 2026-12-26, commits: feature branches are free (Tom, asked directly after LDC relayed it).
   Reason: conformance work moves faster without a question per commit; develop, tags and

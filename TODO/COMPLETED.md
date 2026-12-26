@@ -4,6 +4,9 @@ The record, newest first.
 
 ## 2026-12-26: conforming to draft 4f begins
 
+- The owners and shards Dagda tests declare their Workers before the cluster, so the workers
+  outlive it and no task races its teardown. TSan on mars: 417 of 417, no warnings. develop
+  efde4e2, pushed to origin and forge.
 - `docs/cluster.md`: Fintan mapped onto Dannan's draft 4f (one domain, two merged spaces and a
   decided one, R22's conditions decided, refusals as Elasticsearch answers, needs of Dannan and
   Dagda). `feature/cluster-4f` cddde21, pushed, with the merge design.

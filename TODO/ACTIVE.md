@@ -11,8 +11,8 @@ commit, merge to develop and push without asking;** tags, version bumps and rele
 for Tom's own yes. Nothing on 4.7's several-keys rule is built until its model passes
 (round 31). Fintan has no live host. The plan, in order:
 1. The two fixes in flight at the stop. node-background-throw: DONE, squashed to develop 766ba02,
-   pushed to origin and forge, branch deleted. owners-test-teardown: TSan gate IN PROGRESS on corvus-mars (claim held,
-   2 cores), then push as `feature/owners-test-teardown`.
+   pushed to origin and forge, branch deleted. owners-test-teardown: DONE, TSan on mars 417 of 417 with no
+   warnings, on develop efde4e2, pushed to origin and forge.
 2. `docs/cluster.md`, Fintan mapped onto 4f: DONE, `feature/cluster-4f` cddde21, pushed (with the
    merge design).
 3. NEXT, on `feature/cluster-4f`: ports with fakes for the seams, written against the first

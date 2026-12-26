@@ -29,11 +29,17 @@ bool NodeBackground::run(std::function<void()> work) {
       if (shared->stopping) return;
       ++shared->running;
     }
+    // Under way until it leaves, by return or by a throw the pool records as a fault.
+    struct Flight {
+      Shared& shared;
+      ~Flight() {
+        Lock lock(shared.mutex);
+        --shared.running;
+        // Told while held, so stop() cannot return before the notice is done.
+        shared.settled.notify_all();
+      }
+    } flight{*shared};
     work();
-    Lock lock(shared->mutex);
-    --shared->running;
-    // Told while held, so stop() cannot return before the notice is done.
-    shared->settled.notify_all();
   };
   return _pool.submit(context, std::move(task)).accepted;
 }

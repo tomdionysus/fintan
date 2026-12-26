@@ -7,13 +7,15 @@
 
 // The library's background over a node's worker pool (server/node_background.h): work runs on the pool, off the
 // caller's thread; a stop waits for work under way and for nothing queued; work that comes to run after the stop runs
-// nothing, even once the background is gone; and a pool that refuses work is answered false.
+// nothing, even once the background is gone; work that throws is no longer under way; and a pool that refuses work is
+// answered false.
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 #include "dannan/sched/class_gate.h"
@@ -64,6 +66,24 @@ TEST(ServerNodeBackground, AStopWaitsForWorkUnderWayAndRefusesWhatComesAfter) {
   background.stop();  // twice does nothing
   pool.stop();
   EXPECT_FALSE(ran);
+}
+
+// Work must not throw (index/background.h), but nothing makes it keep that: work that throws anyway is no longer under
+// way, and a stop does not wait on it. The pool records the fault.
+TEST(ServerNodeBackground, WorkThatThrowsIsNoLongerUnderWay) {
+  dannan::sched::ClassGates gates;
+  dannan::sched::WorkerPool pool(dannan::sched::WorkerPoolConfig{}, gates);
+  pool.start();
+  NodeBackground background(pool);
+  std::promise<void> entered;
+  ASSERT_TRUE(background.run([&] {
+    entered.set_value();
+    throw std::runtime_error("against the port's contract");
+  }));
+  ASSERT_EQ(entered.get_future().wait_for(kLong), std::future_status::ready);
+  auto stopped = std::async(std::launch::async, [&] { background.stop(); });
+  EXPECT_EQ(stopped.wait_for(kLong), std::future_status::ready);
+  pool.stop();
 }
 
 TEST(ServerNodeBackground, WorkStillQueuedAtTheStopNeverRunsEvenOnceTheBackgroundIsGone) {

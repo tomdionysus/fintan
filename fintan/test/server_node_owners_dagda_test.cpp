@@ -57,9 +57,11 @@ OwnerAnswer ask(server::Worker& worker, server::NodeOwners& owners, const std::s
 }
 
 TEST(ServerNodeOwnersDagda, AsksTheNodeThatHoldsTheLease) {
+  // The workers before the nodes, so they go after them: a node's io thread may still post a late answer to a worker's
+  // executor, as fintand's worker outlives the node.
+  server::Worker here, there;
   Nodes nodes;
   ASSERT_TRUE(nodes.cluster.converged());
-  server::Worker here, there;
   here.start();
   there.start();
   server::NodeOwners owners(nodes.b.context(), nodes.b.api(), "fintand", kDeadline, here.executor());
@@ -124,9 +126,9 @@ TEST(ServerNodeOwnersDagda, AsksTheNodeThatHoldsTheLease) {
 }
 
 TEST(ServerNodeOwnersDagda, AnOwnerThatHoldsItsAnswerIsGivenUpOn) {
+  server::Worker here, there;  // before the nodes, as above
   Nodes nodes;
   ASSERT_TRUE(nodes.cluster.converged());
-  server::Worker here, there;
   here.start();
   there.start();
   server::NodeOwners owners(nodes.b.context(), nodes.b.api(), "fintand", std::chrono::milliseconds(500), here.executor());

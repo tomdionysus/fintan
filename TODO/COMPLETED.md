@@ -4,6 +4,10 @@ The record, newest first.
 
 ## 2026-12-26: conforming to draft 4f begins
 
+- The standing port: a node never founded and holding no store answers every call 503
+  `cluster_block_exception` naming `not_founded` (`server/cluster.h`, ClusterState; the root's
+  interim answer is founded). Red first; green on mars, ServerCluster 3 of 3, whole suite 455
+  of 455. `feature/cluster-4f` be41144.
 - The owners and shards Dagda tests declare their Workers before the cluster, so the workers
   outlive it and no task races its teardown. TSan on mars: 417 of 417, no warnings. develop
   efde4e2, pushed to origin and forge.

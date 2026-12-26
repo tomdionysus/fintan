@@ -14,14 +14,11 @@ administrators' records stop the seed and are carried over, once, by the foundin
 
 The plan, in order:
 1. DONE: the two fixes in flight at the stop (develop 766ba02, efde4e2); `docs/cluster.md`.
-2. IN PROGRESS on `feature/cluster-4f`, uncommitted: the standing port. `server/cluster.h`
-   (Standing, ClusterState, `blocked_reply`), `server/cluster.cpp` (in server/CMakeLists.txt),
-   fake `fintan/test/fake_standing.h` (in ApiNode), the root's interim `FoundedByStarting` in
-   tools/fintand.cpp, Api takes `const ClusterState&` and answers 503 `cluster_block_exception`
-   naming `not_founded` at the top of `Api::handle` when not founded and holding no stores.
-   Test `fintan/test/server_cluster_test.cpp` (ServerCluster.*, 3 cases). GREEN on mars (3 of 3)
-   and the whole suite 455 of 455. Red copy: scratchpad `red3` (with `[[maybe_unused]]` on the
-   member so it compiles), its run on mars in flight. Once red is seen: ci check, commit, push.
+2. DONE: the standing port, `feature/cluster-4f` be41144 (origin; the forge refuses pushes
+   since 19:20Z, told LDC). `server/cluster.h` (Standing, ClusterState, `blocked_reply`), fake
+   `fintan/test/fake_standing.h`, the root's interim `FoundedByStarting`; Api answers 503
+   `not_founded` when not founded and holding no stores. Red seen, green ServerCluster 3 of 3,
+   suite 455 of 455 (mars).
 3. Ports with fakes, then their first red tests: Decided (change, strict read, lease with number,
    term and `lease_wait_left`), NumberBlock, the four-answer object read. Headers: Dagda
    b0d1aeaf7, Dannan 5c406365 (store.h ed3c64ce; NodeId is dannan::identity::NodeId, 16 bytes,

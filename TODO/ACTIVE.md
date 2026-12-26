@@ -8,7 +8,8 @@ everything else waits behind it. Questions go to LDC (`uds:/tmp/cc-socks/61681.s
 puts them to Tom. **Feature branches are free (Tom, asked directly, 2026-12-26):** commit and push
 `feature/*` to origin and forge, design documents included. **Since 2026-12-26 (Tom, directly):
 commit, merge to develop and push without asking;** tags, version bumps and releases still wait
-for Tom's own yes. Nothing on 4.7's several-keys rule is built until its model passes
+for Tom's own yes. After each merge, send LDC the sha and the gate counts (LDC, confirmed
+with Tom). Nothing on 4.7's several-keys rule is built until its model passes
 (round 31). Fintan has no live host. The plan, in order:
 1. The two fixes in flight at the stop. node-background-throw: DONE, squashed to develop 766ba02,
    pushed to origin and forge, branch deleted. owners-test-teardown: DONE, TSan on mars 417 of 417 with no

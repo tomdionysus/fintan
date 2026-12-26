@@ -12,11 +12,18 @@ Status: a plan being built. Nothing below is code yet unless it says so.
 ## Founding and waiting
 
 - A node founds only by the operator's explicit act (R26). `fintand found` runs Dannan's
-  found act. On the member event with cause `founded`, the founding node seeds the
-  administrators and the sign-in method from its settings into `fintand.access` and
-  `fintand.signin`, once: the seed is never read into the spaces again (draft 4g entry 124).
-  Each seeded id is derived from the founding's id and the entry's place in the seed, so a
-  seeding cut short runs again and writes the same records. The act is on the operator's
+  found act. On the member event with cause `founded`, the node that ran the act, and only
+  it, seeds the administrators and the sign-in method from its settings into
+  `fintand.access` and `fintand.signin`, once: the seed is never read into the spaces again
+  (draft 4g entries 124 and 128). Each administrator's id is derived from the founding's id
+  and the sign-in name; the sign-in method is one record under a fixed key. A run writes only
+  ids that have neither a record nor a marker, so a seeding cut short runs again without
+  harm, and a removal made since is never undone. When it ends, the run writes a `seeded`
+  mark into `fintand.access`, kept for good. A node restored, or whose stores were lost,
+  never seeds of itself: the operator starts the seeding again with `fintand seed`. At a
+  founding over old stores, Fintan does not seed where those stores had an administrators'
+  space, and seeds once where none had. That is judged once, from every named node's copy,
+  and written down before anything else. The act is on the operator's
   loopback route (entries 113 and 114: an Ed25519 key, registered behind the same key check).
   A lone fintand no longer founds by itself.
 - A node that was never founded and holds no store serves nothing (R27). Every call is

@@ -34,7 +34,7 @@ and each names its kind (R17):
 |---|---|---|
 | `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
 | `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
-| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space) |
+| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity, so an edit and a removal made apart touch one record each (until the maintainer rules whether a removal stays final against a later edit made cut off) |
 | `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |
 
 Objects: a document's source and a segment chunk. Both are immutable and named by content,
@@ -98,6 +98,7 @@ changes. The fold's winner is a new write with a new number.
 | `copies_unreachable` | 503 for a get; a failed shard in a search's `_shards` |
 | `named_and_gone` | a named error for a get; the shard is rebuilt |
 | outcome not known, `timed_out` with `not_known` (any end after the change was sent) | 500 `outcome_unknown_exception`, saying the write may or may not have happened; Fintan puts its own id in decided values, so a strict read settles which change stands |
+| `set_reformed` with a loss, a condition read before it | 409 `version_conflict_engine_exception`: the condition is void, and the client reads again |
 | `cancelled` (nothing was sent) | 503, retryable: the write did not happen |
 | spread (copies held) | the write reply's `_shards`: `total`, `successful` as the copies held; a `_bulk` item reports its own |
 | `stores_lost`, `store_unavailable` | 503 naming the store |

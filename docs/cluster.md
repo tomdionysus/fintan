@@ -13,7 +13,7 @@ Status: a plan being built. Nothing below is code yet unless it says so.
 
 - A node founds only by the operator's explicit act (R26). `fintand found` runs Dannan's
   found act, then seeds the administrators and the sign-in method from the node's settings
-  into `fintand.access`. The seeding is Fintan's own act on the operator's loopback route
+  into `fintand.access` and `fintand.signin`. The seeding is Fintan's own act on the operator's loopback route
   (draft 4g entries 113 and 114: an Ed25519 key, registered behind the same key check). A lone fintand no longer founds by itself.
 - A node that was never founded and holds no store serves nothing (R27). Every call is
   answered 503 `cluster_block_exception`, with the reason "waiting for the cluster" and
@@ -34,7 +34,8 @@ and each names its kind (R17):
 |---|---|---|
 | `fintand.documents` | merged, the later write by Dagda's order | documents' records (`{index}/doc/...`), mappings |
 | `fintand.indexes` | merged, the later write by Dagda's order | shard records, manifests, writers' term chains, the fold's marks |
-| `fintand.access` | merged, the later write wins | the administrators and the sign-in method (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity; other edits are later-write-wins, but a removal is final (the maintainer's ruling, 18:05Z): its marker beats any later edit of that identity and is kept for good, and adding the person again makes a new identity |
+| `fintand.access` | merged, the later write wins, removal markers kept for good (`tombstone_wins`, `TombstonePolicy::never`) | the administrators only, nothing else ever (R13, R16; the maintainer's ruling of 2026-12-26: administrators kept as cluster data live in a merged space); one record per administrator under a random identity; other edits are later-write-wins, but a removal is final (the maintainer's ruling, 18:05Z): its marker beats any later edit of that identity and is kept for good, and adding the person again makes a new identity. The marker policy is the whole space's, so anything else kept here could never be written again once removed |
+| `fintand.signin` | merged, the later write wins, ordinary markers | the sign-in method (R13), a record that is replaced and may be removed and set again |
 | `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |
 
 Objects: a document's source and a segment chunk. Both are immutable and named by content,
@@ -58,7 +59,7 @@ other nodes:
 - `PUT /{index}/_mapping`: a union; a field type that clashes is held per index, as the
   named exception;
 - reads and searches, from what the node holds, marked as possibly behind;
-- writes to the administrators and the sign-in method (`fintand.access`).
+- writes to the administrators (`fintand.access`) and the sign-in method (`fintand.signin`).
 
 A condition on absence (`op_type=create`) is on the key's decided state, where "nothing held"
 is one kind: never written and removed are the same to it, as they are to Elasticsearch

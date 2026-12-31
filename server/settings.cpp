@@ -159,9 +159,11 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   if (!path) throw config::ConfigError("storage.data.path is required: segments and sources live in the store's DATA directory");
   if (!limit) throw config::ConfigError("storage.data.limit is required with storage.data.path");
   out.pool.backends.push_back({*path, static_cast<std::uint64_t>(*limit), static_cast<std::uint64_t>(reserve.value_or(0))});
-  // Each object on `copies` nodes. An object's claims, a control claim, and a register space's merges, foundings and policy
-  // commits are each sought on a majority of them, as Dagda's replicated level counts (Dagda's ruling, 2026-12-31). Every
-  // member must run the same count: the exchange advertises it.
+  // Each object is placed on `copies` nodes. write_copies is a retention target, not a write quorum: retain_data claims each
+  // object on up to that many of the nodes holding it, which keeps it from collection there, and each object claimed on fewer
+  // counts in claim.data_barrier.under_claimed. A write never waits on it; it answers by its Durability alone. A control claim
+  // and a register space's merges, foundings and policy commits are sought on the same majority (Dagda's ruling, 2026-12-31).
+  // Every member must run the same count: the exchange advertises it.
   const auto copies = static_cast<std::size_t>(settings.number("storage.copies", 1, 16).value_or(3));
   out.store.replication = copies;
   out.store.write_copies = copies / 2 + 1;

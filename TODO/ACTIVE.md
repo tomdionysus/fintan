@@ -29,10 +29,19 @@ on 1 node instead of write_copies), run once (LDC). Then draft 4g. From Dagda 0.
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 The code-search host waits on the R13 ruling for its setting names.
 
-**(4) NEXT after (3): the local token** (Tom's ruling, Decisions; design 9.2), on
-`feature/local-token`, each red first: the random port, the token file's checks at start,
-the authenticator (loopback only, constant time), the root's wiring, the IoC check. The
-code-search host has the setting names and waits to hear it is on develop.
+**(4) IN PROGRESS: the local token** (Tom's ruling, Decisions; design 9.2), on
+`feature/local-token`. Written, uncommitted: `server/local_token.{h,cpp}` (the TokenFile
+port, `local_token()`, `is_loopback()`), the adapter `server/posix_token_file.{h,cpp}` (in
+the IoC check), `HttpApiOptions::local_token` (constant-time compare, loopback peer only,
+principal `local` with everything; other credentials to the plugin, or 401 without one),
+`auth.local_token` (ServerSettings::local_token). Tests: `LocalToken.*`,
+`PosixTokenFileTest.*`, `ServerHttpApi.ALocalToken*`,
+`ServerSettings.ALocalNodesTokenIsAskedForByAuthLocalToken`. State: the red (stub
+`local_token`/`is_loopback`, settings not read, HttpApi not checking) building on mars;
+the green is the scratchpad script `green_token.py`. Then: the root (`tools/fintand.cpp`
+reads the file in `configure` from `config.state_path / "local-token"` with
+`dannan::identity::random_bytes`, sets `http_api_options.local_token`, logs the path),
+design 9.2 and the host guide, the whole suite, merge, tell LDC and the code-search host.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;

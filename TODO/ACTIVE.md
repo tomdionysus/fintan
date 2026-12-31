@@ -32,27 +32,49 @@ is exact (trigrams choose candidates, the full matcher checks stored values), th
 match the whole value (so `.*lit.*`), that `.` takes a newline, that ranges do not fold, and
 that a pattern past the bounds is refused.
 
-**(2) IN PROGRESS (2026-12-31), uncommitted on feature/wildcard-field:** `storage.copies`
-(1 to 16, default 3) in server/settings.cpp sets Dagda's replication to it and write_copies,
-metadata_write_copies and the exchange's write_copies to min(copies, 2); tested in
-`ServerSettings.ThreeCopiesAreKeptOrAsGivenAndOneForAClusterOfOne` (not yet run). Next, in
-order: (a) write `fintan/test/server_cluster_of_one_test.cpp`: one `dagda::test::Cluster`
-node with `.store` and `.exchange` taken from `store_options(... --storage-copies 1)`, wired
-as tools/fintand.cpp wires it (Worker first, then a holder that opens the node, registers
-forwarding and shard search, starts it and stops it last; DagdaObjects, the two register
-spaces, DagdaLeases, OwnerLeases, mappings, roles, DocumentStore, Indexes over
-NodeBackground, cluster_uuid, NodeOwners, NodeShards, Scatter, Api, and the tick on a
-steady_timer); create an index (path and blob keyword, content wildcard), bulk with
-refresh=wait_for, search, delete one, check `owed_count()` drains to 0 and
-`prompt_replication_stats()`; stop the node, rebuild it all over the same directories, and
-check that the documents, mapping, search answers and cluster_uuid are as before and that it
-takes writes. (b) Register the test, then claim mars at -j2 and run the whole suite once.
-(c) The old-writer test's one break (Tom's ruling below): e.g. decode keyword as number in
-the schema codec, run `OldWriter.*` alone once, restore, and report the break and the
-failing lines to LDC. (d) Document storage.copies where the settings are documented
-(`fintand --help` today; no doc lists them), commit, merge, tell LDC and the code-search host.
-0.8.6 has no `founder` store flag: a read of an object a lone node lacks may answer
-unavailable, not "not found"; watch for it in (a).
+**(2) IN PROGRESS (2026-12-31), uncommitted on feature/wildcard-field, reworked to Tom's
+cluster-first rule (Decisions):** `storage.copies` R (1 to 16, default 3) sets Dagda's
+replication; write_copies, metadata_write_copies and the exchange's write_copies are
+floor(R/2)+1 (Dagda's ruling). Tested by `ServerSettings.ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought`
+(green; its break, replication fixed at 3, failed it). README "### Copies", the design's
+section 9 "Copies" bullet and `Objects::put`'s comment (replicated, not persisted) are
+updated. `fintan/test/server_cluster_restart_test.cpp` (registered; replaces the one-node
+test) is `Nodes/ServerClusterRestart.FoundsWritesStopsAndOpensAgainWithItsData/{3Nodes,1Nodes}`:
+every node's Host (worker, node opened, routes registered, started) then a Fintand per node;
+found, write, delete through the last node, search from each, stop all, reopen all, check
+from each node, write on. The test now wires ForwardedRequests and ShardQuestions as the
+root does (stopped before the workers). **1Nodes green; 3Nodes RED, a FAULT OF FINTAN'S
+(found 2026-12-31):** a delete or put sent to n2 just after n0 created the index and wrote
+answers 503 "index [code] is owned by another node" (DocumentStore::own,
+server/document_store.cpp:145), and stays so after a full restart. Cause: Api::forward asks
+NodeOwners::elsewhere (server/node_owners.cpp:39), whose `leases().read` is this node's view
+NOW (Dagda leases.md: "waits on nothing", asks for a catch-up so a LATER read sees it); a
+node whose view lags finds no owner, tries to acquire, is refused (n0 holds it), and 503s
+though the owner is alive. Fix to design with care (Tom's cluster rule), not yet made: when
+own()'s acquire is refused because another node holds the lease, the write goes to that
+holder, not 503. Candidates: (i) NotOwner carries the holder from the Acquisition record
+(Dagda: `lease` is the record as this node holds it afterwards), and the Api, for a request
+not itself forwarded, forwards to it: in index_document, delete_document, update_document,
+put_mapping, the index routes, _refresh, and bulk's per-index batches (api.cpp:1068 split,
+1125 write); a forwarded request that meets NotOwner still answers 503 (no ping-pong).
+(ii) Whether `elsewhere` should consult `standing` or wait briefly: ask Dagda whether a
+lease read can be made current within a deadline. Check what a write that lands on a
+stale owner does (the term table ignores it: design 9.1). Then the 3Nodes case green;
+consider a test where the first write to an index arrives at a node other than its
+creator. `OldWriter.ItsSegments...` now
+also checks the old segments' stored values against the documents given (green).
+Single breaks run (Tom's ruling, one per new test, each once, restored): A, fold_keyword not
+decoded, failed `ItsSchemasAreReadAsTheyWere` only; B, replication fixed at 3, failed the
+settings test only (the one-node test passed: a lone node owes nothing past itself, Dagda
+confirmed); C, a stored number read +1, did NOT fail `ItsSegments...` (both sides shared the
+reader; the stored-values check above is the fix, no second break); D, write_copies fixed
+at 2, did not fail the one-node test (write_copies never gates a write, Dagda). Owed: one
+break for the reworked restart test once green, e.g. a reopened node not reading its
+cluster UUID. Then: whole suite once on mars; ACTIVE and COMPLETED; ci, LLMS, the
+code-search-host grep; commit, merge to develop, push; LDC the sha and counts and the
+breaks; the code-search host told (2) is green. After (2): health reports hosting members
+below R and `claim.data_barrier.under_claimed` (Dagda); a three-node case with one node
+down. Last whole run: 478 of 478 before the rework (mars).
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known
@@ -276,6 +298,22 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **HIS (Tom, 2026-12-31, directly): "Design decisions for Fintan must be carefully checked.
+  It is a cluster system. The fact that its first outing will be a cluster of one MUST NOT
+  influence its design or testing."** So: the restart-with-data test runs on the three-node
+  fixture (every node stopped and reopened), one node only as a case of it; `storage.copies`
+  is described as replication for any cluster, not "for a cluster of one"; the write count
+  per replication count and what a short-handed cluster owes are Dagda's to rule, asked, not
+  derived here. Step (2) below is reworked to this before it is committed.
+- **Dagda's ruling (2026-12-31) on copies:** write_copies, metadata_write_copies and the
+  exchange's write_copies are each a majority of R, floor(R/2)+1; a write answers by its
+  Durability (Dagda's default, replicated) alone, and write_copies is a retention target
+  that never gates it. A short-handed cluster owes nothing for members it lacks and no
+  count reports it: fintand's health must compare hosting members with R and read
+  `claim.data_barrier.under_claimed` (to build, after (2)). Repair reaches new members
+  because every register fintand writes names its objects in refs and both spaces are open
+  on every node.
 
 - 2026-12-31: a cluster of one is a setting, `storage.copies: 1`, not inferred from an empty
   bootstrap: a founder that later gains peers keeps the count it was given, and the operator

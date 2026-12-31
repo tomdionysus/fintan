@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
@@ -166,6 +167,17 @@ TEST(OldWriter, ItsSegmentsAnswerAsTheSameDocumentsWrittenToday) {
     EXPECT_EQ(old.id(document), today.id(document));
     EXPECT_EQ(old.version(document), today.version(document));
     EXPECT_EQ(old.stored(document), today.stored(document)) << old.id(document);
+  }
+  // Its stored values are the documents' own, as given, and not only what today's reader makes of today's writing.
+  const std::set<std::string> kept = {"body", "tag", "size"};  // the fields the schema stores
+  const auto given = documents();
+  for (std::uint32_t document = 0; document < old.size(); ++document) {
+    std::vector<std::pair<std::string, schema::Value>> expected;
+    for (const auto& [field, value] : given.at(document).values)
+      if (kept.count(field) != 0) expected.emplace_back(field, value);
+    EXPECT_EQ(old.id(document), given.at(document).id);
+    EXPECT_EQ(old.version(document), given.at(document).version);
+    EXPECT_EQ(old.stored(document), expected) << old.id(document);
   }
   for (const auto& request : requests()) EXPECT_EQ(described(segment::search(old, {}, request)), described(segment::search(today, {}, request)));
 

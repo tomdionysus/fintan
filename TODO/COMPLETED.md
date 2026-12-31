@@ -2,6 +2,17 @@
 
 The record, newest first.
 
+## 2026-12-31: old data is read as it was
+
+- Schemas and segments written by efde4e2's writer (before the wildcard field) are kept as
+  `fintan/test/data/old_writer_efde4e2.h`, generated once on mars by
+  `fintan/test/data/make_old_writer_data.cpp` built against that commit's library, never
+  hand-forged: two schemas (the second evolved, with every field type of that time), a
+  segment, and a merged segment with a deletion. `OldWriter.ItsSchemasAreReadAsTheyWere` and
+  `OldWriter.ItsSegmentsAnswerAsTheSameDocumentsWrittenToday`: ids, versions and stored values
+  match, and 32 requests (a query of each kind, with sorts and every aggregation) answer to
+  the last bit as the same documents written today. Whole suite 476 of 476 (mars).
+
 ## 2026-12-31: the wildcard field, step (d), the server
 
 - `{"type": "wildcard"}` in mappings (ignore_above taken, always stored, no term bound);

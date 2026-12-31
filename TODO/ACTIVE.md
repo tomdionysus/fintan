@@ -20,8 +20,18 @@ for text and keyword fields too. The server maps `{"type": "wildcard"}` (takes
 query_string on a wildcard field as its whole value (match_phrase_prefix as a prefix),
 refuses a range on it, and joins it as terms across indexes; sort and aggregation refuse it
 (the library). The shard codec is version 2 and carries the flag. The segment and schema fuzzers hold a
- wildcard field and ask its four queries either case. Next: (2), and tell the code-search host
- that this branch serves the wildcard field on one node.
+ wildcard field and ask its four queries either case. Merged to develop at 030c9aa; LDC and
+ the code-search host told.
+
+ **Open before (2), from LDC (2026-12-31):** (i) "Old data needs to work and be safe" (Tom's
+ rule): a test that reads data written by the OLD writer (before 88c3f5e), not hand-forged:
+ segments and schemas from efde4e2's writer, kept as test data, read by today's reader. The
+ shard codec is a wire format only (asks and answers within one search, never stored); a
+ version 1 peer is refused, not misread, and no release ever carried version 1; told to LDC,
+ with the choice of reading version 1 too. (ii) How line numbers and match offsets come back
+ to the code-search host: not settled yet. Proposed to it: it computes them from `_source`
+ (an Elasticsearch wildcard query answers per document); the alternative is highlighting on
+ a wildcard field, which fintand skips today. Waits on its answer.
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known

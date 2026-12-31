@@ -60,7 +60,12 @@ cluster the other. A test cluster's space founded on the 0.9 line's defaults is 
 | `fintand.decided` | decided | caller conditions' state, index births and ends with their counts (R18), roles by random identity (R20) |
 
 Objects: a document's source and a segment chunk. Both are immutable and named by content,
-and both are kept alive by the registers that name them. A read of an object gives one of
+and both are kept alive by the registers that name them. Both are written at Dagda's
+default, `replicated`: on disk on a majority of R before the put returns, so a fresh object's
+copies come from its write. The commit that names it claims it on write_copies (a majority of
+R) of its holders, and places it again first on nodes that lack it when fewer hold it (Dagda's
+`retain_data`, 0.8.6); with writes at `replicated` that placement is a second line, never the
+first. A read of an object gives one of
 four answers: the bytes; none; `copies_unreachable` (a retryable 503, or a failed shard);
 `named_and_gone` (a named answer, and the shard is rebuilt from its documents).
 

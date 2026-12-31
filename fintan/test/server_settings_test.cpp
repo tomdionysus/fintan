@@ -107,6 +107,9 @@ TEST(ServerSettings, ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought) {
   EXPECT_EQ(four.store.write_copies, 3u);
   EXPECT_THROW((void)given({"--storage-copies", "0"}), config::ConfigError);
   EXPECT_THROW((void)given({"--storage-copies", "17"}), config::ConfigError);
+  // Health counts the members that host data against the same R.
+  EXPECT_EQ(server_settings(read(with(data))).api.copies, 3u);
+  EXPECT_EQ(server_settings(read(with({"--storage-copies", "5"}))).api.copies, 5u);
 }
 
 TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {

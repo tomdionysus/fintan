@@ -66,10 +66,10 @@ class FakeOwners : public server::Owners {
   }
 
   std::vector<server::ClusterNode> nodes() override {
-    std::vector<server::ClusterNode> out{{.id = _id, .host = "host-" + _id, .port = 1, .here = true}};
+    std::vector<server::ClusterNode> out{{.id = _id, .host = "host-" + _id, .port = 1, .here = true, .hosts = true}};
     if (_peers != nullptr)
       for (const auto& [id, handle] : _peers->nodes)
-        if (id != _id) out.push_back({.id = id, .host = "host-" + id, .port = 1, .here = false});
+        if (id != _id) out.push_back({.id = id, .host = "host-" + id, .port = 1, .here = false, .hosts = true});
     return out;
   }
 

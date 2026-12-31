@@ -32,15 +32,19 @@ is exact (trigrams choose candidates, the full matcher checks stored values), th
 match the whole value (so `.*lit.*`), that `.` takes a newline, that ranges do not fold, and
 that a pattern past the bounds is refused.
 
-**(2) DONE (2026-12-31), to Tom's cluster-first rule:** `storage.copies` (majority writes,
-Dagda's ruling) and the three-node restart test, which found and fixed a fault (a write to a
-node whose lease view lagged answered 503; it now goes to the holder the store names). Whole
-suite 480 of 480 (mars), breaks A to F; see COMPLETED. NEXT, in order: commit, merge to
-develop, push; tell LDC the sha, counts and breaks; tell the code-search host (2) is green,
-with a usage note. Then: fintand health reports hosting members below R and
-`claim.data_barrier.under_claimed` (Dagda); a three-node case with one node down (a
-replicated write then needs both live nodes, Dagda); then draft 4g. Keep node state and the
-store root together (the node id keys the data); Dagda 0.9.0 is one-way.
+**(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
+LDC, the code-search host told.
+
+**(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
+dropped, ruled by Dagda (Decisions). NEXT: a three-node case with one node down (a
+replicated write then needs both live nodes, Dagda); then draft 4g. From Dagda 0.9.0, a
+member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
+The code-search host waits on the R13 ruling for its setting names.
+
+**Open, put to LDC for Tom (2026-12-31):** what a single-user local node configures once R13
+ends the loopback grant (recommended: a built-in bearer token from a 0600 file, one principal,
+loopback only); whether plain HTTP on loopback stays after 4g; a Unix socket (not planned). The
+code-search host builds against the loopback grant behind a port meanwhile.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -257,6 +261,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Health is yellow while fewer members host DATA than storage.copies (2026-12-31).** Reason:
+  Dagda owes nothing for members a cluster lacks and no count reports it (Dagda's ruling), so
+  health is where a short cluster shows; Elasticsearch's yellow is exactly "a replica with no
+  node to take it". A member hosts when its record carries `dagda/extents` (Dagda). An index's
+  `number_of_replicas` is R-1, the cluster's: copies are not per index.
+  `claim.data_barrier.under_claimed` is not read (Dagda, 2026-12-31): it only grows, and each
+  node counts only the barriers of its own commits, so it cannot be a health state.
 
 - **A write finds its owner by asking for the lease (2026-12-31).** When a node's view names
   no owner, the write takes the index's lease there; refused, it goes once to the holder the

@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2026-12-31: health is yellow while fewer members hold data than the copies kept
+
+- `ApiOptions::copies` (R, storage.copies); `ClusterNode::hosts` from Dagda's `dagda/extents`
+  advert. `_cluster/health`, `_cat/health` and `_cat/indices`: each shard a primary and R-1
+  replicas over the hosting members, the rest unassigned, yellow; `wait_for_status` tells
+  yellow from green; an index's `number_of_replicas` is R-1. Test
+  `Copies.IsYellowWhileFewerMembersHostDataThanTheCopiesKept` (three nodes, one and two
+  gone, a wait for green met when a member returns); `ServerNodeOwnersDagda` checks real
+  members carry the advert. write_copies's comment says it is a retention target (LDC
+  accepted). Break, run once and restored: every copy counted as placed, failed the new test
+  (lines 185 to 196). Whole suite 481 of 481 (mars).
+
 ## 2026-12-31: a three-node cluster founds, writes, stops and opens again with its data
 
 - `storage.copies` (1 to 16, default 3) to Dagda's ruling: replication R, write_copies and

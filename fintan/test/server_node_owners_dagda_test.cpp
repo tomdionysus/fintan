@@ -77,6 +77,8 @@ TEST(ServerNodeOwnersDagda, AsksTheNodeThatHoldsTheLease) {
   for (const auto& node : known) ids.insert(node.id);
   EXPECT_EQ(ids, (std::set<std::string>{a, known[0].id, dannan::identity::to_string(nodes.c.id())}));
   EXPECT_FALSE(known[1].here || known[2].here);
+  // Each holds DATA, as its record's advert says: health counts them against the copies kept.
+  for (const auto& node : known) EXPECT_TRUE(node.hosts) << node.id;
 
   EXPECT_EQ(owners.elsewhere("x"), std::nullopt);
   store::DagdaLeases leases(nodes.a.api(), "fintand", kDeadline);

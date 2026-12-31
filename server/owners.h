@@ -32,7 +32,8 @@ struct ClusterNode {
   std::string id;
   std::string host;
   std::uint16_t port = 0;
-  bool here = false;  // this node
+  bool here = false;   // this node
+  bool hosts = false;  // it holds DATA: its record carries Dagda's extents advert
 };
 
 class Owners {

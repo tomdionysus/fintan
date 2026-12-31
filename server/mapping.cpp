@@ -36,11 +36,12 @@ std::string text_json(const json::value& value) {
 
 [[noreturn]] void refuse(const std::string& type, const std::string& reason) { throw EsError(type, reason); }
 
-enum class Kind { kText, kKeyword, kBoolean, kNumber, kInteger, kDate };
+enum class Kind { kText, kKeyword, kBoolean, kNumber, kInteger, kDate, kWildcard };
 
 std::optional<Kind> kind_of(std::string_view type) {
   if (type == "text" || type == "match_only_text") return Kind::kText;
   if (type == "keyword") return Kind::kKeyword;
+  if (type == "wildcard") return Kind::kWildcard;
   if (type == "boolean") return Kind::kBoolean;
   if (type == "double" || type == "float" || type == "half_float") return Kind::kNumber;
   if (type == "long" || type == "integer" || type == "short" || type == "byte" || type == "unsigned_long") return Kind::kInteger;
@@ -155,7 +156,7 @@ void parse_field(const json::value& definition, const std::string& path, const s
     } else if (key == "normalizer" && *kind == Kind::kKeyword) {
       if (!value.is_string() || value.as_string() != "lowercase") refuse(kMapper, "normalizer [" + text_json(value) + "] not found for field [" + path + "]");
       field.normalizer = "lowercase";
-    } else if (key == "ignore_above" && *kind == Kind::kKeyword) {
+    } else if (key == "ignore_above" && (*kind == Kind::kKeyword || *kind == Kind::kWildcard)) {
       if (value.is_uint64())
         field.ignore_above = value.as_uint64();
       else if (value.is_int64() && value.as_int64() >= 0)
@@ -409,6 +410,13 @@ class Walker {
         out.emplace_back(field.name, std::move(text));
         return;
       }
+      case Kind::kWildcard: {
+        // The whole value, of any length: a wildcard field keeps trigrams, not the value as one term.
+        auto text = text_of(value);
+        if (field.ignore_above && code_points(text) > *field.ignore_above) return;
+        out.emplace_back(field.name, std::move(text));
+        return;
+      }
       case Kind::kBoolean: {
         if (value.is_bool()) {
           out.emplace_back(field.name, std::string(value.as_bool() ? "true" : "false"));
@@ -501,6 +509,10 @@ schema::Field field_of(const MappedField& field) {
       break;
     case Kind::kDate:
       out.type = schema::FieldType::kTime;
+      break;
+    case Kind::kWildcard:
+      out.type = schema::FieldType::kWildcard;
+      out.stored = true;  // its matches are checked on the value
       break;
   }
   return out;

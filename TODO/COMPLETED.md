@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2026-12-31: the wildcard field, step (d), the server
+
+- `{"type": "wildcard"}` in mappings (ignore_above taken, always stored, no term bound);
+  case_insensitive on term, prefix, wildcard and regexp; match and query_string on a wildcard
+  field as its whole value; range refused; shard codec version 2. Tests:
+  `ServerSearch.ReadsAWildcardFieldAndCaseInsensitiveQueries`,
+  `ServerApi.AWildcardFieldMatchesItsWholeValues`, the codec round trip. Whole suite 474 of
+  474 (mars).
+
 ## 2026-12-25: law 2's defects (a) and (b) fixed
 
 - (a) a merge no longer waits on a due flush, only on its budget (`ShardWriter::merge_due`), and

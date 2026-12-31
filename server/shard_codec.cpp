@@ -28,7 +28,7 @@ namespace {
 
 using segment::FormatError;
 
-constexpr std::uint8_t kVersion = 1;
+constexpr std::uint8_t kVersion = 2;  // 2: case_insensitive on term, prefix, wildcard and regexp
 // The deepest queries nest; a deeper one is refused before it can exhaust the stack.
 constexpr std::size_t kMaxNesting = 256;
 
@@ -36,13 +36,13 @@ constexpr std::size_t kMaxNesting = 256;
 template <typename V, typename T>
 concept Is = std::same_as<std::remove_const_t<V>, T>;
 
-void parts(auto& each, Is<query::Term> auto& v) { each(v.field, v.value); }
+void parts(auto& each, Is<query::Term> auto& v) { each(v.field, v.value, v.case_insensitive); }
 void parts(auto& each, Is<query::Match> auto& v) { each(v.field, v.text); }
 void parts(auto& each, Is<query::Phrase> auto& v) { each(v.field, v.text); }
 void parts(auto& each, Is<query::PhrasePrefix> auto& v) { each(v.field, v.text, v.max_expansions); }
-void parts(auto& each, Is<query::Prefix> auto& v) { each(v.field, v.value); }
-void parts(auto& each, Is<query::Wildcard> auto& v) { each(v.field, v.pattern); }
-void parts(auto& each, Is<query::Regexp> auto& v) { each(v.field, v.pattern); }
+void parts(auto& each, Is<query::Prefix> auto& v) { each(v.field, v.value, v.case_insensitive); }
+void parts(auto& each, Is<query::Wildcard> auto& v) { each(v.field, v.pattern, v.case_insensitive); }
+void parts(auto& each, Is<query::Regexp> auto& v) { each(v.field, v.pattern, v.case_insensitive); }
 void parts(auto& each, Is<query::Fuzzy> auto& v) { each(v.field, v.value, v.edits, v.prefix_length, v.transpositions); }
 void parts(auto& each, Is<query::Bound> auto& v) { each(v.value, v.inclusive); }
 void parts(auto& each, Is<query::Range> auto& v) { each(v.field, v.lower, v.upper); }
@@ -158,7 +158,7 @@ class Take {
     if (std::isnan(value)) throw FormatError("not a number");
   }
   void take(std::monostate&) {}
-  void take(schema::FieldType& value) { value = static_cast<schema::FieldType>(choice(static_cast<std::size_t>(schema::FieldType::kTime) + 1)); }
+  void take(schema::FieldType& value) { value = static_cast<schema::FieldType>(choice(static_cast<std::size_t>(schema::FieldType::kWildcard) + 1)); }
   void take(ShardFailure& value) { value = static_cast<ShardFailure>(choice(static_cast<std::size_t>(ShardFailure::kFailed) + 1)); }
   void take(std::int64_t& value) { value = _in.zigzag(); }
   template <std::unsigned_integral T>

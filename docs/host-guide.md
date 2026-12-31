@@ -232,7 +232,11 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
 
 - The query (`fintan/query/query.h`): term, match, phrase, prefix, wildcard, regexp,
   fuzzy, range, exists, ids, and bool with must, filter, should and must_not. BM25 as
-  Lucene's, over the whole index's statistics whatever its shards.
+  Lucene's, over the whole index's statistics whatever its shards. Term, prefix, wildcard
+  and regexp take `case_insensitive` (ASCII letters either case; a regexp's ranges are not
+  folded, as Lucene 9's), and score 1 with it. A wildcard field (`schema::FieldType::kWildcard`,
+  always stored) answers those four and exists, by trigrams then its stored values, with
+  score 1; it is not sorted on or aggregated.
 - The request and results (`fintan/query/search.h`): sort keys, a window (`from + size`
   at most 10,000) or a cursor (`search_after`: the last hit's sort values and id), and
   aggregations (terms, histogram, date histogram, stats; each at most 65,536 buckets)

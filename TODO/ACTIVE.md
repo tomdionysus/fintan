@@ -11,31 +11,16 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field: steps (a), (b) and (c) DONE (suite 472 of 472, mars); next (d),
-the server.** The library has `FieldType::kWildcard` (4), always stored; its terms are each
-value's folded trigrams plus "" (held); term, prefix, wildcard and regexp on it plan, take
-the postings, then check stored values, constant score 1; exists works; sort, aggregation
-and the other queries refuse it. `case_insensitive` on Term, Prefix, Wildcard and Regexp,
-for text and keyword fields too (a folded walk of the terms, constant score 1, as
-Elasticsearch's automaton queries). Tests: `segment_wildcard_test.cpp` (exact cases, then a
-differential across segments and merges; its own generator, so the shared one's streams do
-not move) and the schema tests. Not done in (c): `terms` on a wildcard field (it takes
-keyword only today) and the fuzzers (`fintan/fuzz/*`), which gain the field in (d).
-Step (d), the server: `server/mapping.cpp` (field_of: `{"type": "wildcard"}` to kWildcard,
-stored; emit; merge), `server/search.cpp` (read `case_insensitive`, refused today; term,
-terms, prefix, wildcard, regexp, exists on wildcard), `server/shard_codec.cpp` (the Take
-bound kTime to kWildcard; case_insensitive in the query encoding), fields and _source; and
-`terms` on a wildcard field as a should of terms. Open: Lucene 9 folding of regexp ranges
-(`[b-d]` with case_insensitive), taken as single characters only; check its source first.
-Step (d) places, read: `server/mapping.cpp` `enum Kind` and `kind_of` (add kWildcard for
-"wildcard"), `parse_field` (which keys a wildcard takes: store refused or ignored, since it is
-always stored), `Walker::emit` (string as `text_of`, no term bound), `field_of` (kWildcard,
-`stored = true`), `leaf_json`; `server/search.cpp` `kind_of` at 113 and the query readers;
-`server/merge.cpp:34` `values_of`; `server/shard_codec.cpp:161` the Take bound.
-In progress, uncommitted in the working tree: mapping.cpp (kind, ignore_above, emit,
-field_of) and search.cpp (kind, case_insensitive read for term, prefix, regexp, wildcard;
-match and phrase prefix on a wildcard field as the whole value); merge.cpp needs nothing
-(a wildcard joins as terms). Still to do: shard_codec, leaf_json, terms, the server tests.
+**(1) The `wildcard` field: steps (a) to (d) DONE (suite 474 of 474, mars); left: the
+fuzzers.** The library has `FieldType::kWildcard` (4), always stored, matched by trigrams then
+the stored values (constant score 1); `case_insensitive` on Term, Prefix, Wildcard and Regexp,
+for text and keyword fields too. The server maps `{"type": "wildcard"}` (takes
+`ignore_above`; no term bound), reads `case_insensitive` on term, prefix, wildcard and regexp
+(refused on a field whose term is a value query, and on fuzzy), takes match, match_phrase and
+query_string on a wildcard field as its whole value (match_phrase_prefix as a prefix),
+refuses a range on it, and joins it as terms across indexes; sort and aggregation refuse it
+(the library). The shard codec is version 2 and carries the flag. Next: the fuzzers
+(`fintan/fuzz/*`) gain a wildcard field, then (2).
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known
@@ -259,6 +244,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-31: a case_insensitive regexp folds single characters, not ranges (`[a-z]` stays
+  lower case), as Lucene 9's `RegExp.toAutomaton` builds a range unfolded; Elasticsearch
+  8.15 runs Lucene 9.11. Tested end to end in `ServerApi.AWildcardFieldMatchesItsWholeValues`.
+- 2026-12-31: the shard codec's version moves to 2 for case_insensitive; a peer of version 1
+  is refused, not misread.
 
 - 2026-12-31: a case_insensitive term, prefix, wildcard or regexp on a text or keyword field
   scores 1, not BM25: Elasticsearch builds an automaton query there, which is constant score.

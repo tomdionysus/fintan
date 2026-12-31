@@ -92,8 +92,11 @@ A host that already has a fenced owner for its data can be the lease. The mail h
 an account's index is written under the account's owner and epoch, so waking it costs no
 majority commit. Implement `store::Leases` so that:
 
-- `acquire(name)` answers a `WriterLease` (`fintan/index/manifest.h`): holder bytes, an
-  epoch that never goes back, and the claim time; none while another holds it;
+- `acquire(name)` answers a `store::Acquired`: in `mine`, this node's `WriterLease`
+  (`fintan/index/manifest.h`: holder bytes, an epoch that never goes back, and the claim
+  time) when it holds the lease or has just taken it; while another holds it, `mine` is
+  empty and `other` is that holder's lease when the host can name it (the library itself
+  reads only `mine`; a server forwarding writes to an owner uses `other`);
 - `stands(name, mine)` says whether `mine` still stands against the owner's record;
 - `release(name, mine)` lets it go if it still stands.
 

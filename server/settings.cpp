@@ -8,6 +8,7 @@
 #include "server/settings.h"
 
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -76,6 +77,7 @@ void add_settings(config::Reader& reader) {
            setting("storage.data.path", Kind::value, "the store's DATA directory, where segments and documents' sources live"),
            setting("storage.data.limit", Kind::value, "the most bytes the DATA directory holds"),
            setting("storage.data.reserve_free", Kind::value, "free bytes the DATA directory's filesystem keeps"),
+           setting("storage.copies", Kind::value, "the nodes that keep each object and each register space, 1 to 16; default 3"),
            setting("index.tick_ms", Kind::value, "how often the indexes are pulled, flushed, merged and split, 10 to 10000; default 200"),
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
            setting("search.scatter_documents", Kind::value,
@@ -157,6 +159,14 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   if (!path) throw config::ConfigError("storage.data.path is required: segments and sources live in the store's DATA directory");
   if (!limit) throw config::ConfigError("storage.data.limit is required with storage.data.path");
   out.pool.backends.push_back({*path, static_cast<std::uint64_t>(*limit), static_cast<std::uint64_t>(reserve.value_or(0))});
+  // Each object on `copies` nodes. An object's claims, a control claim, and a register space's merges, foundings and policy
+  // commits are each sought on a majority of them, as Dagda's replicated level counts (Dagda's ruling, 2026-12-31). Every
+  // member must run the same count: the exchange advertises it.
+  const auto copies = static_cast<std::size_t>(settings.number("storage.copies", 1, 16).value_or(3));
+  out.store.replication = copies;
+  out.store.write_copies = copies / 2 + 1;
+  out.store.metadata_write_copies = out.store.write_copies;
+  out.exchange.write_copies = out.store.write_copies;
   return out;
 }
 

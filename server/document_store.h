@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "fintan/index/manifest.h"
 #include "fintan/index/source.h"
@@ -29,10 +30,16 @@
 
 namespace fintan::server {
 
-// The index is owned by another node, or by none this node could take: the write goes to its owner.
+// The index is owned by another node, or by none this node could take: the write goes to its owner. `holder`: the
+// owner's node id, as bytes, when the store named it on refusing this node.
 class NotOwner : public std::runtime_error {
  public:
-  using std::runtime_error::runtime_error;
+  explicit NotOwner(const std::string& what, std::optional<std::string> holder = std::nullopt) : std::runtime_error(what), _holder(std::move(holder)) {}
+
+  const std::optional<std::string>& holder() const { return _holder; }
+
+ private:
+  std::optional<std::string> _holder;
 };
 
 // A write's condition did not hold, as Elasticsearch's version_conflict_engine_exception.

@@ -128,7 +128,7 @@ TEST(ShardDagda, AWriterLosingItsLeaseMidFlushCommitsNothing) {
   Generator generate(701);
   const auto documents = generate.corpus(20);
 
-  const auto lease = a.leases.acquire(kLease);
+  const auto lease = a.leases.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   Interrupted objects(a.objects);
   ShardWriter old(objects, a.registers, a.leases, at_once, kLease, *lease, schema(), kShard, {});
@@ -175,7 +175,7 @@ TEST(ShardDagda, AStaleWritersRegisterIsIgnoredThenRemoved) {
   Generator generate(702);
   const auto documents = generate.corpus(10);
 
-  const auto lease = a.leases.acquire(kLease);
+  const auto lease = a.leases.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto old = a.writer(*lease);
   old.put(documents[0], 0);
@@ -215,7 +215,7 @@ TEST(ShardDagda, ANodeRejoiningWithOldManifestsComesToTheNewest) {
   On a(three.cluster[0]);
   Generator generate(703);
   const auto documents = generate.corpus(30);
-  const auto lease = a.leases.acquire(kLease);
+  const auto lease = a.leases.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto writer = a.writer(*lease);
   ReferenceIndex reference(schema());
@@ -270,7 +270,7 @@ TEST(ShardDagda, ALostWritersLeaseIsTakenAfterItsOwnWindow) {
   const auto documents = generate.corpus(10);
   {
     On a(three.cluster[0]);
-    const auto lease = a.leases.acquire(kLease);
+    const auto lease = a.leases.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     auto writer = a.writer(*lease);
     for (const auto& document : documents) writer.put(document, 0);
@@ -278,11 +278,11 @@ TEST(ShardDagda, ALostWritersLeaseIsTakenAfterItsOwnWindow) {
   }
   On b(three.cluster[1]);
   ShardReader reader(b.objects, b.registers, kShard);
-  ASSERT_TRUE(reaches(reader, "a"));       // b has a's manifest before a goes
-  EXPECT_FALSE(b.leases.acquire(kLease));  // a holds it
+  ASSERT_TRUE(reaches(reader, "a"));            // b has a's manifest before a goes
+  EXPECT_FALSE(b.leases.acquire(kLease).mine);  // a holds it
   three.cluster[0].stop();
   ASSERT_TRUE(three.cluster.dead_to(three.cluster[1], three.cluster[0].id()));
   std::optional<WriterLease> taken;
-  ASSERT_TRUE(dagda::test::wait_until([&] { return (taken = b.leases.acquire(kLease)).has_value(); }, std::chrono::seconds(20)));
+  ASSERT_TRUE(dagda::test::wait_until([&] { return (taken = b.leases.acquire(kLease).mine).has_value(); }, std::chrono::seconds(20)));
   EXPECT_EQ(b.writer(*taken).manifest().cursor, "a");
 }

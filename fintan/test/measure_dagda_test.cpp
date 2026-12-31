@@ -109,7 +109,7 @@ class Timed final : public store::Objects, public store::Registers, public store
   }
   std::size_t watch(std::function<void()> notice) override { return _on.registers.watch(std::move(notice)); }
   void unwatch(std::size_t token) override { _on.registers.unwatch(token); }
-  std::optional<fintan::index::WriterLease> acquire(std::string_view name) override {
+  fintan::store::Acquired acquire(std::string_view name) override {
     return time("leases.acquire", [&] { return _on.leases.acquire(name); });
   }
   bool stands(std::string_view name, const fintan::index::WriterLease& mine) override {

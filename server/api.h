@@ -270,10 +270,17 @@ class Api {
   static bool hold(Held& all, Held& own, const Bounds& bounds, const std::string& caller, const std::string& index, std::uint64_t bytes);
   // Lets go of all a request holds, `own`, in `all`.
   static void let_go(Held& all, Held& own);
-  // The other node this request's part on `index` is for; none when it is done here.
+  // The other node this request's part on `index` is for, as this node's view of the owners has it; none when it is done
+  // here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
-  // Sends the request to the index's owner, to be answered from there; false when it is done here.
+  // The other node a write to `index` goes to. Where this node's view names no owner, this node takes the index; refused,
+  // the write goes to the holder the store named. None when this node owns the index or has taken it, when the request
+  // was forwarded (it goes no further), and when no owner could be named: the write here then answers why.
+  std::optional<std::string> writer_of(const ApiRequest& request, const std::string& index);
+  // Sends a write to the index's owner, as writer_of names it, to be answered from there; false when it is done here.
   bool forward(const ApiRequest& request, const std::string& index, const Respond& respond);
+  // Sends the request to `node`, to be answered from there; false when there is none.
+  bool forward_to(const std::optional<std::string>& node, const ApiRequest& request, const Respond& respond);
   // _search, _count or _msearch, `kind`, on the indexes the path names.
   void search_request(const ApiRequest& request, std::string_view names, std::string_view kind, const Respond& respond);
   // The target's indexes, by name. Throws for one the caller may not read, and for what finds nothing unless the target allows it.

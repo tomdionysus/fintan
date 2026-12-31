@@ -84,6 +84,13 @@ the grant type `client_credentials`, the audience `lugh` and the client scope
 `lugh:directory.read`. If the groups cannot be read within two seconds, the token is taken
 without them and the log says why. An application's own token never has groups.
 
+### Copies
+
+Each object and register space is kept on `storage.copies` nodes (`--storage-copies`), 1 to
+16 and 3 by default, and its claims are sought on a majority of them: 2 of 3, 3 of 5. Every
+node of a cluster must be given the same count. Keep each node's state path and storage path
+together: the node's id keys its data.
+
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and
 [`docs/principles-and-laws.md`](docs/principles-and-laws.md) the priority contract every part
 keeps.

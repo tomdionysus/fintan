@@ -32,53 +32,15 @@ is exact (trigrams choose candidates, the full matcher checks stored values), th
 match the whole value (so `.*lit.*`), that `.` takes a newline, that ranges do not fold, and
 that a pattern past the bounds is refused.
 
-**(2) IN PROGRESS (2026-12-31), uncommitted on feature/wildcard-field, reworked to Tom's
-cluster-first rule (Decisions):** `storage.copies` R (1 to 16, default 3) sets Dagda's
-replication; write_copies, metadata_write_copies and the exchange's write_copies are
-floor(R/2)+1 (Dagda's ruling). Tested by `ServerSettings.ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought`
-(green; its break, replication fixed at 3, failed it). README "### Copies", the design's
-section 9 "Copies" bullet and `Objects::put`'s comment (replicated, not persisted) are
-updated. `fintan/test/server_cluster_restart_test.cpp` (registered; replaces the one-node
-test) is `Nodes/ServerClusterRestart.FoundsWritesStopsAndOpensAgainWithItsData/{3Nodes,1Nodes}`:
-every node's Host (worker, node opened, routes registered, started) then a Fintand per node;
-found, write, delete through the last node, search from each, stop all, reopen all, check
-from each node, write on. The test now wires ForwardedRequests and ShardQuestions as the
-root does (stopped before the workers). 1Nodes green; 3Nodes was RED, a FAULT OF FINTAN'S
-(found 2026-12-31): a write sent to a node whose view of the owners' leases lagged
-(Dagda lease reads wait on nothing) found no owner, was refused the lease, and answered 503
-"owned by another node". **FIX MADE, NOT YET PROVEN** (uncommitted): `store::Leases::acquire`
-returns `store::Acquired{mine, other}` (DagdaLeases names the holder for held_elsewhere,
-and for lost with a record, per Dagda's answer); `NotOwner` carries the holder;
-`Owners::node_of(holder)`; `Api::writer_of`, used by `forward` and bulk's split, takes the
-index when the view names no owner and forwards once to the named holder; `_refresh` uses
-the view only (`forward_to(owner_of(...))`). New test
-`ServerForwarding.AWriteGoesToAnOwnerTheNodesViewDoesNotYetHold` with the fake's `unseen`
-fault; `FakeStore.ALeaseHeldElsewhereIsNotTaken` checks the holder is named. Design 9.4
-"Who the owner is" updated. NEXT: build on mars (the last build failed only on test call
-sites, now moved), run ServerForwarding, ServerClusterRestart, ServerOwnerLeases,
-ServerDocumentStore and FakeStore alone as a diagnosis, then the whole suite once, then one
-break per new test (restart test; the forwarding test), then commit, merge and push, and tell
-LDC the sha, the counts and breaks A to D plus these. `OldWriter.ItsSegments...` now
-also checks the old segments' stored values against the documents given (green).
-Single breaks run (Tom's ruling, one per new test, each once, restored): A, fold_keyword not
-decoded, failed `ItsSchemasAreReadAsTheyWere` only; B, replication fixed at 3, failed the
-settings test only (the one-node test passed: a lone node owes nothing past itself, Dagda
-confirmed); C, a stored number read +1, did NOT fail `ItsSegments...` (both sides shared the
-reader; the stored-values check above is the fix, no second break); D, write_copies fixed
-at 2, did not fail the one-node test (write_copies never gates a write, Dagda). Owed: one
-break for the reworked restart test once green, e.g. a reopened node not reading its
-cluster UUID. Then: whole suite once on mars; ACTIVE and COMPLETED; ci, LLMS, the
-code-search-host grep; commit, merge to develop, push; LDC the sha and counts and the
-breaks; the code-search host told (2) is green. After (2): health reports hosting members
-below R and `claim.data_barrier.under_claimed` (Dagda); a three-node case with one node
-down. Last whole run: 478 of 478 before the rework (mars).
-
-**(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
-supported by design (alone, a node is its own majority for commits and leases), no known
-fault, but no automated case founds one member, writes, stops the process and reopens with
-its data: Fintan's first test there is exactly that, red first. Set replication counts to 1
-(R above the members may leave owed copies that never drain: check). Keep node state and the
-store root together (the node id keys the data). 0.9.0 is one-way.
+**(2) DONE (2026-12-31), to Tom's cluster-first rule:** `storage.copies` (majority writes,
+Dagda's ruling) and the three-node restart test, which found and fixed a fault (a write to a
+node whose lease view lagged answered 503; it now goes to the holder the store names). Whole
+suite 480 of 480 (mars), breaks A to F; see COMPLETED. NEXT, in order: commit, merge to
+develop, push; tell LDC the sha, counts and breaks; tell the code-search host (2) is green,
+with a usage note. Then: fintand health reports hosting members below R and
+`claim.data_barrier.under_claimed` (Dagda); a three-node case with one node down (a
+replicated write then needs both live nodes, Dagda); then draft 4g. Keep node state and the
+store root together (the node id keys the data); Dagda 0.9.0 is one-way.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;

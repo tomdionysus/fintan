@@ -171,6 +171,34 @@ TEST(ServerForwarding, ABulkIsSplitByOwnerAndKeepsItsOrder) {
   EXPECT_FALSE(waited->body->at("errors").as_bool());
 }
 
+TEST(ServerForwarding, AWriteGoesToAnOwnerTheNodesViewDoesNotYetHold) {
+  Pair pair;
+  ASSERT_EQ(call(pair.a, Verb::put, {"x"}).status, Status::ok);
+  pair.peers.unseen = {"x"};
+  // b finds no owner in its view, is refused the index, and sends the write to the holder the store named.
+  EXPECT_EQ(call(pair.b, Verb::put, {"x", "_doc", "1"}, R"({"v": 1})").status, Status::created);
+  EXPECT_EQ(pair.documents.holder("x"), "a");
+  EXPECT_EQ(pair.peers.asked, 1u);
+  EXPECT_EQ(call(pair.a, Verb::get, {"x", "_source", "1"}).body, parsed(R"({"v": 1})"));
+  EXPECT_EQ(call(pair.b, Verb::put, {"x", "_mapping"}, R"({"properties": {"t": {"type": "keyword"}}})").status, Status::ok);
+  EXPECT_TRUE(pair.a.indexes.schema("x")->find("t"));
+
+  const auto bulk = call(pair.b, Verb::post, {"_bulk"}, R"({"index": {"_index": "x", "_id": "2"}}
+{"v": 2}
+{"delete": {"_index": "x", "_id": "1"}}
+)");
+  ASSERT_EQ(bulk.status, Status::ok);
+  EXPECT_FALSE(bulk.body->at("errors").as_bool());
+  EXPECT_EQ(pair.peers.asked, 3u);
+  EXPECT_EQ(call(pair.a, Verb::get, {"x", "_source", "2"}).body, parsed(R"({"v": 2})"));
+  EXPECT_EQ(call(pair.a, Verb::get, {"x", "_doc", "1"}).status, Status::not_found);
+
+  // A holder that cannot be asked is none: the write here is refused as unavailable, and nobody is asked.
+  pair.peers.nodes.erase("a");
+  EXPECT_EQ(error_type(call(pair.b, Verb::delete_, {"x", "_doc", "2"})), "unavailable_shards_exception");
+  EXPECT_EQ(pair.peers.asked, 3u);
+}
+
 TEST(ServerForwarding, AnOwnerThatDoesNotAnswerIsUnavailable) {
   Pair pair;
   ASSERT_EQ(call(pair.a, Verb::put, {"x"}).status, Status::ok);

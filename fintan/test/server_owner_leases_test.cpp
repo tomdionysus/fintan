@@ -20,23 +20,23 @@ TEST(ServerOwnerLeases, EveryNameOfAnIndexIsItsOwnersLease) {
   FakeCluster cluster;
   FakeNode a(cluster, "a");
   OwnerLeases leases(a);
-  const auto record = leases.acquire("fintan/mail");
+  const auto record = leases.acquire("fintan/mail").mine;
   ASSERT_TRUE(record);
   EXPECT_EQ(record->holder, "a");
-  EXPECT_EQ(leases.acquire("fintan/mail/0"), record);
-  EXPECT_EQ(leases.acquire("fintan/mail/17"), record);
-  EXPECT_EQ(a.acquire("mail"), record);  // the owner's lease, named by the index alone
-  EXPECT_NE(leases.acquire("fintan/news"), record);
+  EXPECT_EQ(leases.acquire("fintan/mail/0").mine, record);
+  EXPECT_EQ(leases.acquire("fintan/mail/17").mine, record);
+  EXPECT_EQ(a.acquire("mail").mine, record);  // the owner's lease, named by the index alone
+  EXPECT_NE(leases.acquire("fintan/news").mine, record);
 }
 
 TEST(ServerOwnerLeases, AnIndexOwnedElsewhereIsNotTaken) {
   FakeCluster cluster;
   FakeNode a(cluster, "a"), b(cluster, "b");
-  const auto owner = a.acquire("mail");
+  const auto owner = a.acquire("mail").mine;
   ASSERT_TRUE(owner);
   OwnerLeases on_b(b);
-  EXPECT_FALSE(on_b.acquire("fintan/mail"));
-  EXPECT_FALSE(on_b.acquire("fintan/mail/3"));
+  EXPECT_FALSE(on_b.acquire("fintan/mail").mine);
+  EXPECT_FALSE(on_b.acquire("fintan/mail/3").mine);
   EXPECT_TRUE(on_b.stands("fintan/mail/3", *owner));  // standing is the owner's, wherever it is asked
 }
 
@@ -44,7 +44,7 @@ TEST(ServerOwnerLeases, StandingIsTheOwnersAndReleaseLeavesItHeld) {
   FakeCluster cluster;
   FakeNode a(cluster, "a"), b(cluster, "b");
   OwnerLeases leases(a);
-  const auto mine = leases.acquire("fintan/mail/2");
+  const auto mine = leases.acquire("fintan/mail/2").mine;
   ASSERT_TRUE(mine);
   EXPECT_TRUE(leases.stands("fintan/mail/2", *mine));
   EXPECT_TRUE(leases.stands("fintan/mail", *mine));
@@ -53,7 +53,7 @@ TEST(ServerOwnerLeases, StandingIsTheOwnersAndReleaseLeavesItHeld) {
   leases.release("fintan/mail/2", *mine);
   leases.release("fintan/mail", *mine);
   EXPECT_TRUE(a.stands("mail", *mine));
-  EXPECT_FALSE(b.acquire("mail"));
+  EXPECT_FALSE(b.acquire("mail").mine);
 
   a.release("mail", *mine);  // the owner's side lets go
   EXPECT_FALSE(leases.stands("fintan/mail/2", *mine));

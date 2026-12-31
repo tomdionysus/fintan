@@ -37,6 +37,7 @@ class NodeOwners : public Owners {
       : _node(node), _store(store), _scope(std::move(scope)), _deadline(deadline), _worker(std::move(worker)) {}
 
   std::optional<std::string> elsewhere(std::string_view index) override;
+  std::optional<std::string> node_of(std::string_view holder) override;
   void ask(const std::string& node, const ApiRequest& request, Done done) override;
   std::vector<ClusterNode> nodes() override;
 

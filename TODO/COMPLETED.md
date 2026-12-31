@@ -2,6 +2,33 @@
 
 The record, newest first.
 
+## 2026-12-31: a three-node cluster founds, writes, stops and opens again with its data
+
+- `storage.copies` (1 to 16, default 3) to Dagda's ruling: replication R, write_copies and
+  metadata and exchange write copies a majority, floor(R/2)+1. Test
+  `ServerSettings.ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought`.
+- `Nodes/ServerClusterRestart.FoundsWritesStopsAndOpensAgainWithItsData/{3Nodes,1Nodes}`
+  (replacing the one-node test, per Tom's cluster-first ruling): wired as `tools/fintand.cpp`
+  wires a node; found, write, delete and write through a node that is not the owner, search
+  from each node, stop all, reopen all, check the UUID, mappings, documents and searches from
+  each, write on.
+- A FAULT it found and its fix: a write reaching a node whose view of the owners' leases lagged
+  answered 503 though the owner was alive. `store::Leases::acquire` now returns
+  `store::Acquired{mine, other}` (Dagda's held_elsewhere, or lost with a record, name the
+  holder); `NotOwner` carries it; `Api::writer_of` takes the index when the view names no
+  owner and forwards once to the named holder (`Owners::node_of`); bulk's split does the
+  same; `_refresh` reads the view only. Test
+  `ServerForwarding.AWriteGoesToAnOwnerTheNodesViewDoesNotYetHold` (fake fault `unseen`).
+- `OldWriter.ItsSegmentsAnswerAsTheSameDocumentsWrittenToday` also checks the old segments'
+  stored values against the documents given.
+- Single breaks, one per new test, each run once alone and restored: A, fold_keyword not
+  decoded, failed `ItsSchemasAreReadAsTheyWere`; B, replication fixed at 3, failed the
+  settings test; C, a stored number read +1, did not fail `ItsSegments...` (shared reader),
+  so the stored-values check was added, no second break; D, write_copies fixed at 2, did not
+  fail the one-node test (write_copies never gates a write: Dagda); E, the named holder
+  ignored, failed the forwarding test (lines 179 to 199); F, the stored cluster UUID ignored,
+  failed both restart cases (lines 298, 312). Whole suite 480 of 480 (mars).
+
 ## 2026-12-31: old data is read as it was
 
 - Schemas and segments written by efde4e2's writer (before the wildcard field) are kept as

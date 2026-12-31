@@ -80,7 +80,7 @@ TEST(ServerNodeOwnersDagda, AsksTheNodeThatHoldsTheLease) {
 
   EXPECT_EQ(owners.elsewhere("x"), std::nullopt);
   store::DagdaLeases leases(nodes.a.api(), "fintand", kDeadline);
-  const auto lease = leases.acquire("x");
+  const auto lease = leases.acquire("x").mine;
   ASSERT_TRUE(lease);
   dagda::test::wait_until([&] { return owners.elsewhere("x").has_value(); });
   EXPECT_EQ(owners.elsewhere("x"), a);

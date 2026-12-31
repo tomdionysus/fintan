@@ -90,7 +90,7 @@ void Indexes::close(std::string_view name) {
 
 bool Indexes::change_record(std::string_view name, const std::function<std::optional<std::vector<store::RegisterOp>>()>& change) {
   const auto lease_at = index_lease(name);
-  const auto lease = _leases.acquire(lease_at);
+  const auto lease = _leases.acquire(lease_at).mine;
   if (!lease) throw store::Unavailable("index \"" + std::string(name) + "\": another node is changing its record");
   try {
     auto ops = change();
@@ -243,7 +243,7 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     WriterKey key{name, range.shard};
     if (_writing.contains(key)) continue;
     const auto lease_at = lease_name(name, range.shard);
-    const auto lease = _leases.acquire(lease_at);
+    const auto lease = _leases.acquire(lease_at).mine;
     if (!lease) continue;  // another node writes the shard
     try {
       ShardWriter writer(_objects, _registers, _leases, _background, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush,
@@ -344,7 +344,7 @@ bool Indexes::tick_split(const WriterKey& key, Writing& writing, std::int64_t no
         const auto split = split_of(writing.range, latest->next_shard, latest->next_shard + 1);
         for (const auto child : {split.low.shard, split.high.shard}) {
           auto at = lease_name(name, child);
-          const auto lease = _leases.acquire(at);
+          const auto lease = _leases.acquire(at).mine;
           if (!lease) return std::nullopt;
           taken.emplace_back(std::move(at), *lease);
         }

@@ -17,7 +17,7 @@ namespace fintan::server {
 
 std::optional<std::string> cluster_uuid(store::Registers& registers, store::Leases& owners, const std::function<std::string()>& new_uuid) {
   if (auto standing = registers.read(kClusterRegister)) return standing;
-  const auto lease = owners.acquire(kClusterLease);
+  const auto lease = owners.acquire(kClusterLease).mine;
   if (!lease) return std::nullopt;
   try {
     // Read again under the lease: another node may have made it, and let the lease go, since the first read.

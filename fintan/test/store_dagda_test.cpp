@@ -70,7 +70,7 @@ TEST(StoreDagda, RefusesWhatIsNotItsToTake) {
 
   // A lease whose holder is no node id never stands, and releasing it does nothing.
   store::DagdaLeases leases(a.api(), "fintan", kDeadline);
-  const auto mine = leases.acquire("fintan/i/1");
+  const auto mine = leases.acquire("fintan/i/1").mine;
   ASSERT_TRUE(mine);
   auto stranger = *mine;
   stranger.holder = "someone";

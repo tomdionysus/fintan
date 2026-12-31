@@ -50,7 +50,7 @@ std::string OwnerLeases::index_of(std::string_view name) {
   return std::string(index);
 }
 
-std::optional<index::WriterLease> OwnerLeases::acquire(std::string_view name) { return _owners.acquire(index_of(name)); }
+store::Acquired OwnerLeases::acquire(std::string_view name) { return _owners.acquire(index_of(name)); }
 
 bool OwnerLeases::stands(std::string_view name, const index::WriterLease& mine) { return _owners.stands(index_of(name), mine); }
 

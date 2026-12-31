@@ -34,9 +34,18 @@ its data: Fintan's first test there is exactly that, red first. Set replication 
 (R above the members may leave owed copies that never drain: check). Keep node state and the
 store root together (the node id keys the data). 0.9.0 is one-way.
 
-- Waiting on: the host's choice of unit (one document per file, the host finding lines in
-  the candidates, recommended; or one per line), and anything beyond those queries; Dagda's
-  answer on a cluster of one (found, stop, restart; cost). Build red first meanwhile.
+- The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
+  `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
+  roots of 500 to 18k files (234 MB), stress 82k files (1.3 GB). Needs: read-your-writes
+  (`refresh=wait_for` on put, delete, `_bulk`, honoured in its deadline; `_seq_no` in the
+  reply: served today); wildcard `*lit*` and regexp; `case_insensitive` (REFUSED today,
+  server/search.cpp:258: to build, for term, prefix, wildcard, regexp on keyword and
+  wildcard); bool filter of prefix or wildcard on `path`; size to 10,000 with search_after
+  sorted by `path`; track_total_hits; `_source` filtered to path and blob (served). Targets
+  on 18k files warm: a selective query under 20 ms round trip; a put visible under 50 ms;
+  index within 2x source on disk; a few hundred MB resident across roots; first build of
+  18k files in seconds. About 21 clients on loopback; the same file may be put by several
+  (same content, last writer wins). It wants to know when an index is current: to answer.
 
 **2026-12-26: conforming to Dannan's cluster design, draft 4g** (`/Users/tom/devroot/dannan/build/cluster-design-draft4g-2026-12-26.md`,
 changes in `draft4g-changes.md`). Everything else waits behind it. Questions go to LDC

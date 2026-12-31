@@ -21,6 +21,7 @@
 
 #include "fintan/analysis/analyser.h"
 #include "fintan/query/term_match.h"
+#include "fintan/query/trigram.h"
 #include "fintan/unicode/normalize.h"
 #include "fintan/unicode/utf8.h"
 
@@ -247,6 +248,8 @@ class Run {
   Scores score_phrase(std::size_t field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const;
   Scores matching_terms(std::size_t field, std::string_view prefix, const std::function<bool(std::string_view)>& matches) const;
   Scores every(const std::function<bool(std::uint32_t)>& matches) const;
+  Scores checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches) const;
+  std::vector<std::uint32_t> candidates(std::size_t field, const query::TrigramQuery& plan) const;
   double saturation(std::size_t field, double frequency, std::uint32_t document, double average_length) const;
 
   const Segment& _segment;
@@ -258,6 +261,48 @@ Scores Run::every(const std::function<bool(std::uint32_t)>& matches) const {
   Scores scores;
   for (std::uint32_t d = 0; d < _segment.size(); ++d)
     if (live(d) && matches(d)) scores.push_back({d, 1});
+  return scores;
+}
+
+// The documents a wildcard field's plan admits, ascending: its trigrams' postings intersected or united; all, every
+// document holding the field.
+std::vector<std::uint32_t> Run::candidates(std::size_t field, const query::TrigramQuery& plan) const {
+  const auto of = [&](std::string_view term) {
+    std::vector<std::uint32_t> out;
+    for (const auto& posting : _segment.documents(field, term)) out.push_back(posting.document);
+    return out;
+  };
+  if (plan.op == query::TrigramQuery::Op::all) return of("");
+  std::vector<std::vector<std::uint32_t>> lists;
+  for (const std::uint32_t t : plan.trigrams)
+    lists.push_back(of(std::string{static_cast<char>((t >> 16) & 0xFF), static_cast<char>((t >> 8) & 0xFF), static_cast<char>(t & 0xFF)}));
+  for (const auto& sub : plan.subs) lists.push_back(candidates(field, sub));
+  if (lists.empty()) return plan.op == query::TrigramQuery::Op::all_of ? of("") : std::vector<std::uint32_t>{};
+  std::vector<std::uint32_t> out = std::move(lists.front());
+  for (std::size_t i = 1; i < lists.size(); ++i) {
+    std::vector<std::uint32_t> next;
+    if (plan.op == query::TrigramQuery::Op::all_of)
+      std::set_intersection(out.begin(), out.end(), lists[i].begin(), lists[i].end(), std::back_inserter(next));
+    else
+      std::set_union(out.begin(), out.end(), lists[i].begin(), lists[i].end(), std::back_inserter(next));
+    out = std::move(next);
+  }
+  return out;
+}
+
+// A wildcard field's matches: the plan's candidates whose stored values, any of them, match. Each scores 1.
+Scores Run::checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches) const {
+  Scores scores;
+  const std::string& name = at(field).name;
+  for (const std::uint32_t d : candidates(field, plan)) {
+    if (!live(d)) continue;
+    for (const auto& [held, value] : _segment.stored(d)) {
+      if (held == name && matches(std::get<std::string>(value))) {
+        scores.push_back({d, 1});
+        break;
+      }
+    }
+  }
   return scores;
 }
 
@@ -427,14 +472,27 @@ Scores Run::evaluate(const query::Query& query) const {
   const auto terms_field = [&](const std::string& name, const char* kind) {
     return field(name, {FieldType::kText, FieldType::kKeyword}, std::string("a ") + kind + " query takes a text or keyword field, and ", " is neither");
   };
+  // Term, prefix, wildcard and regexp take a wildcard field too, matching its whole values.
+  const auto any_field = [&](const std::string& name, const char* kind) {
+    return field(name, {FieldType::kText, FieldType::kKeyword, FieldType::kWildcard},
+                 std::string("a ") + kind + " query takes a text, keyword or wildcard field, and ", " is none of them");
+  };
+  const auto fold = [](std::string_view value, bool fold) { return fold ? query::fold_ascii(value) : std::string(value); };
   return std::visit(
       [&](const auto& node) -> Scores {
         using Node = std::decay_t<decltype(node)>;
         if constexpr (std::is_same_v<Node, query::Bool>) {
           return evaluate_bool(node);
         } else if constexpr (std::is_same_v<Node, query::Term>) {
-          const auto f = terms_field(node.field, "term");
+          const auto f = any_field(node.field, "term");
           if (!f) return {};
+          if (at(*f).type == FieldType::kWildcard)
+            return checked(*f, query::plan_term(node.value),
+                           [&](std::string_view value) { return fold(value, node.case_insensitive) == fold(node.value, node.case_insensitive); });
+          if (node.case_insensitive) {
+            const std::string want = query::fold_ascii(folded(at(*f), node.value));
+            return matching_terms(*f, "", [&](std::string_view term) { return query::fold_ascii(term) == want; });
+          }
           return score_terms(*f, {folded(at(*f), node.value)});
         } else if constexpr (std::is_same_v<Node, query::Match>) {
           const auto f = terms_field(node.field, "match");
@@ -477,21 +535,33 @@ Scores Run::evaluate(const query::Query& query) const {
           if (terms.back().empty()) return {};
           return score_phrase(*f, words.positions, terms);
         } else if constexpr (std::is_same_v<Node, query::Prefix>) {
-          const auto f = terms_field(node.field, "prefix");
+          const auto f = any_field(node.field, "prefix");
           if (!f) return {};
+          if (at(*f).type == FieldType::kWildcard) {
+            const std::string prefix = fold(node.value, node.case_insensitive);
+            return checked(*f, query::plan_prefix(node.value), [&](std::string_view value) { return fold(value, node.case_insensitive).starts_with(prefix); });
+          }
           const std::string prefix = folded(at(*f), node.value);
+          if (node.case_insensitive) {
+            const std::string want = query::fold_ascii(prefix);
+            return matching_terms(*f, "", [&](std::string_view term) { return query::fold_ascii(term).starts_with(want); });
+          }
           return matching_terms(*f, prefix, [](std::string_view) { return true; });
         } else if constexpr (std::is_same_v<Node, query::Wildcard>) {
-          const auto f = terms_field(node.field, "wildcard");
+          const auto f = any_field(node.field, "wildcard");
           if (!f) return {};
-          const std::string pattern = folded(at(*f), node.pattern);
+          const std::string pattern = at(*f).type == FieldType::kWildcard ? node.pattern : folded(at(*f), node.pattern);
           query::wildcard_matches(pattern, "");  // refuses an overlong pattern even when no term is held
-          return matching_terms(*f, "", [&](std::string_view term) { return query::wildcard_matches(pattern, term); });
+          const auto matches = [&](std::string_view term) { return query::wildcard_matches(pattern, term, node.case_insensitive); };
+          if (at(*f).type == FieldType::kWildcard) return checked(*f, query::plan_wildcard(pattern), matches);
+          return matching_terms(*f, "", matches);
         } else if constexpr (std::is_same_v<Node, query::Regexp>) {
-          const auto f = terms_field(node.field, "regexp");
+          const auto f = any_field(node.field, "regexp");
           if (!f) return {};
-          const query::CompiledRegexp regexp(node.pattern);
-          return matching_terms(*f, "", [&](std::string_view term) { return regexp.matches(term); });
+          const query::CompiledRegexp regexp(node.pattern, node.case_insensitive);
+          const auto matches = [&](std::string_view term) { return regexp.matches(term); };
+          if (at(*f).type == FieldType::kWildcard) return checked(*f, regexp.plan(), matches);
+          return matching_terms(*f, "", matches);
         } else if constexpr (std::is_same_v<Node, query::Fuzzy>) {
           const auto f = terms_field(node.field, "fuzzy");
           if (node.edits > query::kMaxEdits)
@@ -795,6 +865,8 @@ Share share(const std::vector<Part>& parts, const Statistics& statistics, const 
       const auto field = key.field.empty() ? std::nullopt : segment.field_number(key.field);
       if (field && segment.fields()[*field].type == FieldType::kText)
         throw std::invalid_argument("text field " + segment.fields()[*field].name + " cannot be sorted");
+      if (field && segment.fields()[*field].type == FieldType::kWildcard)
+        throw std::invalid_argument("wildcard field " + segment.fields()[*field].name + " cannot be sorted");
       fields[p].push_back(field);
     }
   }

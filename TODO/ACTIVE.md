@@ -11,53 +11,23 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
-DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference**
+**(1) The `wildcard` field: steps (a), (b) and (c) DONE (suite 472 of 472, mars); next (d),
+the server.** The library has `FieldType::kWildcard` (4), always stored; its terms are each
+value's folded trigrams plus "" (held); term, prefix, wildcard and regexp on it plan, take
+the postings, then check stored values, constant score 1; exists works; sort, aggregation
+and the other queries refuse it. `case_insensitive` on Term, Prefix, Wildcard and Regexp,
+for text and keyword fields too (a folded walk of the terms, constant score 1, as
+Elasticsearch's automaton queries). Tests: `segment_wildcard_test.cpp` (exact cases, then a
+differential across segments and merges; its own generator, so the shared one's streams do
+not move) and the schema tests. Not done in (c): `terms` on a wildcard field (it takes
+keyword only today) and the fuzzers (`fintan/fuzz/*`), which gain the field in (d).
+Step (d), the server: `server/mapping.cpp` (field_of: `{"type": "wildcard"}` to kWildcard,
+stored; emit; merge), `server/search.cpp` (read `case_insensitive`, refused today; term,
+terms, prefix, wildcard, regexp, exists on wildcard), `server/shard_codec.cpp` (the Take
+bound kTime to kWildcard; case_insensitive in the query encoding), fields and _source; and
+`terms` on a wildcard field as a should of terms. Open: Lucene 9 folding of regexp ranges
+(`[b-d]` with case_insensitive), taken as single characters only; check its source first.
 
-Resume here for (c). WRITTEN, NOT YET BUILT (commit "Begin the wildcard field type"):
-schema (kWildcard = 4, refused unless stored, codec bound, validate a string), tests for
-those in schema_schema/codec/document tests; writer (`indexed()`, invert's trigram terms
-and the "" marker via `trigram_term`, gather and merge type branches, terms sections);
-segment.cpp (`indexed()`, the type bound, terms read, `blocks()`, read_value); query.h
-(`case_insensitive` on Term, Prefix, Wildcard, Regexp). NEXT: searcher (want, evaluate:
-plan, postings by plan, check stored values; exists by ""; ci on keyword and text by a
-folded walk of the terms); reference index; a searcher test and the differential
-generator's wildcard field; docs/formats.md; then build and run once on the cluster.
-The design notes below stand:
-- `schema::FieldType::kWildcard` appended (value 4); schema codec `decode_field` and segment
-  open accept it (`type > kTime` checks become kWildcard). The schema refuses a wildcard
-  field that is not stored: the check reads the stored value. Older readers refuse the new
-  type byte, which is the format guard (no new format number); say so in docs/formats.md.
-- Segment: a new `indexed(field)` (text, keyword, wildcard) governs the terms and postings
-  sections and merge's term copy; `scored(field)` (text, keyword) keeps norms only. Writer
-  invert: each wildcard value adds its distinct folded trigrams (3-byte terms, frequency 1,
-  no positions) and the empty term "" (marks that the document holds the field: exists,
-  and the candidates of a plan with no trigram). `gather` and merge's per-type branches
-  must not fall into the time branch for a wildcard field.
-- Searcher: term, terms, prefix, wildcard, regexp and exists on a wildcard field: plan,
-  intersect or unite postings by the plan, then check each candidate's stored values (any
-  value matching) with the matcher, case-folded on request; constant score. `query.h`
-  gains `case_insensitive` on Term, Prefix, Wildcard, Regexp. Sort and aggregation on a
-  wildcard field are refused, naming it.
-- Reference index: wildcard fields checked directly on every document (no trigrams); the
-  differential generator gains a wildcard field.
-- Open: Lucene 9 regexp folding of ranges (`[b-d]` with case_insensitive), taken as single
-  characters only; check against Lucene's source before the server step. (new branch off develop, `feature/wildcard-field`):
-- Mapping `{"type": "wildcard"}`; library `schema::FieldType::kWildcard`. Queries on it:
-  term, terms, prefix, wildcard, regexp (each with `case_insensitive`), exists; whole-value
-  matching in Lucene syntax, as Elasticsearch. No highlighting (Elasticsearch has none there).
-- Index: trigrams of the value, each code point lowercased one for one (simple case mapping,
-  so a substring's trigrams are always a subset), postings without positions; the original
-  value kept whole (stored section) for the check. A query takes the trigrams every match
-  must hold (literal runs of a wildcard; for a regexp, the literals of its concatenations
-  outside alternation and optional parts), intersects, then checks each candidate exactly
-  with `wildcard_matches` / `CompiledRegexp` (case-folded when case_insensitive). A pattern
-  with no trigram checks every document holding the field. Constant score 1, as
-  Elasticsearch.
-- Touches: schema (type, flag in the segment's fields section, so format 2), writer invert,
-  segment read, searcher evaluate, reference index (the oracle), differential generator,
-  server mapping (`field_of`, emit), search reader (case_insensitive), shard codec, fields
-  and _source.
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known
 fault, but no automated case founds one member, writes, stops the process and reopens with

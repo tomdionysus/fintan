@@ -28,6 +28,7 @@ add_executable(fintan_tests
   segment_encoding_test.cpp
   segment_merge_test.cpp
   segment_searcher_test.cpp
+  segment_wildcard_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_access_test.cpp

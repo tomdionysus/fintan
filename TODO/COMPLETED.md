@@ -1120,3 +1120,14 @@ remotes at Tom's word.
   wildcard; `CompiledRegexp::plan()` after Russ Cox (exact sets, affixes, join trigrams);
   U+FFFD never planned as itself. Seeded property test: every value the matcher accepts, the
   plan admits. Gate: fintan_tests 464 of 464 on mars.
+
+## 2026-12-31: the wildcard field, step (c), the library (`feature/wildcard-field`)
+
+- `FieldType::kWildcard` (4): refused unless stored; schema codec and segment open accept
+  it, an older reader refuses it as an unknown type (docs/formats.md).
+- Writer and merge: a wildcard value's distinct folded trigrams and the empty term, postings
+  of frequency 1 without positions; no norms or columns.
+- Searcher and reference index: term, prefix, wildcard and regexp on a wildcard field plan by
+  trigrams then check the stored values (the reference checks every document directly);
+  `case_insensitive` on those four queries, for text and keyword too; sort and aggregation
+  refused. Gate: fintan_tests 472 of 472 on mars.

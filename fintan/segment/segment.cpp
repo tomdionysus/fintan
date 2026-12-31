@@ -251,6 +251,7 @@ Segment Segment::open(std::string bytes) {
       const std::size_t f = in.count(field_count == 0 ? 0 : field_count - 1);
       if (field_count == 0 || !out._fields[f].stored) throw FormatError("segment: a stored value of a field not stored");
       out._stored[d].emplace_back(f, read_value(in, out._fields[f]));
+      if (out._fields[f].type == FieldType::kWildcard) out._held[f][d] = true;  // a wildcard field's values are all stored
     }
   }
   in.expect_done();

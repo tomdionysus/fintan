@@ -225,6 +225,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2026-12-31, code search is Elasticsearch's `wildcard` field type, inside the API, not a
+  Fintan extension: the code-search host is a client of a local fintand (Tom's ruling), and
+  Elasticsearch already answers exact substrings and regexes across words that way (n-grams
+  narrow, the original value checks). No local store adapter: fintand owns the store.
+
 - 2026-12-26, draft 4g passes 1 to 10 and the rulings since, as docs/cluster.md now has them:
   administrators in `fintand.access` alone (merged, later_write_wins, tombstone_wins,
   TombstonePolicy::never; removal final, Tom 18:05Z), the sign-in method in `fintand.signin`

@@ -35,21 +35,11 @@ that a pattern past the bounds is refused.
 **(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
 LDC, the code-search host told.
 
-**(3) IN PROGRESS: health below R, on `feature/health-copies`** (b7cd64d: write_copies's
-comment says what it is, a retention target, LDC accepted). Uncommitted, green alone (62 of
-62, mars), its break run (every copy counted as placed: the new test failed at lines 185 to
-196) and restored: `ApiOptions::copies` (R, from storage.copies through one reader
-`copies_of`); `ClusterNode::hosts` from Dagda's `dagda/extents` advert (NodeOwners;
-`ServerNodeOwnersDagda` checks real members carry it); health, `_cat health` and `_cat
-indices` are yellow while fewer active members host DATA than R, each shard a primary and
-R-1 replicas, the rest unassigned; `wait_for_status` three-valued; an index's
-`number_of_replicas` is R-1. Test `Copies.IsYellowWhileFewerMembersHostDataThanTheCopiesKept`;
-`Health.*` keep R=1. Design 9 "The colour", README Copies updated. NEXT: the whole suite once
-(running), COMPLETED, commit, merge, push, tell LDC. Then the under_claimed half: fintand
-calls no retain_data, so ask Dagda which node runs the barriers whose
-`claim.data_barrier.under_claimed` counts, and whether a host should read it at all; then a
-three-node case with one node down; then draft 4g. From Dagda 0.9.0, a member hosts with
-`dagda/extents` or `dagda/hosts` (one with only the latter is starting or stopping).
+**(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
+dropped, ruled by Dagda (Decisions). NEXT: a three-node case with one node down (a
+replicated write then needs both live nodes, Dagda); then draft 4g. From Dagda 0.9.0, a
+member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
+The code-search host waits on the R13 ruling for its setting names.
 
 **Open, put to LDC for Tom (2026-12-31):** what a single-user local node configures once R13
 ends the loopback grant (recommended: a built-in bearer token from a 0600 file, one principal,
@@ -277,6 +267,8 @@ Owed to siblings (their trees, not edited from here):
   health is where a short cluster shows; Elasticsearch's yellow is exactly "a replica with no
   node to take it". A member hosts when its record carries `dagda/extents` (Dagda). An index's
   `number_of_replicas` is R-1, the cluster's: copies are not per index.
+  `claim.data_barrier.under_claimed` is not read (Dagda, 2026-12-31): it only grows, and each
+  node counts only the barriers of its own commits, so it cannot be a health state.
 
 - **A write finds its owner by asking for the lease (2026-12-31).** When a node's view names
   no owner, the write takes the index's lease there; refused, it goes once to the holder the

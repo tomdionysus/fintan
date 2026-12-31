@@ -14,7 +14,16 @@ the Snowball list is exempt).
 **(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
 DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference**
 
-Resume here for (c), designed from reading the code (nothing written yet):
+Resume here for (c). WRITTEN, NOT YET BUILT (commit "Begin the wildcard field type"):
+schema (kWildcard = 4, refused unless stored, codec bound, validate a string), tests for
+those in schema_schema/codec/document tests; writer (`indexed()`, invert's trigram terms
+and the "" marker via `trigram_term`, gather and merge type branches, terms sections);
+segment.cpp (`indexed()`, the type bound, terms read, `blocks()`, read_value); query.h
+(`case_insensitive` on Term, Prefix, Wildcard, Regexp). NEXT: searcher (want, evaluate:
+plan, postings by plan, check stored values; exists by ""; ci on keyword and text by a
+folded walk of the terms); reference index; a searcher test and the differential
+generator's wildcard field; docs/formats.md; then build and run once on the cluster.
+The design notes below stand:
 - `schema::FieldType::kWildcard` appended (value 4); schema codec `decode_field` and segment
   open accept it (`type > kTime` checks become kWildcard). The schema refuses a wildcard
   field that is not stored: the check reads the stored value. Older readers refuse the new

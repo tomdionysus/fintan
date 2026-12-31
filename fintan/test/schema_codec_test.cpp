@@ -165,3 +165,10 @@ TEST(SchemaCodec, RefusesATokenLengthNoAnalyserCanHave) {
     EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kText, kFold | kTokenLength, 0).varint(length).sealed()), FormatError) << length;
   EXPECT_THROW(fintan::schema::decode(Body(1, 1).add("a", kKeyword, kFold | kTokenLength, 0).varint(5).sealed()), FormatError);  // not text
 }
+
+TEST(SchemaCodec, GivesBackAWildcardField) {
+  Field content = field("content", FieldType::kWildcard);
+  content.stored = true;
+  const Schema schema({content});
+  EXPECT_EQ(fintan::schema::decode(fintan::schema::encode(schema)), schema);
+}

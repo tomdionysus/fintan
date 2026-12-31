@@ -26,6 +26,7 @@ constexpr std::size_t kHeader = 10;  // magic, format, schema version
 constexpr std::size_t kFooter = 16;  // directory offset, CRC, magic
 
 bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
+bool indexed(const schema::Field& field) { return scored(field) || field.type == FieldType::kWildcard; }
 bool ordered(const schema::Field& field) { return field.type == FieldType::kNumber || field.type == FieldType::kTime; }
 
 double finite(double value) {
@@ -44,6 +45,7 @@ schema::Value read_value(ByteReader& in, const schema::Field& field) {
   switch (field.type) {
     case FieldType::kText:
     case FieldType::kKeyword:
+    case FieldType::kWildcard:
       return std::string(in.bytes(in.remaining()));
     case FieldType::kNumber:
       return finite(in.f64());
@@ -136,7 +138,7 @@ Segment Segment::open(std::string bytes) {
     schema::Field field;
     field.name = std::string(in.bytes(schema::kMaxFieldName));
     const std::uint8_t type = in.u8(), flags = in.u8(), stemming = in.u8(), ngrams = in.u8();
-    if (type > static_cast<std::uint8_t>(FieldType::kTime) || flags > (format == kFormat ? 7 : 15) ||
+    if (type > static_cast<std::uint8_t>(FieldType::kWildcard) || flags > (format == kFormat ? 7 : 15) ||
         stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) || ngrams > 1)
       throw FormatError("segment: field " + field.name + " is not well formed");
     field.type = static_cast<FieldType>(type);
@@ -263,7 +265,7 @@ Segment Segment::open(std::string bytes) {
   out._term_counts.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
     const auto& field = out._fields[f];
-    if (!scored(field)) continue;
+    if (!indexed(field)) continue;
     const std::size_t count = in.count(in.remaining());
     out._term_counts[f] = count;
     std::string last;
@@ -352,7 +354,7 @@ std::vector<std::pair<std::string, schema::Value>> Segment::stored(std::uint32_t
 }
 
 const std::vector<Segment::Block>& Segment::blocks(std::size_t field) const {
-  if (field >= _fields.size() || !scored(_fields[field])) throw std::invalid_argument("segment: field " + std::to_string(field) + " has no terms");
+  if (field >= _fields.size() || !indexed(_fields[field])) throw std::invalid_argument("segment: field " + std::to_string(field) + " has no terms");
   return _blocks[field];
 }
 

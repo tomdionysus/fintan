@@ -2,6 +2,24 @@
 
 The record, newest first.
 
+## 2026-12-31: a local node's token (Tom's ruling)
+
+- `auth.local_token: true`: `<cluster.state>/local-token`, made at the first start from the
+  CSPRNG (32 bytes, 43 base64url characters) through the injected random function, mode 0600
+  (O_EXCL, O_NOFOLLOW, fchmod whatever the umask; its directory 0700 when missing), read with
+  the settings. A file not regular, another user's, wider than 0600, or holding anything but
+  one token stops the start; no message holds the token. `server/local_token.h` (the
+  TokenFile port, `local_token()`, `is_loopback()`), the adapter `server/posix_token_file.*`
+  (IoC check). `HttpApiOptions::local_token`: a Bearer equal to it in constant time
+  (`dannan::identity::constant_time_equal`) is `local` with everything from a loopback peer
+  (127/8, ::1, mapped 127/8), refused 401 from any other before the body and never handed to
+  the plugin; other credentials go to the plugin, 401 without one.
+- Tests: `LocalToken.*` (5), `PosixTokenFileTest.*` (3), `ServerHttpApi.ALocalToken*` (2),
+  `ServerSettings.ALocalNodesTokenIsAskedForByAuthLocalToken`. Reds first: the eight over the
+  domain, HTTP and settings failed on stubs; each adapter test had one break, run once alone
+  and restored (mode 0644 without fchmod; no 0700 on the directory; stat for lstat). Whole
+  suite 492 of 492 (mars).
+
 ## 2026-12-31: health is yellow while fewer members hold data than the copies kept
 
 - `ApiOptions::copies` (R, storage.copies); `ClusterNode::hosts` from Dagda's `dagda/extents`

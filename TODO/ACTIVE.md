@@ -19,7 +19,7 @@ code-search host (it matches per line from the blob's bytes).
 LDC, the code-search host told.
 
 **(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
-dropped, ruled by Dagda (Decisions). NEXT after (4): a three-node case with one node down (a
+dropped, ruled by Dagda (Decisions). NEXT: a three-node case with one node down (a
 replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
 2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
 every document and segment is still read from each node left (ask Dagda how a host drives
@@ -29,19 +29,8 @@ on 1 node instead of write_copies), run once (LDC). Then draft 4g. From Dagda 0.
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 The code-search host waits on the R13 ruling for its setting names.
 
-**(4) IN PROGRESS: the local token** (Tom's ruling, Decisions; design 9.2), on
-`feature/local-token`. Written, uncommitted: `server/local_token.{h,cpp}` (the TokenFile
-port, `local_token()`, `is_loopback()`), the adapter `server/posix_token_file.{h,cpp}` (in
-the IoC check), `HttpApiOptions::local_token` (constant-time compare, loopback peer only,
-principal `local` with everything; other credentials to the plugin, or 401 without one),
-`auth.local_token` (ServerSettings::local_token). Tests: `LocalToken.*`,
-`PosixTokenFileTest.*`, `ServerHttpApi.ALocalToken*`,
-`ServerSettings.ALocalNodesTokenIsAskedForByAuthLocalToken`. State: the red (stub
-`local_token`/`is_loopback`, settings not read, HttpApi not checking) building on mars;
-the green is the scratchpad script `green_token.py`. Then: the root (`tools/fintand.cpp`
-reads the file in `configure` from `config.state_path / "local-token"` with
-`dannan::identity::random_bytes`, sets `http_api_options.local_token`, logs the path),
-design 9.2 and the host guide, the whole suite, merge, tell LDC and the code-search host.
+**(4) DONE (2026-12-31): the local token** (COMPLETED; design 9.2; README). The
+code-search host is told it is on develop.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;

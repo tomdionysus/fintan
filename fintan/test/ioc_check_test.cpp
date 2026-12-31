@@ -119,6 +119,7 @@ const std::set<std::string> kAdapters = {
     "server/node_shards.h",                   // the other nodes as searchers of shards, over Dannan's messages
     "server/node_shards.cpp",                 // the other nodes as searchers of shards, over Dannan's messages
     "server/plugin_library.cpp",              // the authenticator plugin's shared library, over dlopen
+    "server/posix_token_file.cpp",            // a local node's token file, over POSIX
     "server/worker.h",                        // the thread every call to the library runs on
     "server/worker.cpp",                      // the thread every call to the library runs on
     "tools/ucd_gen.cpp",                      // the build tool that writes the Unicode tables, its own root

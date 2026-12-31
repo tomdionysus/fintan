@@ -16,7 +16,8 @@ Fintan is a full-text index in two parts:
 - **The server, `fintand`.** A host of the library like any other, on a cluster of its own,
   serving the Elasticsearch 8 API: documents, `_bulk`, `_search` with the common Query DSL, and
   aggregations. Sign-in is a plugin, [Lugh](https://github.com/tomdionysus/lugh) the main one;
-  with none configured it listens on loopback only, and off loopback it serves TLS only.
+  with none configured it listens on loopback only, and off loopback it serves TLS only. A
+  single-user node takes a token kept in its state directory instead, from loopback only.
 
 Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
 
@@ -83,6 +84,17 @@ Register that client at each Lugh as a `service` that authenticates by `private_
 the grant type `client_credentials`, the audience `lugh` and the client scope
 `lugh:directory.read`. If the groups cannot be read within two seconds, the token is taken
 without them and the log says why. An application's own token never has groups.
+
+### A local node's token
+
+A node used by one program on the same machine sets `auth.local_token: true`
+(`--auth-local-token`). At its first start it makes `<cluster.state>/local-token`, 43
+base64url characters from the system's CSPRNG, mode 0600 and owned by the node's user; the
+program reads it and sends `Authorization: Bearer <token>`. That caller is `local`, with every
+privilege, the roles included. The token is taken from a loopback peer only, and refused from
+any other. The node does not start while the file is wider than 0600, is another user's, or
+holds anything but one token; remove it, and the next start makes another. With a plugin as
+well, any other credential goes to the plugin.
 
 ### Copies
 

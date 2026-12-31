@@ -246,6 +246,22 @@ TEST(ServerSettings, AuthenticationSettingsWithNoPluginAreRefused) {
   EXPECT_THROW((void)server_settings(read_file("auth:\n  plugin:\n    settings:\n      url: https://lugh\n")), config::ConfigError);
 }
 
+// A local node's token (design 9.2): off unless asked for, given alone or beside the plugin, and never a reason to
+// leave loopback.
+TEST(ServerSettings, ALocalNodesTokenIsAskedForByAuthLocalToken) {
+  EXPECT_FALSE(server_settings(read(with({}))).local_token);
+  EXPECT_TRUE(server_settings(read(with({"--auth-local-token", "true"}))).local_token);
+  EXPECT_FALSE(server_settings(read(with({"--auth-local-token", "false"}))).local_token);
+  EXPECT_TRUE(server_settings(read_file("auth:\n  local_token: true\n", with({}))).local_token);
+  const auto both = server_settings(read(with_plugin({"--auth-local-token", "yes"})));
+  EXPECT_TRUE(both.local_token);
+  EXPECT_TRUE(both.authentication);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-local-token", "maybe"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-local-token", "true", "--http-listen-address", "0.0.0.0", "--http-tls-certificate",
+                                                "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem"}))),
+               config::ConfigError);
+}
+
 TEST(ServerSettings, AnAddressOffLoopbackNeedsAnAuthenticatorAndTls) {
   const std::vector<std::string> tls{"--http-tls-certificate", "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem"};
   std::vector<std::string> both{"--http-listen-address", "0.0.0.0"};

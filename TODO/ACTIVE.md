@@ -32,6 +32,10 @@ Step (d) places, read: `server/mapping.cpp` `enum Kind` and `kind_of` (add kWild
 always stored), `Walker::emit` (string as `text_of`, no term bound), `field_of` (kWildcard,
 `stored = true`), `leaf_json`; `server/search.cpp` `kind_of` at 113 and the query readers;
 `server/merge.cpp:34` `values_of`; `server/shard_codec.cpp:161` the Take bound.
+In progress, uncommitted in the working tree: mapping.cpp (kind, ignore_above, emit,
+field_of) and search.cpp (kind, case_insensitive read for term, prefix, regexp, wildcard;
+match and phrase prefix on a wildcard field as the whole value); merge.cpp needs nothing
+(a wildcard joins as terms). Still to do: shard_codec, leaf_json, terms, the server tests.
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known

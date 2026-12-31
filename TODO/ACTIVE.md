@@ -27,6 +27,11 @@ terms, prefix, wildcard, regexp, exists on wildcard), `server/shard_codec.cpp` (
 bound kTime to kWildcard; case_insensitive in the query encoding), fields and _source; and
 `terms` on a wildcard field as a should of terms. Open: Lucene 9 folding of regexp ranges
 (`[b-d]` with case_insensitive), taken as single characters only; check its source first.
+Step (d) places, read: `server/mapping.cpp` `enum Kind` and `kind_of` (add kWildcard for
+"wildcard"), `parse_field` (which keys a wildcard takes: store refused or ignored, since it is
+always stored), `Walker::emit` (string as `text_of`, no term bound), `field_of` (kWildcard,
+`stored = true`), `leaf_json`; `server/search.cpp` `kind_of` at 113 and the query readers;
+`server/merge.cpp:34` `values_of`; `server/shard_codec.cpp:161` the Take bound.
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known
@@ -250,6 +255,11 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-31: a case_insensitive term, prefix, wildcard or regexp on a text or keyword field
+  scores 1, not BM25: Elasticsearch builds an automaton query there, which is constant score.
+- 2026-12-31: the wildcard differential has its own value generator; the shared
+  `test/generator.h` is left alone so every other differential keeps its random stream.
 
 - 2026-12-31, Tom, directly: "Do not perform mutation testing. This is a hard rule. Test once
   and be done with it." No breaks: a test is written, the suite runs once, green commits.

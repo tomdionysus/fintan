@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2026-12-31: the wildcard field, step (d), the server
+
+- `{"type": "wildcard"}` in mappings (ignore_above taken, always stored, no term bound);
+  case_insensitive on term, prefix, wildcard and regexp; match and query_string on a wildcard
+  field as its whole value; range refused; shard codec version 2. Tests:
+  `ServerSearch.ReadsAWildcardFieldAndCaseInsensitiveQueries`,
+  `ServerApi.AWildcardFieldMatchesItsWholeValues`, the codec round trip. Whole suite 474 of
+    474 (mars). The segment and schema fuzzers then gained a wildcard field and
+    case_insensitive queries; whole suite again 474 of 474 (mars).
+
 ## 2026-12-25: law 2's defects (a) and (b) fixed
 
 - (a) a merge no longer waits on a due flush, only on its budget (`ShardWriter::merge_due`), and
@@ -1111,3 +1121,23 @@ brought into line with the stack (Dannan's HTTP and TLS, no Python in the tree, 
 steps 8 to 11 numbered); `fintand`'s authentication made a plugin, Lugh the main one, at
 Tom's word; `LLMS.yaml` passes the LLMS.yaml checker. Committed and pushed to both
 remotes at Tom's word.
+
+## 2026-12-31: the wildcard field, steps (a) and (b) (`feature/wildcard-field`, 1991bc9)
+
+- `case_insensitive` in `wildcard_matches` and `CompiledRegexp`: ASCII letters only, as
+  Elasticsearch 8.15 (single characters fold, in a class or out, before negation; ranges do not).
+- `fintan/query/trigram.{h,cpp}`: byte trigrams ASCII-folded; plans for term, prefix and
+  wildcard; `CompiledRegexp::plan()` after Russ Cox (exact sets, affixes, join trigrams);
+  U+FFFD never planned as itself. Seeded property test: every value the matcher accepts, the
+  plan admits. Gate: fintan_tests 464 of 464 on mars.
+
+## 2026-12-31: the wildcard field, step (c), the library (`feature/wildcard-field`)
+
+- `FieldType::kWildcard` (4): refused unless stored; schema codec and segment open accept
+  it, an older reader refuses it as an unknown type (docs/formats.md).
+- Writer and merge: a wildcard value's distinct folded trigrams and the empty term, postings
+  of frequency 1 without positions; no norms or columns.
+- Searcher and reference index: term, prefix, wildcard and regexp on a wildcard field plan by
+  trigrams then check the stored values (the reference checks every document directly);
+  `case_insensitive` on those four queries, for text and keyword too; sort and aggregation
+  refused. Gate: fintan_tests 472 of 472 on mars.

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include <utility>
 
 #include "fintan/query/term_match.h"
+#include "fintan/query/trigram.h"
 #include "fintan/unicode/normalize.h"
 #include "fintan/unicode/utf8.h"
 
@@ -244,14 +246,40 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
     if (field.type != schema::FieldType::kKeyword || !field.fold_keyword) return std::string(value);
     return unicode::encode_utf8(unicode::nfkc_casefold(unicode::decode_utf8(value)));
   };
+  // Term, prefix, wildcard and regexp take a wildcard field too; it is checked on every document's whole values.
+  const auto any_field = [&](std::string_view name, const char* kind) -> const schema::Field* {
+    const auto* field = _schema.find(name);
+    if (field && field->type == schema::FieldType::kWildcard) return field;
+    if (field && field->type != schema::FieldType::kText && field->type != schema::FieldType::kKeyword)
+      throw std::invalid_argument(std::string("a ") + kind + " query takes a text, keyword or wildcard field, and " + field->name + " is none of them");
+    return field;
+  };
+  const auto whole_values = [&](const schema::Field& field, const std::function<bool(std::string_view)>& matches) {
+    Scores scores;
+    for (const auto& [id, entry] : _entries)
+      for (const auto& [name, value] : entry.document.values)
+        if (name == field.name && matches(std::get<std::string>(value))) {
+          scores[id] = 1;
+          break;
+        }
+    return scores;
+  };
+  const auto ascii = [](std::string_view value, bool fold) { return fold ? query::fold_ascii(value) : std::string(value); };
   return std::visit(
       [&](const auto& node) -> Scores {
         using Node = std::decay_t<decltype(node)>;
         if constexpr (std::is_same_v<Node, query::Bool>) {
           return evaluate_bool(node);
         } else if constexpr (std::is_same_v<Node, query::Term>) {
-          const auto* field = text_or_keyword(node.field, "term");
+          const auto* field = any_field(node.field, "term");
           if (!field) return {};
+          if (field->type == schema::FieldType::kWildcard)
+            return whole_values(*field,
+                                [&](std::string_view value) { return ascii(value, node.case_insensitive) == ascii(node.value, node.case_insensitive); });
+          if (node.case_insensitive) {
+            const std::string want = query::fold_ascii(folded(*field, node.value));
+            return matching_terms(*field, [&](std::string_view term) { return query::fold_ascii(term) == want; });
+          }
           return score_terms(*field, {folded(*field, node.value)});
         } else if constexpr (std::is_same_v<Node, query::Match>) {
           const auto* field = text_or_keyword(node.field, "match");
@@ -306,21 +334,27 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
           if (terms.back().empty()) return {};
           return score_phrase(*field, positions, terms);
         } else if constexpr (std::is_same_v<Node, query::Prefix>) {
-          const auto* field = text_or_keyword(node.field, "prefix");
+          const auto* field = any_field(node.field, "prefix");
           if (!field) return {};
-          const std::string prefix = folded(*field, node.value);
-          return matching_terms(*field, [&](std::string_view term) { return term.starts_with(prefix); });
+          const std::string prefix = ascii(folded(*field, node.value), node.case_insensitive);
+          const auto matches = [&](std::string_view term) { return ascii(term, node.case_insensitive).starts_with(prefix); };
+          if (field->type == schema::FieldType::kWildcard) return whole_values(*field, matches);
+          return matching_terms(*field, matches);
         } else if constexpr (std::is_same_v<Node, query::Wildcard>) {
-          const auto* field = text_or_keyword(node.field, "wildcard");
+          const auto* field = any_field(node.field, "wildcard");
           if (!field) return {};
           const std::string pattern = folded(*field, node.pattern);
           query::wildcard_matches(pattern, "");  // refuses an overlong pattern even when no term is held
-          return matching_terms(*field, [&](std::string_view term) { return query::wildcard_matches(pattern, term); });
+          const auto matches = [&](std::string_view term) { return query::wildcard_matches(pattern, term, node.case_insensitive); };
+          if (field->type == schema::FieldType::kWildcard) return whole_values(*field, matches);
+          return matching_terms(*field, matches);
         } else if constexpr (std::is_same_v<Node, query::Regexp>) {
-          const auto* field = text_or_keyword(node.field, "regexp");
+          const auto* field = any_field(node.field, "regexp");
           if (!field) return {};
-          const query::CompiledRegexp regexp(node.pattern);
-          return matching_terms(*field, [&](std::string_view term) { return regexp.matches(term); });
+          const query::CompiledRegexp regexp(node.pattern, node.case_insensitive);
+          const auto matches = [&](std::string_view term) { return regexp.matches(term); };
+          if (field->type == schema::FieldType::kWildcard) return whole_values(*field, matches);
+          return matching_terms(*field, matches);
         } else if constexpr (std::is_same_v<Node, query::Fuzzy>) {
           const auto* field = text_or_keyword(node.field, "fuzzy");
           if (node.edits > query::kMaxEdits)
@@ -491,6 +525,7 @@ Results ReferenceIndex::search(const query::Request& request) const {
   for (const auto& key : keys) {
     const schema::Field* field = key.field.empty() ? nullptr : _schema.find(key.field);
     if (field && field->type == schema::FieldType::kText) throw std::invalid_argument("text field " + field->name + " cannot be sorted");
+    if (field && field->type == schema::FieldType::kWildcard) throw std::invalid_argument("wildcard field " + field->name + " cannot be sorted");
     fields.push_back(field);
   }
 

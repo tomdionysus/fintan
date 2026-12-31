@@ -18,6 +18,7 @@ add_executable(fintan_tests
   index_shard_test.cpp
   measure_dagda_test.cpp
   query_term_match_test.cpp
+  query_trigram_test.cpp
   reference_reference_index_aggregation_test.cpp
   reference_reference_index_sort_test.cpp
   reference_reference_index_test.cpp
@@ -27,6 +28,7 @@ add_executable(fintan_tests
   segment_encoding_test.cpp
   segment_merge_test.cpp
   segment_searcher_test.cpp
+  segment_wildcard_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_access_test.cpp

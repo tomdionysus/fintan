@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "fintan/analysis/analyser.h"
+#include "fintan/query/trigram.h"
 #include "fintan/segment/encoding.h"
 #include "fintan/segment/segment.h"
 
@@ -41,6 +42,9 @@ std::uint32_t value_length(const schema::Field& field, const schema::Value& valu
   return static_cast<std::uint32_t>(positions.size());
 }
 
+// A trigram as the three bytes of its term.
+std::string trigram_term(std::uint32_t t) { return {static_cast<char>((t >> 16) & 0xFF), static_cast<char>((t >> 8) & 0xFF), static_cast<char>(t & 0xFF)}; }
+
 // A term in one document: how often, at which positions, and where (each as an offset).
 struct Occurrence {
   std::uint32_t frequency = 0;
@@ -62,6 +66,10 @@ Terms invert(const schema::Schema& schema, const std::map<std::string, schema::D
       const auto& field = fields[f];
       if (field.type == FieldType::kKeyword) {
         terms[f][analysis::analyse_keyword(std::get<std::string>(value), field.fold_keyword)][number].frequency += 1;
+      } else if (field.type == FieldType::kWildcard) {
+        // The empty term marks the field held; then each trigram, once.
+        terms[f][std::string()][number].frequency = 1;
+        for (const std::uint32_t t : query::trigrams(std::get<std::string>(value))) terms[f][trigram_term(t)][number].frequency = 1;
       } else if (field.type == FieldType::kText) {
         auto& next = base[f];
         const std::uint32_t this_value = value_number[f]++;
@@ -113,6 +121,9 @@ void write_value(ByteWriter& out, const schema::Value& value) {
 
 bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
 
+// A field with terms and postings: a scored one, or a wildcard field's trigrams.
+bool indexed(const schema::Field& field) { return scored(field) || field.type == FieldType::kWildcard; }
+
 // Everything a segment's bytes hold, by the schema's field numbers, before encoding: what the writer gathers from
 // documents and a merge from segments.
 struct Contents {
@@ -149,7 +160,7 @@ Contents gather(const schema::Schema& schema, const std::map<std::string, schema
         out.norms[f][d].second += value_length(field, value);
       } else if (field.type == FieldType::kNumber) {
         out.numbers[f][d].push_back(std::get<double>(value));
-      } else {
+      } else if (field.type == FieldType::kTime) {
         out.times[f][d].push_back(std::get<schema::Time>(value).milliseconds);
       }
       if (field.stored) out.stored[d].emplace_back(f, value);
@@ -269,7 +280,7 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
   body = ByteWriter();
   ByteWriter postings;
   for (std::size_t f = 0; f < fields.size(); ++f) {
-    if (!scored(fields[f])) continue;
+    if (!indexed(fields[f])) continue;
     body.varint(terms[f].size());
     ByteWriter block;
     std::string_view last_term;
@@ -361,7 +372,7 @@ std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& 
         out.norms[f][number] = {0, segment.length(f, d)};
       else if (type == FieldType::kNumber)
         out.numbers[f][number] = segment.values(f, d);
-      else
+      else if (type == FieldType::kTime)
         out.times[f][number] = segment.times(f, d);
     }
     for (auto& [name, value] : segment.stored(d)) out.stored[number].emplace_back(field_number(schema, name), std::move(value));
@@ -371,7 +382,7 @@ std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& 
   for (std::size_t s = 0; s < sources.size(); ++s) {
     const Segment& segment = *sources[s].segment;
     for (std::size_t f = 0; f < segment.fields().size(); ++f) {
-      if (!scored(fields[f])) continue;
+      if (!indexed(fields[f])) continue;
       std::vector<std::string> held;
       segment.walk(f, "", [&](std::string_view term, std::uint32_t) {
         held.emplace_back(term);

@@ -123,3 +123,23 @@ TEST(TermMatch, EditsCountInsertionsDeletionsSubstitutionsAndSwaps) {
   EXPECT_FALSE(within_edits("abcdef", "badcfe", 2));    // three swaps
   EXPECT_THROW(within_edits("a", "b", 3), std::invalid_argument);
 }
+
+TEST(TermMatch, AWildcardCaseInsensitiveFoldsAsciiOnly) {
+  EXPECT_FALSE(wildcard_matches("*FOO*", "xfooy"));
+  EXPECT_TRUE(wildcard_matches("*FOO*", "xfooy", true));
+  EXPECT_TRUE(wildcard_matches("a?C", "AbC", true));
+  EXPECT_TRUE(wildcard_matches("\\*X", "*x", true));
+  EXPECT_FALSE(wildcard_matches("\xC3\x89", "\xC3\xA9", true));  // E and e acute: not ASCII, so not folded
+  EXPECT_FALSE(wildcard_matches("*foo*", "xfoby", true));
+}
+
+TEST(TermMatch, ARegexpCaseInsensitiveFoldsAsciiOnly) {
+  EXPECT_FALSE(CompiledRegexp("fo+BAR").matches("FOOBar"));
+  EXPECT_TRUE(CompiledRegexp("fo+BAR", true).matches("FOOBar"));
+  EXPECT_TRUE(CompiledRegexp("[b-d]x", true).matches("cX"));
+  EXPECT_FALSE(CompiledRegexp("[b-d]x", true).matches("CX"));  // Lucene 9 folds single characters, not ranges
+  EXPECT_TRUE(CompiledRegexp("[bd]x", true).matches("DX"));
+  EXPECT_FALSE(CompiledRegexp("[^a]", true).matches("A"));  // the class folds before it is negated
+  EXPECT_TRUE(CompiledRegexp("[^a]", true).matches("b"));
+  EXPECT_FALSE(CompiledRegexp("\xC3\x89", true).matches("\xC3\xA9"));
+}

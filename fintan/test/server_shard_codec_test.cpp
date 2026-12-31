@@ -26,8 +26,9 @@ query::Query of(auto node) { return query::Query{std::move(node)}; }
 // Every kind of query, each part away from its default.
 query::Query every_query() {
   query::Bool all;
-  all.must = {of(query::Term{"t", std::string("a\0b", 3)}), of(query::Match{"m", "two words"}), of(query::Phrase{"p", "in order"})};
-  all.filter = {of(query::PhrasePrefix{"pp", "begins wi", 7}), of(query::Prefix{"x", "pre"}), of(query::Wildcard{"w", "a*?"}), of(query::Regexp{"r", "a.+"})};
+  all.must = {of(query::Term{"t", std::string("a\0b", 3), true}), of(query::Match{"m", "two words"}), of(query::Phrase{"p", "in order"})};
+  all.filter = {of(query::PhrasePrefix{"pp", "begins wi", 7}), of(query::Prefix{"x", "pre", true}), of(query::Wildcard{"w", "a*?", true}),
+                of(query::Regexp{"r", "a.+", true})};
   all.should = {of(query::Fuzzy{"f", "fuzy", 1, 3, false}), of(query::Range{"n", query::Bound{-0.1, false}, std::nullopt}),
                 of(query::Range{"n", std::nullopt, query::Bound{std::numeric_limits<double>::infinity(), true}}), of(query::Exists{"e"})};
   all.must_not = {of(query::MatchAll{}), of(query::Ids{{"1", ""}}), of(query::Bool{})};
@@ -57,6 +58,7 @@ segment::Statistics some_statistics() {
   field.prefixes["a"] = {"a", "ab"};
   field.prefixes["z"] = {};
   out.fields[{"t", schema::FieldType::kText}];
+  out.fields[{"w", schema::FieldType::kWildcard}].frequencies = {{"", 2}, {"abc", 1}};
   return out;
 }
 
@@ -73,8 +75,8 @@ void round(const T& value, Decode decode) {
   longer.push_back(0);
   EXPECT_FALSE(decode(std::span(longer)));
   auto other = bytes;
-  other[0] = 2;
-  EXPECT_FALSE(decode(std::span(other))) << "another version";
+  other[0] = 1;
+  EXPECT_FALSE(decode(std::span(other))) << "the version before case_insensitive";
   // No byte changed makes it throw or run away.
   for (std::size_t at = 0; at < bytes.size(); ++at) {
     for (const unsigned to : {0u, 1u, 127u, 128u, 255u}) {
@@ -98,6 +100,11 @@ TEST(ServerShardCodec, CarriesWhatIsAsked) {
   ASSERT_NE(all, nullptr);
   ASSERT_EQ(all->must.size(), 3u);
   EXPECT_EQ(std::get<query::Term>(all->must[0].node).value, std::string("a\0b", 3));
+  EXPECT_TRUE(std::get<query::Term>(all->must[0].node).case_insensitive);
+  ASSERT_EQ(all->filter.size(), 4u);
+  EXPECT_TRUE(std::get<query::Prefix>(all->filter[1].node).case_insensitive);
+  EXPECT_TRUE(std::get<query::Wildcard>(all->filter[2].node).case_insensitive);
+  EXPECT_TRUE(std::get<query::Regexp>(all->filter[3].node).case_insensitive);
   ASSERT_EQ(all->should.size(), 4u);
   EXPECT_EQ(std::get<query::Fuzzy>(all->should[0].node).prefix_length, 3u);
   EXPECT_FALSE(std::get<query::Range>(all->should[1].node).lower->inclusive);

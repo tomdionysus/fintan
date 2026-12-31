@@ -104,3 +104,11 @@ TEST(Document, ATextsPiecesMustFitTheTermBound) {
   EXPECT_NO_THROW(validate(Document{"m", 1, {{"body", std::string(fintan::analysis::kMaxTermBytes, 'a')}}}, wide));
   EXPECT_THROW(validate(Document{"m", 1, {{"body", "x " + word}}}, wide), fintan::analysis::ImmenseTerm);
 }
+
+TEST(Document, AWildcardValueIsAStringOfAnyLength) {
+  Field content = field("content", FieldType::kWildcard);
+  content.stored = true;
+  const Schema schema({content});
+  EXPECT_NO_THROW(validate(Document{"a", 1, {{"content", std::string(100000, 'x')}}}, schema));
+  EXPECT_THROW(validate(Document{"a", 1, {{"content", 3.0}}}, schema), std::invalid_argument);
+}

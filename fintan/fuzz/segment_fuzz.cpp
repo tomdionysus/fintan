@@ -49,12 +49,19 @@ schema::Schema sample_schema() {
   Field title{"title", FieldType::kText, false, {}, false};
   title.analyser.edge_ngrams = analysis::EdgeNgrams{2, 3};
   return schema::Schema({body, title, Field{"tag", FieldType::kKeyword, false, {}, true}, Field{"code", FieldType::kKeyword, false, {}, false},
-                         Field{"size", FieldType::kNumber, false, {}, false}, Field{"when", FieldType::kTime, false, {}, false}});
+                         Field{"size", FieldType::kNumber, false, {}, false}, Field{"when", FieldType::kTime, false, {}, false},
+                         Field{"path", FieldType::kWildcard, true, {}, false}});
 }
 
 std::vector<Document> sample_documents() {
   std::vector<Document> out;
-  out.push_back({"a", 1, {{"body", std::string("the quick red fox runs")}, {"tag", std::string("x")}, {"size", 2.5}, {"when", schema::Time{3600000}}}});
+  out.push_back({"a",
+                 1,
+                 {{"body", std::string("the quick red fox runs")},
+                  {"tag", std::string("x")},
+                  {"path", std::string("src/Main.c")},
+                  {"size", 2.5},
+                  {"when", schema::Time{3600000}}}});
   out.push_back({"b",
                  2,
                  {{"body", std::string("a dog")},
@@ -63,6 +70,8 @@ std::vector<Document> sample_documents() {
                   {"tag", std::string("Y")},
                   {"tag", std::string("x")},
                   {"code", std::string("B")},
+                  {"path", std::string("a")},
+                  {"path", std::string("docs/read me.md")},
                   {"size", -1.0},
                   {"size", 7.0}}});
   out.push_back({"c", 1, {{"body", std::string("...")}, {"title", std::string("blue cat")}, {"when", schema::Time{-5}}}});
@@ -143,6 +152,23 @@ void exercise(const Segment& opened) {
       leaves.push_back({query::Wildcard{name, "*?"}});
       leaves.push_back({query::Regexp{name, ".*"}});
       leaves.push_back({query::Fuzzy{name, first + "x", 2, 0, true}});
+    }
+    if (type == FieldType::kWildcard) {
+      // Its terms are trigrams and "": queries plan from them, then check the stored values.
+      const auto terms = opened.term_count(field);
+      for (std::uint32_t ordinal = 0; ordinal < terms; ++ordinal) (void)opened.postings(field, opened.term(field, ordinal));
+      for (const bool fold : {false, true}) {
+        leaves.push_back({query::Term{name, "src/main.c", fold}});
+        leaves.push_back({query::Prefix{name, "SRC", fold}});
+        leaves.push_back({query::Wildcard{name, "*ai?.c*", fold}});
+        leaves.push_back({query::Regexp{name, "[a-z]+/M.*|d(o|x)cs.*", fold}});
+      }
+    }
+    if (type == FieldType::kText || type == FieldType::kKeyword) {
+      leaves.push_back({query::Term{name, "X", true}});
+      leaves.push_back({query::Prefix{name, "R", true}});
+      leaves.push_back({query::Wildcard{name, "?O*", true}});
+      leaves.push_back({query::Regexp{name, "F.x", true}});
     }
     if (type == FieldType::kKeyword) {
       for (std::uint32_t document = 0; document < documents; ++document) (void)opened.ordinals(field, document);

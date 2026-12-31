@@ -41,10 +41,10 @@ replicated write then needs both live nodes, Dagda); then draft 4g. From Dagda 0
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 The code-search host waits on the R13 ruling for its setting names.
 
-**Open, put to LDC for Tom (2026-12-31):** what a single-user local node configures once R13
-ends the loopback grant (recommended: a built-in bearer token from a 0600 file, one principal,
-loopback only); whether plain HTTP on loopback stays after 4g; a Unix socket (not planned). The
-code-search host builds against the loopback grant behind a port meanwhile.
+**(4) NEXT after (3): the local token** (Tom's ruling, Decisions; design 9.2), on
+`feature/local-token`, each red first: the random port, the token file's checks at start,
+the authenticator (loopback only, constant time), the root's wiring, the IoC check. Then
+tell the code-search host it is on develop.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -261,6 +261,15 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Tom's rulings (2026-12-31, his, by the question tool, relayed by LDC):** local auth
+  "Token file" (a built-in static bearer token, 0600 under the state directory, one principal
+  with every privilege, loopback only); local HTTP "Yes, loopback only" (plain HTTP stays on
+  loopback after 4g, TLS everywhere else); Unix socket "Not now" (not in 4g). LDC's
+  conditions: refuse to start when the file is wider than 0600 or not the node's user's,
+  saying why, never printing the token; constant-time compare; the token from the OS random
+  source behind the injected port; a token from a non-loopback peer refused, tested; each
+  red first. Design 9.2 "A local node's token" holds the settings.
 
 - **Health is yellow while fewer members host DATA than storage.copies (2026-12-31).** Reason:
   Dagda owes nothing for members a cluster lacks and no count reports it (Dagda's ruling), so

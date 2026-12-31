@@ -43,25 +43,22 @@ test) is `Nodes/ServerClusterRestart.FoundsWritesStopsAndOpensAgainWithItsData/{
 every node's Host (worker, node opened, routes registered, started) then a Fintand per node;
 found, write, delete through the last node, search from each, stop all, reopen all, check
 from each node, write on. The test now wires ForwardedRequests and ShardQuestions as the
-root does (stopped before the workers). **1Nodes green; 3Nodes RED, a FAULT OF FINTAN'S
-(found 2026-12-31):** a delete or put sent to n2 just after n0 created the index and wrote
-answers 503 "index [code] is owned by another node" (DocumentStore::own,
-server/document_store.cpp:145), and stays so after a full restart. Cause: Api::forward asks
-NodeOwners::elsewhere (server/node_owners.cpp:39), whose `leases().read` is this node's view
-NOW (Dagda leases.md: "waits on nothing", asks for a catch-up so a LATER read sees it); a
-node whose view lags finds no owner, tries to acquire, is refused (n0 holds it), and 503s
-though the owner is alive. Fix to design with care (Tom's cluster rule), not yet made: when
-own()'s acquire is refused because another node holds the lease, the write goes to that
-holder, not 503. Candidates: (i) NotOwner carries the holder from the Acquisition record
-(Dagda: `lease` is the record as this node holds it afterwards), and the Api, for a request
-not itself forwarded, forwards to it: in index_document, delete_document, update_document,
-put_mapping, the index routes, _refresh, and bulk's per-index batches (api.cpp:1068 split,
-1125 write); a forwarded request that meets NotOwner still answers 503 (no ping-pong).
-(ii) Whether `elsewhere` should consult `standing` or wait briefly: ask Dagda whether a
-lease read can be made current within a deadline. Check what a write that lands on a
-stale owner does (the term table ignores it: design 9.1). Then the 3Nodes case green;
-consider a test where the first write to an index arrives at a node other than its
-creator. `OldWriter.ItsSegments...` now
+root does (stopped before the workers). 1Nodes green; 3Nodes was RED, a FAULT OF FINTAN'S
+(found 2026-12-31): a write sent to a node whose view of the owners' leases lagged
+(Dagda lease reads wait on nothing) found no owner, was refused the lease, and answered 503
+"owned by another node". **FIX MADE, NOT YET PROVEN** (uncommitted): `store::Leases::acquire`
+returns `store::Acquired{mine, other}` (DagdaLeases names the holder for held_elsewhere,
+and for lost with a record, per Dagda's answer); `NotOwner` carries the holder;
+`Owners::node_of(holder)`; `Api::writer_of`, used by `forward` and bulk's split, takes the
+index when the view names no owner and forwards once to the named holder; `_refresh` uses
+the view only (`forward_to(owner_of(...))`). New test
+`ServerForwarding.AWriteGoesToAnOwnerTheNodesViewDoesNotYetHold` with the fake's `unseen`
+fault; `FakeStore.ALeaseHeldElsewhereIsNotTaken` checks the holder is named. Design 9.4
+"Who the owner is" updated. NEXT: build on mars (the last build failed only on test call
+sites, now moved), run ServerForwarding, ServerClusterRestart, ServerOwnerLeases,
+ServerDocumentStore and FakeStore alone as a diagnosis, then the whole suite once, then one
+break per new test (restart test; the forwarding test), then commit, merge and push, and tell
+LDC the sha, the counts and breaks A to D plus these. `OldWriter.ItsSegments...` now
 also checks the old segments' stored values against the documents given (green).
 Single breaks run (Tom's ruling, one per new test, each once, restored): A, fold_keyword not
 decoded, failed `ItsSchemasAreReadAsTheyWere` only; B, replication fixed at 3, failed the
@@ -299,6 +296,13 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **A write finds its owner by asking for the lease (2026-12-31).** When a node's view names
+  no owner, the write takes the index's lease there; refused, it goes once to the holder the
+  store named. Reason: Dagda 0.8.6 has no read that waits for the catch-up, and Dagda's
+  answer was that acquiring with a deadline and acting on the outcome is the intended
+  pattern. A cluster must never 503 a write whose owner is alive. The library's
+  `Leases::acquire` changed to report the holder, since no host outside this tree
+  implements it.
 - **HIS (Tom, 2026-12-31, directly): "Design decisions for Fintan must be carefully checked.
   It is a cluster system. The fact that its first outing will be a cluster of one MUST NOT
   influence its design or testing."** So: the restart-with-data test runs on the three-node

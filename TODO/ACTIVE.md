@@ -11,26 +11,9 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field: DONE, steps (a) to (d) and the fuzzers (suite 474 of 474,
-mars).** The library has `FieldType::kWildcard` (4), always stored, matched by trigrams then
-the stored values (constant score 1); `case_insensitive` on Term, Prefix, Wildcard and Regexp,
-for text and keyword fields too. The server maps `{"type": "wildcard"}` (takes
-`ignore_above`; no term bound), reads `case_insensitive` on term, prefix, wildcard and regexp
-(refused on a field whose term is a value query, and on fuzzy), takes match, match_phrase and
-query_string on a wildcard field as its whole value (match_phrase_prefix as a prefix),
-refuses a range on it, and joins it as terms across indexes; sort and aggregation refuse it
-(the library). The shard codec is version 2 and carries the flag. The segment and schema fuzzers hold a
- wildcard field and ask its four queries either case. Merged to develop at 030c9aa; LDC and
- the code-search host told.
-
-**Open before (2), from LDC (2026-12-31), both ruled by LDC:** (i) "Old data needs to work
-and be safe" (Tom's rule). DONE: old schemas and segments from efde4e2's writer are test data, read by today's reader and answering as before (`OldWriter.*`, suite 476 of 476); see COMPLETED. The shard codec is wire-only: LDC ruled that refusing a version 1 ask is right
-and no rolling-upgrade reader is needed. (ii) Line numbers: SETTLED with the code-search host.
-It matches per line itself, from the blob's bytes; it asks only for ids and `_source`
-filtered to path and blob (or `_source: false`). Told it that admission on a wildcard field
-is exact (trigrams choose candidates, the full matcher checks stored values), that patterns
-match the whole value (so `.*lit.*`), that `.` takes a newline, that ranges do not fold, and
-that a pattern past the bounds is refused.
+**(1) DONE**: the `wildcard` field, develop 030c9aa (COMPLETED). **Old data** DONE
+(`OldWriter.*`); the shard codec is wire-only (LDC). Line numbers settled with the
+code-search host (it matches per line from the blob's bytes).
 
 **(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
 LDC, the code-search host told.
@@ -40,14 +23,16 @@ dropped, ruled by Dagda (Decisions). NEXT after (4): a three-node case with one 
 replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
 2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
 every document and segment is still read from each node left (ask Dagda how a host drives
-collection in 0.8.6). Then draft 4g. From Dagda 0.9.0, a
+collection in 0.8.6). Collection is driven by stepped time through Dagda's
+own entry, never sleeping; the case is a guard, so its red is one hand-written break (claim
+on 1 node instead of write_copies), run once (LDC). Then draft 4g. From Dagda 0.9.0, a
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 The code-search host waits on the R13 ruling for its setting names.
 
 **(4) NEXT after (3): the local token** (Tom's ruling, Decisions; design 9.2), on
 `feature/local-token`, each red first: the random port, the token file's checks at start,
-the authenticator (loopback only, constant time), the root's wiring, the IoC check. Then
-tell the code-search host it is on develop.
+the authenticator (loopback only, constant time), the root's wiring, the IoC check. The
+code-search host has the setting names and waits to hear it is on develop.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;

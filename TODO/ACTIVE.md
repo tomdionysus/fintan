@@ -19,18 +19,19 @@ code-search host (it matches per line from the blob's bytes).
 LDC, the code-search host told.
 
 **(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
-dropped, ruled by Dagda (Decisions). NEXT: a three-node case with one node down (a
+dropped, ruled by Dagda (Decisions).
+
+**(5) NEXT: a three-node case with one node down (a
 replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
 2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
 every document and segment is still read from each node left (ask Dagda how a host drives
 collection in 0.8.6). Collection is driven by stepped time through Dagda's
 own entry, never sleeping; the case is a guard, so its red is one hand-written break (claim
-on 1 node instead of write_copies), run once (LDC). Then draft 4g. From Dagda 0.9.0, a
+on 1 node instead of write_copies), run once (LDC). Dagda asked how (2026-12-31); waiting.
+Then draft 4g. From Dagda 0.9.0, a
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
-The code-search host waits on the R13 ruling for its setting names.
-
-**(4) DONE (2026-12-31): the local token** (COMPLETED; design 9.2; README). The
-code-search host is told it is on develop.
+**(4) DONE (2026-12-31): the local token**, develop b484b35, suite 492 of 492 (COMPLETED;
+design 9.2; README); LDC accepted it, and the code-search host is told how to use it.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -80,7 +81,9 @@ The plan, in order:
    lease_wait_left; outcome unknown; T17 faults; nothing configured grants nothing; removal stops
    break-glass.
 5. Remove what 4g replaces: the loopback grant (`server/settings.cpp:136-140`,
-   `server/access.h:57`); the unnamed space opens (`tools/fintand.cpp:213`), every space naming
+   `server/access.h:57`). Tom's rulings (2026-12-31) stand through 4g: local auth "Token
+   file" (`auth.local_token`, built), plain HTTP "Yes, loopback only" (TLS everywhere else),
+   a Unix socket "Not now"; the unnamed space opens (`tools/fintand.cpp:213`), every space naming
    its kind and concurrent rule; implicit founding, replaced by `fintand found` and `fintand seed`.
 6. The term-chain fold and the cut-off overlay, against the fakes (merge design, section 8c).
 

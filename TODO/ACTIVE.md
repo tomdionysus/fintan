@@ -11,7 +11,8 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field, in design** (new branch off develop, `feature/wildcard-field`):
+**(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
+DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference** (new branch off develop, `feature/wildcard-field`):
 - Mapping `{"type": "wildcard"}`; library `schema::FieldType::kWildcard`. Queries on it:
   term, terms, prefix, wildcard, regexp (each with `case_insensitive`), exists; whole-value
   matching in Lucene syntax, as Elasticsearch. No highlighting (Elasticsearch has none there).
@@ -249,6 +250,9 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-31, Tom, directly: "Do not perform mutation testing. This is a hard rule. Test once
+  and be done with it." No breaks: a test is written, the suite runs once, green commits.
 
 - 2026-12-31, code search is Elasticsearch's `wildcard` field type, inside the API, not a
   Fintan extension: the code-search host is a client of a local fintand (Tom's ruling), and

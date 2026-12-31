@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "fintan/query/trigram.h"
+
 // Matching one term against a pattern, on code points: what prefix, wildcard, regexp and fuzzy queries ask of each term
 // in a dictionary. Every matcher runs in time bounded by the pattern's and the term's lengths, whatever the pattern.
 
@@ -30,8 +32,9 @@ inline constexpr std::size_t kMaxRepetition = 1000;
 inline constexpr unsigned kMaxEdits = 2;
 
 // Lucene's wildcard: `*` any run of code points, the empty one included, `?` exactly one, and `\` takes the next code
-// point literally. The whole term must match. Throws std::invalid_argument past kMaxPatternBytes.
-bool wildcard_matches(std::string_view pattern, std::string_view term);
+// point literally. The whole term must match; case_insensitive folds ASCII letters, as Lucene 9 does. Throws
+// std::invalid_argument past kMaxPatternBytes.
+bool wildcard_matches(std::string_view pattern, std::string_view term, bool case_insensitive = false);
 
 // A regular expression in a subset of Lucene's syntax, matched against the whole term: literals; `.`; classes `[...]`
 // with ranges and a leading `^` to negate; groups; `|`; `*`, `+`, `?`, `{n}`, `{n,}` and `{n,m}`; `\` takes the next
@@ -41,9 +44,14 @@ class CompiledRegexp {
  public:
   // Throws std::invalid_argument for a malformed or unsupported pattern, one past kMaxPatternBytes, a repetition past
   // kMaxRepetition, or one compiling past kMaxRegexpStates.
-  explicit CompiledRegexp(std::string_view pattern);
+  // case_insensitive folds ASCII letters, as Lucene 9 does: every single character, in a class or out, takes
+  // its other case, before any negation; a range does not (Lucene 9's ASCII_CASE_INSENSITIVE).
+  explicit CompiledRegexp(std::string_view pattern, bool case_insensitive = false);
 
   bool matches(std::string_view term) const;
+
+  // The trigrams every value this matches holds (see trigram.h).
+  const TrigramQuery& plan() const { return _plan; }
 
  private:
   // A state consumes one code point in its ranges (or outside them, negated) and goes to `next`, or, with no ranges and
@@ -59,6 +67,7 @@ class CompiledRegexp {
   std::vector<State> _states;
   int _start = -1;
   int _accept = -1;
+  TrigramQuery _plan;
 
   friend class RegexpCompiler;
 };

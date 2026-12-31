@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 
 #include "fintan/unicode/utf8.h"
@@ -21,9 +23,130 @@ void check_pattern_length(std::string_view pattern) {
     throw std::invalid_argument("pattern is " + std::to_string(pattern.size()) + " bytes, past " + std::to_string(kMaxPatternBytes));
 }
 
+char32_t fold_code_point(char32_t c) { return c >= U'A' && c <= U'Z' ? c - U'A' + U'a' : c; }
+
+char32_t other_case(char32_t c) {
+  if (c >= U'A' && c <= U'Z') return c - U'A' + U'a';
+  if (c >= U'a' && c <= U'z') return c - U'a' + U'A';
+  return c;
+}
+
+// What a part of a regexp tells of the values it matches, after Russ Cox: whether it matches the empty string; its exact
+// strings (folded bytes) when they are few; otherwise prefixes and suffixes its matches start and end with; and a plan
+// its matches satisfy.
+struct Info {
+  bool empty = false;
+  std::optional<std::set<std::string>> exact;
+  std::set<std::string> prefix;
+  std::set<std::string> suffix;
+  TrigramQuery match;
+};
+
+constexpr std::size_t kMaxExact = 16;
+constexpr std::size_t kMaxAffixes = 32;
+
+Info anything(bool empty) { return Info{.empty = empty, .exact = std::nullopt, .prefix = {""}, .suffix = {""}, .match = {}}; }
+
+// The plan that a value contains one of these strings: all when one of them is under three bytes.
+TrigramQuery any_of(const std::set<std::string>& strings) {
+  if (strings.empty()) return {};
+  std::optional<TrigramQuery> out;
+  for (const auto& s : strings) {
+    if (s.size() < 3) return {};
+    out = out ? either(std::move(*out), contains(s)) : contains(s);
+  }
+  return *out;
+}
+
+std::set<std::string> cross(const std::set<std::string>& a, const std::set<std::string>& b) {
+  std::set<std::string> out;
+  for (const auto& x : a)
+    for (const auto& y : b) out.insert(x + y);
+  return out;
+}
+
+const std::set<std::string>& prefixes(const Info& info) { return info.exact ? *info.exact : info.prefix; }
+const std::set<std::string>& suffixes(const Info& info) { return info.exact ? *info.exact : info.suffix; }
+
+// Bounds the affix sets: past kMaxAffixes the plan first takes what they say, then each is cut shorter (a prefix of a
+// prefix is still one), down to the empty string.
+void bound(Info& info) {
+  for (const bool front : {true, false}) {
+    auto& set = front ? info.prefix : info.suffix;
+    if (set.size() <= kMaxAffixes) continue;
+    info.match = both(std::move(info.match), any_of(set));
+    for (std::size_t keep = 2; set.size() > kMaxAffixes; --keep) {
+      std::set<std::string> cut;
+      for (const auto& s : set) cut.insert(s.size() <= keep ? s : front ? s.substr(0, keep) : s.substr(s.size() - keep));
+      set = std::move(cut);
+      if (keep == 0) break;
+    }
+  }
+}
+
+// The exact strings given up: they become the affixes, and the plan takes them.
+void inexact(Info& info) {
+  if (!info.exact) return;
+  info.match = both(std::move(info.match), any_of(*info.exact));
+  info.prefix = *info.exact;
+  info.suffix = *info.exact;
+  info.exact.reset();
+  bound(info);
+}
+
+Info concat(Info x, Info y) {
+  Info z;
+  z.empty = x.empty && y.empty;
+  z.match = both(x.match, y.match);
+  z.match = both(std::move(z.match), any_of(cross(suffixes(x), prefixes(y))));
+  if (x.exact && y.exact && x.exact->size() * y.exact->size() <= kMaxExact) {
+    z.exact = cross(*x.exact, *y.exact);
+    return z;
+  }
+  if (x.exact) {
+    z.prefix = cross(*x.exact, prefixes(y));
+  } else {
+    z.prefix = x.prefix;
+    if (x.empty) z.prefix.insert(prefixes(y).begin(), prefixes(y).end());
+  }
+  if (y.exact) {
+    z.suffix = cross(suffixes(x), *y.exact);
+  } else {
+    z.suffix = y.suffix;
+    if (y.empty) z.suffix.insert(suffixes(x).begin(), suffixes(x).end());
+  }
+  if (x.exact) z.match = both(std::move(z.match), any_of(*x.exact));
+  if (y.exact) z.match = both(std::move(z.match), any_of(*y.exact));
+  bound(z);
+  return z;
+}
+
+Info alternate(Info x, Info y) {
+  Info z;
+  z.empty = x.empty || y.empty;
+  if (x.exact && y.exact) {
+    std::set<std::string> all = *x.exact;
+    all.insert(y.exact->begin(), y.exact->end());
+    if (all.size() <= kMaxExact) {
+      z.exact = std::move(all);
+      z.match = either(x.match, y.match);
+      return z;
+    }
+  }
+  inexact(x);
+  inexact(y);
+  z.prefix = x.prefix;
+  z.prefix.insert(y.prefix.begin(), y.prefix.end());
+  z.suffix = x.suffix;
+  z.suffix.insert(y.suffix.begin(), y.suffix.end());
+  z.match = either(std::move(x.match), std::move(y.match));
+  bound(z);
+  return z;
+}
+
 }  // namespace
 
-bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_bytes) {
+bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_bytes, bool case_insensitive) {
   check_pattern_length(pattern_bytes);
   // The pattern as code points, each marked literal or wild.
   struct Unit {
@@ -39,7 +162,11 @@ bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_byte
       pattern.push_back({decoded[i], decoded[i] != U'*' && decoded[i] != U'?'});
     }
   }
-  const std::u32string term = unicode::decode_utf8(term_bytes);
+  std::u32string term = unicode::decode_utf8(term_bytes);
+  if (case_insensitive) {
+    for (auto& unit : pattern) unit.code_point = fold_code_point(unit.code_point);
+    for (auto& c : term) c = fold_code_point(c);
+  }
   // matched[j]: the pattern's first j units match the term's first i code points, row by row over i.
   std::vector<char> matched(pattern.size() + 1, 0), next(pattern.size() + 1, 0);
   matched[0] = 1;
@@ -63,13 +190,16 @@ bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_byte
 // continues to, so a repetition builds its body afresh for each copy.
 class RegexpCompiler {
  public:
-  RegexpCompiler(CompiledRegexp& out, std::string_view pattern) : _out(out), _pattern(unicode::decode_utf8(pattern)) {}
+  RegexpCompiler(CompiledRegexp& out, std::string_view pattern, bool case_insensitive)
+      : _out(out), _pattern(unicode::decode_utf8(pattern)), _case_insensitive(case_insensitive) {}
 
   void compile() {
     auto root = parse_alternation();
     if (_at != _pattern.size()) fail("an unmatched ')'");
     _out._accept = add_state();
     _out._start = build(*root, _out._accept);
+    Info top = analyse(*root);
+    _out._plan = top.exact ? both(std::move(top.match), any_of(*top.exact)) : both(both(std::move(top.match), any_of(top.prefix)), any_of(top.suffix));
   }
 
  private:
@@ -190,6 +320,7 @@ class RegexpCompiler {
             if (high < low) fail("a class range running backwards");
           }
           node->ranges.emplace_back(low, high);
+          if (_case_insensitive && low == high && other_case(low) != low) node->ranges.emplace_back(other_case(low), other_case(low));
         }
         if (at_end()) fail("an unclosed '['");
         if (node->ranges.empty()) fail("an empty class");
@@ -215,6 +346,7 @@ class RegexpCompiler {
       default: {
         const char32_t literal = parse_literal();
         node->ranges.emplace_back(literal, literal);
+        if (_case_insensitive && other_case(literal) != literal) node->ranges.emplace_back(other_case(literal), other_case(literal));
         return node;
       }
     }
@@ -270,14 +402,58 @@ class RegexpCompiler {
     return next;
   }
 
+  // What the node tells of its matches (see Info).
+  Info analyse(const Node& node) const {
+    switch (node.kind) {
+      case Node::Kind::kSet: {
+        if (node.negated) return anything(false);
+        std::set<std::string> strings;
+        for (const auto& [low, high] : node.ranges) {
+          if (high - low >= kMaxExact) return anything(false);
+          for (char32_t c = low; c <= high; ++c) {
+            if (c == kReplacement) return anything(false);
+            strings.insert(fold_ascii(unicode::encode_utf8(std::u32string(1, c))));
+          }
+          if (strings.size() > kMaxExact) return anything(false);
+        }
+        return Info{.empty = false, .exact = std::move(strings), .prefix = {}, .suffix = {}, .match = {}};
+      }
+      case Node::Kind::kConcat: {
+        Info out{.empty = true, .exact = std::set<std::string>{""}, .prefix = {}, .suffix = {}, .match = {}};
+        for (const auto& child : node.children) out = concat(std::move(out), analyse(*child));
+        return out;
+      }
+      case Node::Kind::kAlternation: {
+        Info out = analyse(*node.children.front());
+        for (std::size_t i = 1; i < node.children.size(); ++i) out = alternate(std::move(out), analyse(*node.children[i]));
+        return out;
+      }
+      case Node::Kind::kRepeat: {
+        Info body = analyse(*node.children.front());
+        if (node.min == 0) {
+          if (node.max == 1 && body.exact && body.exact->size() < kMaxExact) {
+            body.exact->insert("");
+            return Info{.empty = true, .exact = std::move(body.exact), .prefix = {}, .suffix = {}, .match = {}};
+          }
+          return anything(true);
+        }
+        // One copy or more: every match starts with a copy, ends with one, and holds one.
+        if (node.max != 1) inexact(body);
+        return body;
+      }
+    }
+    return anything(true);
+  }
+
   CompiledRegexp& _out;
   std::u32string _pattern;
+  bool _case_insensitive = false;
   std::size_t _at = 0;
 };
 
-CompiledRegexp::CompiledRegexp(std::string_view pattern) {
+CompiledRegexp::CompiledRegexp(std::string_view pattern, bool case_insensitive) {
   check_pattern_length(pattern);
-  RegexpCompiler(*this, pattern).compile();
+  RegexpCompiler(*this, pattern, case_insensitive).compile();
 }
 
 bool CompiledRegexp::matches(std::string_view term) const {

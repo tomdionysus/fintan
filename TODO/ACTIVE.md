@@ -21,14 +21,24 @@ LDC, the code-search host told.
 **(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
 dropped, ruled by Dagda (Decisions).
 
-**(5) NEXT: a three-node case with one node down (a
-replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
-2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
-every document and segment is still read from each node left (ask Dagda how a host drives
-collection in 0.8.6). Collection is driven by stepped time through Dagda's
-own entry, never sleeping; the case is a guard, so its red is one hand-written break (claim
-on 1 node instead of write_copies), run once (LDC). Dagda asked how (2026-12-31); waiting.
-Then draft 4g. From Dagda 0.9.0, a
+**(5) IN PROGRESS: the one-node-down case** (LDC's ruling, 2026-12-31, Decisions), on a
+branch off develop; the draft is `scratchpad/one_down.py` (a session file: rewrite it if
+lost). `ServerClusterOneDown.TheTwoLeftAnswerForEverythingWrittenBeforeAndAfter` in
+server_cluster_restart_test.cpp: R=3; n2 makes the index and takes the first bulk, so it
+holds the writers, and goes at once (no drain); the two left write on (replace, delete,
+add), collection runs on each through `run_maintenance_once` with a SteppedWall as the
+node's wall and a 1 h grace, bounded by passes, until a pass reports gc ran, its data gate
+open, no inventory rebuilt, nothing released, pruned or put off; then every search and get
+is answered by each. Red first if today's code fails it; else a guard, and its one break
+aims at the reads (for example, the lost owner still forwarded to). With it, in the same
+branch: DagdaObjects names `ack_level = replicated` (today `{}`, Dagda's default),
+tested over three real nodes at R=3 with two stopped: put throws Unavailable and put_many
+fails (`met` false, dagda_store.cpp:51), and with one back both succeed (LDC; red by one
+break, persisted, run once);
+settings.cpp's write_copies comment in Dagda's words; design section 4's stale "flushes at
+`persisted`" corrected (objects are put at replicated, `fintan/store/dagda_store.h:33`).
+Then draft 4g: `feature/cluster-4f` has develop merged (b3020cf) and docs/cluster.md's
+object durability text. From Dagda 0.9.0, a
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 **(4) DONE (2026-12-31): the local token**, develop b484b35, suite 492 of 492 (COMPLETED;
 design 9.2; README); LDC accepted it, and the code-search host is told how to use it.
@@ -250,6 +260,19 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **The one-node-down case and write_copies (LDC, 2026-12-31).** The case is a guard on
+  fintand's reads with a node gone; no write_copies break is run from fintand, because
+  collection keeps every referenced object wherever it lies, so such a break cannot fail
+  (Dagda) and a test must force a race, never bet on one. write_copies (Dagda, 0.8.6, from
+  reading) is only the floor of a commit's claim barrier (`retain_data`): it places an object
+  again on nodes that lack it until that many hold it, and claims it there; it changes no
+  acknowledgement, placement target or collection of a referenced object. Fintan puts objects
+  at `replicated`, so the barrier is a second line. The deterministic barrier case (peer puts
+  held, commit, the commit returns only once k nodes hold each object) is Dagda's, raised by
+  LDC after G8. Collection is driven through `Node::run_maintenance_once` (fixture:
+  `ClusterNode::run_maintenance_once`, maintenance not automatic) and a SteppedWall; register
+  refs are the reachability (0.8.6 node.cpp:751), so GC runs with no provider registered.
 
 - **Tom's rulings (2026-12-31, his, by the question tool, relayed by LDC):** local auth
   "Token file" (a built-in static bearer token, 0600 under the state directory, one principal

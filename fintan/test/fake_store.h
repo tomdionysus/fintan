@@ -169,19 +169,19 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
 
   void unwatch(std::size_t token) override { _cluster._watches.erase(token); }
 
-  std::optional<index::WriterLease> acquire(std::string_view name) override {
+  store::Acquired acquire(std::string_view name) override {
     _cluster.refuse();
     const std::string key(name);
     const auto found = _cluster._leases.find(key);
     const bool free = found == _cluster._leases.end() || _cluster._released[key];
     if (!free) {
-      if (found->second.holder == _id) return found->second;
-      return std::nullopt;
+      if (found->second.holder == _id) return {found->second, std::nullopt};
+      return {std::nullopt, found->second};
     }
     const std::uint64_t epoch = found == _cluster._leases.end() ? 1 : found->second.epoch + 1;
     _cluster._leases[key] = index::WriterLease{_id, epoch, ++_cluster._clock};
     _cluster._released[key] = false;
-    return _cluster._leases[key];
+    return {_cluster._leases[key], std::nullopt};
   }
 
   bool stands(std::string_view name, const index::WriterLease& mine) override {

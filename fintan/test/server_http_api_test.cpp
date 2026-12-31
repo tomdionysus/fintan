@@ -25,12 +25,14 @@
 #include "dannan/http/server.h"
 #include "dannan/listen/certificates.h"
 #include "dannan/listen/listener.h"
+#include "dannan/listen/memory.h"
 #include "dannan/test/fixtures/temp_dir.h"
 #include "fintan/test/api_node.h"
 #include "fintan/test/certificate.h"
 #include "fintan/test/fake_store.h"
 #include "server/authenticator.h"
 #include "server/http_api.h"
+#include "server/local_token.h"
 
 // fintand's Elasticsearch API over HTTP: Dannan's server with the adapter's routes, driven in memory through the
 // listener's injected connections, the worker's posts run on the test's io_context; over TLS, through a loopback
@@ -53,10 +55,10 @@ using Strings = std::vector<std::string>;
 
 struct Wire {
   explicit Wire(std::shared_ptr<dannan::listen::Certificates> certificates = nullptr,
-                std::optional<fintan::server::Authentication> authentication = std::nullopt)
+                std::optional<fintan::server::Authentication> authentication = std::nullopt, std::string local_token = {})
       : http_api(
             node.api, std::move(authentication), [this](std::function<void()> work) { boost::asio::post(io, std::move(work)); },
-            HttpApiOptions{.body_limit = 1024, .idle = std::chrono::milliseconds(30000)}),
+            HttpApiOptions{.body_limit = 1024, .idle = std::chrono::milliseconds(30000), .local_token = std::move(local_token)}),
         listener(io, fintan::server::http_listener("127.0.0.1", 0, std::move(certificates))) {
     http::Router router;
     http_api.add_routes(router);
@@ -76,7 +78,9 @@ struct Wire {
 
   beast_http::response<beast_http::string_body> exchange(http::Verb method, const std::string& target, const std::string& body = "",
                                                          const std::vector<std::string>& authorization = {}, const std::string& accept = "") {
-    auto injected = listener.inject(io.get_executor());
+    dannan::listen::MemoryOptions from;
+    from.client_address = {boost::asio::ip::make_address(peer), 40000};
+    auto injected = listener.inject(io.get_executor(), from);
     auto& client = *injected.client;
     beast_http::request<beast_http::string_body> request{method, target, 11};
     request.set(beast_http::field::host, "localhost");
@@ -104,6 +108,8 @@ struct Wire {
     return parser.release();
   }
 
+  // The address the server sees each request come from.
+  std::string peer = "127.0.0.1";
   boost::asio::io_context io;
   FakeCluster documents;
   FakeCluster space;
@@ -323,4 +329,65 @@ TEST(ServerHttpApi, ACallerIsKnownBeforeItsRequestIsTaken) {
   EXPECT_EQ(principals, (Strings{"bob", "bob", "bob", "bob"}));
   roles_answer = false;
   EXPECT_EQ(wire.exchange(http::Verb::get, "/mail", "", bearer).result(), http::Status::service_unavailable);
+}
+
+// A local node's token (design 9.2): from a loopback peer, the principal `local` with every privilege; from any other
+// peer, refused, so the token alone never reaches the node from the network. Other credentials go to the authenticator.
+TEST(ServerHttpApi, ALocalTokenIsTakenFromALoopbackPeerOnly) {
+  const std::string token(fintan::server::kTokenLength, 'T');
+  const Strings bearer{"Bearer " + token};
+  Wire wire(nullptr, std::nullopt, token);
+
+  // With a token set, nothing passes unchecked.
+  for (const auto& fields : {Strings{}, Strings{"Bearer " + std::string(fintan::server::kTokenLength, 'U')}, Strings{"Bearer " + token + "T"},
+                             Strings{"Bearer " + token.substr(1)}, Strings{"Basic bG9jYWw6" + std::string("VFRU")}}) {
+    const auto refused = wire.exchange(http::Verb::get, "/", "", fields);
+    EXPECT_EQ(refused.result(), http::Status::unauthorized);
+    EXPECT_EQ(body_of(refused).at("error").at("type"), "security_exception");
+  }
+
+  // From loopback, everything: an index made, a document written and read, and the roles, an administrator's.
+  for (const auto* own : {"127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"}) {
+    wire.peer = own;
+    EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", bearer).result(), http::Status::ok) << own;
+  }
+  wire.peer = "127.0.0.1";
+  EXPECT_EQ(wire.exchange(http::Verb::put, "/mail", "", bearer).result(), http::Status::ok);
+  EXPECT_EQ(wire.exchange(http::Verb::put, "/mail/_doc/1", R"({"t": "x"})", bearer).result(), http::Status::created);
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/mail/_doc/1", "", bearer).result(), http::Status::ok);
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/_security/role", "", bearer).result(), http::Status::ok);
+
+  // From any other peer, the right token is refused, before the body is read.
+  for (const auto* other : {"10.44.1.247", "192.168.1.2", "::ffff:10.0.0.1", "fe80::1", "2001:db8::1"}) {
+    wire.peer = other;
+    const auto refused = wire.exchange(http::Verb::get, "/mail/_doc/1", "", bearer);
+    EXPECT_EQ(refused.result(), http::Status::unauthorized) << other;
+    EXPECT_EQ(body_of(refused).at("error").at("type"), "security_exception") << other;
+    EXPECT_EQ(refused.body().find(token), std::string::npos);
+    EXPECT_EQ(wire.exchange(http::Verb::put, "/mail/_doc/2", R"({"t": ")" + std::string(2000, 'x') + R"("})", bearer).result(), http::Status::unauthorized)
+        << other;
+  }
+}
+
+// With an authenticator as well, the token is still the local caller's, and any other credential is the authenticator's.
+TEST(ServerHttpApi, ALocalTokenStandsBesideTheAuthenticator) {
+  const std::string token(fintan::server::kTokenLength, 'T');
+  FakeAuthenticator authenticator;
+  authenticator.answer = {.verdict = fintan::server::Verdict::accepted, .principal = {.subject = "bob", .scopes = {}, .groups = {}}};
+  std::vector<std::string> principals;
+  const auto access = [&](const fintan::server::Principal& principal) {
+    principals.push_back(principal.subject);
+    return fintan::server::Access(principal.subject, {});
+  };
+  Wire wire(nullptr, fintan::server::Authentication{authenticator, access}, token);
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/_security/role", "", {"Bearer " + token}).result(), http::Status::ok);
+  EXPECT_TRUE(authenticator.asked.empty());
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/_security/role", "", {"Bearer other"}).result(), http::Status::forbidden);
+  ASSERT_EQ(authenticator.asked.size(), 1u);
+  EXPECT_EQ(authenticator.asked[0].secret, "other");
+  EXPECT_EQ(principals, (Strings{"bob"}));
+  // From another peer the token is refused, and never handed to the authenticator.
+  wire.peer = "10.44.1.247";
+  EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", {"Bearer " + token}).result(), http::Status::unauthorized);
+  EXPECT_EQ(authenticator.asked.size(), 1u);
 }

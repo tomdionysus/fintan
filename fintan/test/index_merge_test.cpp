@@ -120,7 +120,7 @@ TEST(ShardMerge, AnswersAsTheReferenceIndexAcrossMerges) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeNode node(cluster, "n1");
-    const auto lease = node.acquire(kLease);
+    const auto lease = node.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     auto writer = writer_on(node, *lease, eager());
     ShardReader reader(node, node, kShard);
@@ -156,7 +156,7 @@ TEST(ShardMerge, MergesWithChangesPendingAndAnswersAsTheReferenceIndex) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeNode node(cluster, "n1");
-    const auto lease = node.acquire(kLease);
+    const auto lease = node.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     std::optional<ShardWriter> writer(writer_on(node, *lease, eager()));
     ShardReader reader(node, node, kShard);
@@ -205,7 +205,7 @@ TEST(ShardMerge, MergesBesideADueFlushAndWithinItsBudget) {
   ASSERT_GE(documents.size(), 6u);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   MergePolicy policy = eager();
   policy.bytes_per_second = 1000;
@@ -249,7 +249,7 @@ TEST(ShardMerge, RunsOnTheBackgroundAndCommitsAtALaterCall) {
   ASSERT_GE(documents.size(), 6u);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   fintan::test::HeldBackground background;
   ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
@@ -293,7 +293,7 @@ TEST(ShardMerge, KeepsWhatChangedWhileItRan) {
   ASSERT_GE(documents.size(), 6u);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   fintan::test::HeldBackground background;
   ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
@@ -345,7 +345,7 @@ TEST(ShardMerge, DropsAMergeWhoseInputsWentAndThrowsOneThatFailed) {
   ASSERT_GE(documents.size(), 6u);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   fintan::test::HeldBackground background;
   ShardWriter writer(node, node, node, background, kLease, *lease, schema(), kShard, FlushBounds{}, eager());
@@ -402,7 +402,7 @@ TEST(ShardMerge, AFaultOrALostLeaseCommitsNothing) {
   ASSERT_GE(documents.size(), 12u);
   FakeCluster cluster;
   FakeNode first(cluster, "n1"), second(cluster, "n2");
-  const auto lease = first.acquire(kLease);
+  const auto lease = first.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto writer = writer_on(first, *lease, eager());
   ReferenceIndex reference(schema());
@@ -445,7 +445,7 @@ TEST(ShardMerge, ChunksASegmentPastTheObjectBound) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeNode node(cluster, "n1", kBound);
-    const auto lease = node.acquire(kLease);
+    const auto lease = node.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     std::optional<ShardWriter> writer(writer_on(node, *lease, eager()));
     ReferenceIndex reference(schema());

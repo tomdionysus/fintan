@@ -17,7 +17,9 @@ add_executable(fintan_tests
   index_shard_dagda_test.cpp
   index_shard_test.cpp
   measure_dagda_test.cpp
+  old_writer_test.cpp
   query_term_match_test.cpp
+  query_trigram_test.cpp
   reference_reference_index_aggregation_test.cpp
   reference_reference_index_sort_test.cpp
   reference_reference_index_test.cpp
@@ -27,6 +29,7 @@ add_executable(fintan_tests
   segment_encoding_test.cpp
   segment_merge_test.cpp
   segment_searcher_test.cpp
+  segment_wildcard_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_access_test.cpp
@@ -35,12 +38,14 @@ add_executable(fintan_tests
   server_forwarding_test.cpp
   server_authenticator_test.cpp
   server_cat_test.cpp
+  server_cluster_restart_test.cpp
   server_cluster_test.cpp
   server_cluster_uuid_test.cpp
   server_document_store_test.cpp
   server_health_test.cpp
   server_http_api_test.cpp
   server_index_mappings_test.cpp
+  server_local_token_test.cpp
   server_mapping_test.cpp
   server_merge_test.cpp
   server_node_background_test.cpp

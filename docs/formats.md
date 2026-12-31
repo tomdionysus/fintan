@@ -86,12 +86,20 @@ magic again). Seven sections, each present once, in order, tiling the bytes:
 4. **columns**: per number, time and keyword field, each document's values ascending
    (keywords as per-segment ordinals), for sorting, ranges and aggregations;
 5. **stored**: each document's stored values;
-6. **terms**: per field, its terms in byte order, in prefix-compressed blocks, each with
+6. **terms**: per text, keyword and wildcard field, its terms in byte order, in prefix-compressed blocks, each with
    its document frequency and its postings' length; the sparse index of each block's first
    term is built at open, which walks every byte once to check it;
 7. **postings**: per term, its documents (delta-encoded), frequencies, then for text
    fields positions, and for stored text fields each position's value number and byte
    offsets, for highlighting.
+
+A wildcard field (type 4) keeps no norms or columns. Its values are stored, always, and
+its terms are each value's distinct trigrams, three bytes each with ASCII letters folded
+to lower case, plus the empty term, which every document holding the field has; each
+posting has frequency 1 and no positions. A search finds candidates by the trigrams and
+checks each candidate's stored values. A reader that does not know type 4 refuses the
+segment as having a field of an unknown type, so an older node fails visibly instead of
+answering short.
 
 A segment past the store's largest object (Dagda: the extent size, 16 MiB) is stored as
 objects of at most that size, in order, and its manifest entry names them all, so the

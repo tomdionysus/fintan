@@ -24,6 +24,7 @@ namespace fintan::query {
 struct Term {
   std::string field;
   std::string value;
+  bool case_insensitive = false;  // ASCII letters match either case, as Elasticsearch 8's
 };
 
 // Text analysed by the field's own analyser (a keyword field's: the whole text, one term); a document matches with any
@@ -60,16 +61,19 @@ struct PhrasePrefix {
 struct Prefix {
   std::string field;
   std::string value;
+  bool case_insensitive = false;  // ASCII letters match either case, as Elasticsearch 8's
 };
 
 struct Wildcard {
   std::string field;
-  std::string pattern;  // as fintan::query::wildcard_matches reads it
+  std::string pattern;            // as fintan::query::wildcard_matches reads it
+  bool case_insensitive = false;  // ASCII letters match either case, as Elasticsearch 8's
 };
 
 struct Regexp {
   std::string field;
-  std::string pattern;  // as fintan::query::CompiledRegexp reads it
+  std::string pattern;            // as fintan::query::CompiledRegexp reads it
+  bool case_insensitive = false;  // ASCII letters match either case, as Elasticsearch 8's
 };
 
 // Terms within `edits` (0 to 2) of the value, their first prefix_length code points equal.
@@ -95,6 +99,9 @@ struct Range {
 };
 
 // Documents giving the field any value. Scores 1.
+//
+// On a wildcard field, Term, Prefix, Wildcard and Regexp match the whole value (any of a document's values), as
+// Elasticsearch's wildcard field does: its trigrams narrow the documents, then each value is checked. Each scores 1.
 struct Exists {
   std::string field;
 };

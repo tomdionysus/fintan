@@ -18,10 +18,11 @@
 namespace fintan::schema {
 
 enum class FieldType {
-  kText,     // analysed into terms, with positions for phrases
-  kKeyword,  // one term, the whole value, exact or case-folded
-  kNumber,   // a double, ordered, for ranges, sorting and aggregations
-  kTime,     // milliseconds since the Unix epoch, ordered likewise
+  kText,      // analysed into terms, with positions for phrases
+  kKeyword,   // one term, the whole value, exact or case-folded
+  kNumber,    // a double, ordered, for ranges, sorting and aggregations
+  kTime,      // milliseconds since the Unix epoch, ordered likewise
+  kWildcard,  // the whole value, any length, found by its trigrams then checked: always stored
 };
 
 struct Field {

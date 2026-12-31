@@ -8,6 +8,7 @@
 #include "server/settings.h"
 
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -76,6 +77,7 @@ void add_settings(config::Reader& reader) {
            setting("storage.data.path", Kind::value, "the store's DATA directory, where segments and documents' sources live"),
            setting("storage.data.limit", Kind::value, "the most bytes the DATA directory holds"),
            setting("storage.data.reserve_free", Kind::value, "free bytes the DATA directory's filesystem keeps"),
+           setting("storage.copies", Kind::value, "the nodes that keep each object and each register space, 1 to 16; default 3"),
            setting("index.tick_ms", Kind::value, "how often the indexes are pulled, flushed, merged and split, 10 to 10000; default 200"),
            setting("store.deadline_ms", Kind::value, "the bound on each call to the store, 100 to 600000; default 10000"),
            setting("search.scatter_documents", Kind::value,
@@ -92,6 +94,8 @@ void add_settings(config::Reader& reader) {
            setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
            setting("auth.administrators.scopes", Kind::list, "the scopes whose holders may do everything, the roles included"),
            setting("auth.administrators.groups", Kind::list, "the groups whose members may do everything, the roles included"),
+           setting("auth.local_token", Kind::value,
+                   "whether callers on loopback authenticate with the token kept in <cluster.state>/local-token, true or false; default false"),
        })
     reader.settings.push_back(std::move(s));
   dannan::supervise::add_listener_settings(reader, std::string(settings_prefix), "http", http_default_port);
@@ -112,8 +116,16 @@ void require_node(const config::Settings& settings, const dannan::NodeConfig& no
   if (!settings.find("cluster.key")) throw config::ConfigError("cluster.key is required: the store's key is derived from it");
 }
 
+namespace {
+
+// storage.copies: the copies of each object, R. The store places that many; health counts the members that host them.
+std::size_t copies_of(const config::Settings& settings) { return static_cast<std::size_t>(settings.number("storage.copies", 1, 16).value_or(3)); }
+
+}  // namespace
+
 ServerSettings server_settings(const config::Settings& settings) {
   ServerSettings out;
+  out.api.copies = copies_of(settings);
   if (const auto tick = settings.number("index.tick_ms", 10, 10000)) out.tick = std::chrono::milliseconds(*tick);
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
   if (const auto documents = settings.number("search.scatter_documents", 1, 1000000000000)) out.scatter.documents = static_cast<std::uint64_t>(*documents);
@@ -133,6 +145,7 @@ ServerSettings server_settings(const config::Settings& settings) {
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
   out.authentication = authentication_settings(settings);
+  out.local_token = settings.toggle("auth.local_token").value_or(false);
   if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost") {
     const auto refuse = [&](const std::string& why) {
       throw config::ConfigError("http.listen.address is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http.address + "\": " + why);
@@ -157,6 +170,16 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   if (!path) throw config::ConfigError("storage.data.path is required: segments and sources live in the store's DATA directory");
   if (!limit) throw config::ConfigError("storage.data.limit is required with storage.data.path");
   out.pool.backends.push_back({*path, static_cast<std::uint64_t>(*limit), static_cast<std::uint64_t>(reserve.value_or(0))});
+  // Each object is placed on `copies` nodes. write_copies is a retention target, not a write quorum: retain_data claims each
+  // object on up to that many of the nodes holding it, which keeps it from collection there, and each object claimed on fewer
+  // counts in claim.data_barrier.under_claimed. A write never waits on it; it answers by its Durability alone. A control claim
+  // and a register space's merges, foundings and policy commits are sought on the same majority (Dagda's ruling, 2026-12-31).
+  // Every member must run the same count: the exchange advertises it.
+  const auto copies = copies_of(settings);
+  out.store.replication = copies;
+  out.store.write_copies = copies / 2 + 1;
+  out.store.metadata_write_copies = out.store.write_copies;
+  out.exchange.write_copies = out.store.write_copies;
   return out;
 }
 

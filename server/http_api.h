@@ -29,8 +29,8 @@
 // errors included when the root sets ServerOptions from here, says `X-Elastic-Product: Elasticsearch`, which
 // Elasticsearch's own clients look for.
 //
-// With an authenticator, a request's credentials are checked before its body is read: none, or refused ones, are 401,
-// and an authenticator or roles that cannot answer are 503, never a pass. What the caller may do is then worked out on
+// With an authenticator or a local token, a request's credentials are checked before its body is read: none, or
+// refused ones, are 401, and an authenticator or roles that cannot answer are 503, never a pass. What the caller may do is then worked out on
 // the worker, with each request, and goes with it to the API.
 //
 // The path's segments are split from the request's raw target, then each percent-decoded, so a document id holding an
@@ -43,6 +43,10 @@ struct HttpApiOptions {
   // No byte either way for this long closes the connection, the API's work on the answer included: well past what a
   // request may take, as a caller cut off does not know which of its writes stand.
   std::chrono::milliseconds idle{300000};
+  // A local node's token (server/local_token.h), empty for none. Given, a Bearer credential equal to it, compared in
+  // constant time, is the principal `local` with every privilege when it comes from a loopback peer, and is refused
+  // from any other; any other credential goes to the authenticator, and is refused when there is none.
+  std::string local_token;
 };
 
 // The target's path split on '/', empty segments dropped, each percent-decoded; none for a target that is not a path
@@ -67,6 +71,9 @@ dannan::listen::ListenerConfig http_listener(std::string address, std::uint16_t 
 inline constexpr std::string_view kProductHeader = "X-Elastic-Product";
 inline constexpr std::string_view kProduct = "Elasticsearch";
 
+// The principal a local node's token names.
+inline constexpr std::string_view kLocalPrincipal = "local";
+
 // How callers are known and what they may do.
 struct Authentication {
   Authenticator& authenticator;
@@ -79,8 +86,8 @@ class HttpApi {
   // Runs the work on the worker, the one thread every call to the API, the indexes and the document store runs on.
   using Post = std::function<void(std::function<void()>)>;
 
-  // `api` is called only through `post`. No `authentication`: every caller may do everything, so the root must listen
-  // on loopback only. Must outlive the server its routes are given to, and the authenticator's last answer.
+  // `api` is called only through `post`. No `authentication` and no local token: every caller may do everything, so
+  // the root must listen on loopback only. Must outlive the server its routes are given to, and the authenticator's last answer.
   HttpApi(Api& api, std::optional<Authentication> authentication, Post post, HttpApiOptions options = {})
       : _api(api), _authentication(std::move(authentication)), _post(std::move(post)), _options(options) {}
 
@@ -89,8 +96,16 @@ class HttpApi {
 
  private:
   void serve(const std::shared_ptr<dannan::http::Exchange>& exchange);
-  // Reads the body and hands the request to the API; `principal` is none without an authenticator.
-  void take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, std::optional<Principal> principal);
+  // Who a request is from, once its credentials are checked.
+  struct Caller {
+    enum class Kind { anyone, local, known };  // anyone: nothing is checked
+    Kind kind = Kind::anyone;
+    Principal principal;  // known's
+  };
+  // Whether a Bearer secret is the local token, in constant time.
+  bool local_token_is(std::string_view secret) const;
+  // Reads the body and hands the request to the API, with what the caller may do.
+  void take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, Caller caller);
 
   Api& _api;
   std::optional<Authentication> _authentication;

@@ -67,7 +67,7 @@ IndexesBounds within_bounds(std::size_t readers, std::size_t batch = 1000, std::
 // Writes documents to the index's shard 0 under a lease of its own, flushed with the cursor.
 void write(FakeNode& node, const std::string& index, const std::vector<std::string>& ids, const std::string& cursor) {
   const std::string lease_name = "fintan/" + index + "/0";
-  const auto lease = node.acquire(lease_name);
+  const auto lease = node.acquire(lease_name).mine;
   ASSERT_TRUE(lease);
   ShardWriter writer(node, node, node, at_once, lease_name, *lease, schema(), ShardName{index, 0}, {});
   for (const auto& id : ids) writer.put(Document{id, 1, {{"body", std::string("red fox")}}}, 0);
@@ -199,20 +199,20 @@ TEST(Indexes, ChangesARecordOnlyUnderTheIndexsLease) {
   FakeNode a(cluster, "n1");
   FakeNode b(cluster, "n2");
   Indexes on_a(a, a, a, at_once, source);
-  auto held = b.acquire("fintan/mail");
+  auto held = b.acquire("fintan/mail").mine;
   ASSERT_TRUE(held);
   EXPECT_THROW(on_a.create("mail", schema()), fintan::store::Unavailable);
   EXPECT_TRUE(on_a.list().empty());
   b.release("fintan/mail", *held);
 
   ASSERT_TRUE(on_a.create("mail", schema()));
-  held = b.acquire("fintan/mail");  // a let it go
+  held = b.acquire("fintan/mail").mine;  // a let it go
   ASSERT_TRUE(held);
   EXPECT_THROW(on_a.drop("mail"), fintan::store::Unavailable);
   EXPECT_EQ(on_a.list(), (std::vector<std::string>{"mail"}));
   b.release("fintan/mail", *held);
   EXPECT_FALSE(on_a.create("mail", schema()));  // a create that finds one lets the lease go too
-  EXPECT_TRUE(b.acquire("fintan/mail"));
+  EXPECT_TRUE(b.acquire("fintan/mail").mine);
 }
 
 TEST(Indexes, HoldsReadersWithinItsBound) {
@@ -497,12 +497,12 @@ TEST(IndexesWriting, LetsAnIdleWritersLeaseGo) {
   indexes.changed("mail");
   indexes.tick(0);
   indexes.tick(1000);  // flushed
-  EXPECT_FALSE(b.acquire("fintan/mail/0"));
+  EXPECT_FALSE(b.acquire("fintan/mail/0").mine);
   indexes.tick(60999);
   EXPECT_EQ(indexes.writers(), 1u);
   indexes.tick(61000);
   EXPECT_EQ(indexes.writers(), 0u);
-  const auto lease = b.acquire("fintan/mail/0");
+  const auto lease = b.acquire("fintan/mail/0").mine;
   ASSERT_TRUE(lease);
   b.release("fintan/mail/0", *lease);
 }
@@ -569,7 +569,7 @@ TEST(IndexesWriting, ADroppedIndexsWriterCommitsNothingBack) {
   on_a.tick(1000);  // due, but its index is gone
   EXPECT_EQ(on_a.writers(), 0u);
   EXPECT_EQ(registers_under(cluster, "mail/"), 0u);
-  const auto lease = b.acquire("fintan/mail/0");  // and a let the lease go
+  const auto lease = b.acquire("fintan/mail/0").mine;  // and a let the lease go
   ASSERT_TRUE(lease);
 }
 
@@ -738,7 +738,7 @@ TEST(IndexesSharding, TakesEachShardsLeaseOnItsOwn) {
   Indexes on_b(b, b, b, at_once, source);
   ASSERT_TRUE(on_a.create("mail", schema(), 3));
   for (int i = 0; i < 30; ++i) source.put("mail", "m" + std::to_string(i));
-  const auto held = b.acquire("fintan/mail/1");  // b holds shard 1's lease, as its writer would
+  const auto held = b.acquire("fintan/mail/1").mine;  // b holds shard 1's lease, as its writer would
   ASSERT_TRUE(held);
   on_a.changed("mail");
   on_a.tick(0);

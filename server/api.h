@@ -73,8 +73,10 @@
 // did not answer are named in "_shards", unless allow_partial_search_results=false, which makes them a 503. Of several
 // indexes' errors, the first by name is given.
 //
-// _cluster/health and _cat tell any caller of the indexes it may see. An index is green, or red when its store does not
-// answer or what is kept of it cannot be read; never yellow, as Dagda keeps the copies. A health request that waits (for a
+// _cluster/health and _cat tell any caller of the indexes it may see. An index is red when its store does not answer or
+// what is kept of it cannot be read. Otherwise it is yellow while fewer active members host DATA than the copies kept
+// (ApiOptions::copies, R): each shard is a primary and R-1 replicas, and the replicas past the hosting members are
+// unassigned, as Elasticsearch counts a shard copy with no node to take it. Otherwise it is green. A health request that waits (for a
 // colour, a count of nodes or of shards, or a missing index it names) is answered by a later tick(), once what it waits
 // for stands, or as a 408 when its timeout has passed. _cat's tables are rendered by server/cat.h.
 
@@ -85,6 +87,7 @@ struct ApiOptions {
   std::string cluster_name = "fintan";
   std::string cluster_uuid;
   std::size_t shards = 1;          // an index's shards when its creation names none
+  std::size_t copies = 3;          // R, the copies the store keeps of each object (storage.copies): health is yellow while fewer members host DATA
   std::size_t bulk_items = 10000;  // the most actions one _bulk takes, and documents one _mget
   std::size_t bulk_turn = 100;     // the actions of a _bulk, or documents of an _mget, done before the worker's other work; at most DocumentStore::kWriteBatch
   std::int64_t refresh_wait_ms = 30000;  // the longest a refresh waits before it is answered anyway
@@ -240,7 +243,7 @@ class Api {
     Access access;
     Target target;
     std::string level;                       // cluster, indices or shards
-    bool green = false;                      // wait for no red index; yellow is met by the same
+    int colour = 0;                          // the colour waited for, 0 red, 1 yellow, 2 green: met by it or a better one
     std::function<bool(std::size_t)> nodes;  // whether this many nodes will do; empty for any
     std::size_t shards = 0;                  // active, at least
     std::int64_t timeout_ms = 30000;
@@ -274,10 +277,17 @@ class Api {
   static bool hold(Held& all, Held& own, const Bounds& bounds, const std::string& caller, const std::string& index, std::uint64_t bytes);
   // Lets go of all a request holds, `own`, in `all`.
   static void let_go(Held& all, Held& own);
-  // The other node this request's part on `index` is for; none when it is done here.
+  // The other node this request's part on `index` is for, as this node's view of the owners has it; none when it is done
+  // here.
   std::optional<std::string> owner_of(const ApiRequest& request, const std::string& index);
-  // Sends the request to the index's owner, to be answered from there; false when it is done here.
+  // The other node a write to `index` goes to. Where this node's view names no owner, this node takes the index; refused,
+  // the write goes to the holder the store named. None when this node owns the index or has taken it, when the request
+  // was forwarded (it goes no further), and when no owner could be named: the write here then answers why.
+  std::optional<std::string> writer_of(const ApiRequest& request, const std::string& index);
+  // Sends a write to the index's owner, as writer_of names it, to be answered from there; false when it is done here.
   bool forward(const ApiRequest& request, const std::string& index, const Respond& respond);
+  // Sends the request to `node`, to be answered from there; false when there is none.
+  bool forward_to(const std::optional<std::string>& node, const ApiRequest& request, const Respond& respond);
   // _search, _count or _msearch, `kind`, on the indexes the path names.
   void search_request(const ApiRequest& request, std::string_view names, std::string_view kind, const Respond& respond);
   // The target's indexes, by name. Throws for one the caller may not read, and for what finds nothing unless the target allows it.

@@ -139,10 +139,12 @@ DocumentStore::Terms DocumentStore::terms(std::string_view index) {
 DocumentStore::Owned& DocumentStore::own(std::string_view index) {
   const auto found = _owned.find(index);
   if (found != _owned.end() && _owners.stands(index, found->second.lease)) return found->second;
-  const auto lease = _owners.acquire(index);
+  auto acquired = _owners.acquire(index);
+  const auto lease = std::move(acquired.mine);
   if (!lease) {
     if (found != _owned.end()) _owned.erase(found);
-    throw NotOwner("index [" + std::string(index) + "] is owned by another node");
+    auto holder = acquired.other ? std::optional<std::string>(std::move(acquired.other->holder)) : std::nullopt;
+    throw NotOwner("index [" + std::string(index) + "] is owned by another node", std::move(holder));
   }
   if (found != _owned.end() && found->second.lease == *lease) return found->second;
 

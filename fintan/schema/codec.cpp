@@ -63,7 +63,7 @@ Field decode_field(ByteReader& in) {
   Field field;
   field.name = std::string(in.bytes(kMaxFieldName));
   const auto type = in.u8();
-  check(type <= static_cast<std::uint8_t>(FieldType::kTime), "an unknown field type");
+  check(type <= static_cast<std::uint8_t>(FieldType::kWildcard), "an unknown field type");
   field.type = static_cast<FieldType>(type);
   const auto flags = in.u8();
   check((flags & ~kFlags) == 0, "an unknown field flag");

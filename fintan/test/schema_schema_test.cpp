@@ -119,3 +119,12 @@ TEST(Schema, AFieldIsNeverChangedOrRemoved) {
   EXPECT_THROW(first.evolve({stored, keyword("tag")}), std::invalid_argument);
   EXPECT_THROW(first.evolve({text("body"), keyword("tag"), text("_new")}), std::invalid_argument);
 }
+
+TEST(Schema, AWildcardFieldIsStoredForItsCheck) {
+  Field content = field("content", FieldType::kWildcard);
+  EXPECT_THROW(Schema({content}), std::invalid_argument);
+  content.stored = true;
+  EXPECT_NO_THROW(Schema({content}));
+  content.fold_keyword = true;
+  EXPECT_THROW(Schema({content}), std::invalid_argument);
+}

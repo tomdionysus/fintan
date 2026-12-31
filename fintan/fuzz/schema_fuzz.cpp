@@ -47,8 +47,8 @@ std::vector<std::string> sample_schemas() {
   subject.analyser.edge_ngrams = analysis::EdgeNgrams{1, 5};
   Field from{"from", FieldType::kKeyword, true, {}, true};
   const Schema first({body, from});
-  const auto second =
-      first.evolve({body, from, subject, Field{"size", FieldType::kNumber, false, {}, false}, Field{"date", FieldType::kTime, false, {}, false}});
+  const auto second = first.evolve({body, from, subject, Field{"size", FieldType::kNumber, false, {}, false}, Field{"date", FieldType::kTime, false, {}, false},
+                                    Field{"path", FieldType::kWildcard, true, {}, false}});
   return {schema::encode(Schema({})), schema::encode(first), schema::encode(second)};
 }
 

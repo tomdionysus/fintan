@@ -60,6 +60,9 @@ query::Request everything() {
 }
 
 struct ServerNodeShardsDagda : testing::Test {
+  // Made before the nodes, so it goes after them: a node's io thread may still post a late answer to its executor, as fintand's
+  // worker outlives the node.
+  server::Worker worker;
   dagda::test::Cluster nodes;
   dagda::test::ClusterNode& a = nodes.add("a");
   dagda::test::ClusterNode& b = nodes.add("b");
@@ -70,7 +73,6 @@ struct ServerNodeShardsDagda : testing::Test {
   FakeNode store_a{cluster, "a"}, store_b{cluster, "b"}, store_c{cluster, "c"};
   index::Indexes index_a{store_a, store_a, store_a, at_once, source}, index_b{store_b, store_b, store_b, at_once, source},
       index_c{store_c, store_c, store_c, at_once, source};
-  server::Worker worker;
   std::atomic<int> questions{0};
 
   void SetUp() override {

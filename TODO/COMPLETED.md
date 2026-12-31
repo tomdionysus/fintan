@@ -2,6 +2,84 @@
 
 The record, newest first.
 
+## 2026-12-31: a local node's token (Tom's ruling)
+
+- `auth.local_token: true`: `<cluster.state>/local-token`, made at the first start from the
+  CSPRNG (32 bytes, 43 base64url characters) through the injected random function, mode 0600
+  (O_EXCL, O_NOFOLLOW, fchmod whatever the umask; its directory 0700 when missing), read with
+  the settings. A file not regular, another user's, wider than 0600, or holding anything but
+  one token stops the start; no message holds the token. `server/local_token.h` (the
+  TokenFile port, `local_token()`, `is_loopback()`), the adapter `server/posix_token_file.*`
+  (IoC check). `HttpApiOptions::local_token`: a Bearer equal to it in constant time
+  (`dannan::identity::constant_time_equal`) is `local` with everything from a loopback peer
+  (127/8, ::1, mapped 127/8), refused 401 from any other before the body and never handed to
+  the plugin; other credentials go to the plugin, 401 without one.
+- Tests: `LocalToken.*` (5), `PosixTokenFileTest.*` (3), `ServerHttpApi.ALocalToken*` (2),
+  `ServerSettings.ALocalNodesTokenIsAskedForByAuthLocalToken`. Reds first: the eight over the
+  domain, HTTP and settings failed on stubs; each adapter test had one break, run once alone
+  and restored (mode 0644 without fchmod; no 0700 on the directory; stat for lstat). Whole
+  suite 492 of 492 (mars).
+
+## 2026-12-31: health is yellow while fewer members hold data than the copies kept
+
+- `ApiOptions::copies` (R, storage.copies); `ClusterNode::hosts` from Dagda's `dagda/extents`
+  advert. `_cluster/health`, `_cat/health` and `_cat/indices`: each shard a primary and R-1
+  replicas over the hosting members, the rest unassigned, yellow; `wait_for_status` tells
+  yellow from green; an index's `number_of_replicas` is R-1. Test
+  `Copies.IsYellowWhileFewerMembersHostDataThanTheCopiesKept` (three nodes, one and two
+  gone, a wait for green met when a member returns); `ServerNodeOwnersDagda` checks real
+  members carry the advert. write_copies's comment says it is a retention target (LDC
+  accepted). Break, run once and restored: every copy counted as placed, failed the new test
+  (lines 185 to 196). Whole suite 481 of 481 (mars).
+
+## 2026-12-31: a three-node cluster founds, writes, stops and opens again with its data
+
+- `storage.copies` (1 to 16, default 3) to Dagda's ruling: replication R, write_copies and
+  metadata and exchange write copies a majority, floor(R/2)+1. Test
+  `ServerSettings.ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought`.
+- `Nodes/ServerClusterRestart.FoundsWritesStopsAndOpensAgainWithItsData/{3Nodes,1Nodes}`
+  (replacing the one-node test, per Tom's cluster-first ruling): wired as `tools/fintand.cpp`
+  wires a node; found, write, delete and write through a node that is not the owner, search
+  from each node, stop all, reopen all, check the UUID, mappings, documents and searches from
+  each, write on.
+- A FAULT it found and its fix: a write reaching a node whose view of the owners' leases lagged
+  answered 503 though the owner was alive. `store::Leases::acquire` now returns
+  `store::Acquired{mine, other}` (Dagda's held_elsewhere, or lost with a record, name the
+  holder); `NotOwner` carries it; `Api::writer_of` takes the index when the view names no
+  owner and forwards once to the named holder (`Owners::node_of`); bulk's split does the
+  same; `_refresh` reads the view only. Test
+  `ServerForwarding.AWriteGoesToAnOwnerTheNodesViewDoesNotYetHold` (fake fault `unseen`).
+- `OldWriter.ItsSegmentsAnswerAsTheSameDocumentsWrittenToday` also checks the old segments'
+  stored values against the documents given.
+- Single breaks, one per new test, each run once alone and restored: A, fold_keyword not
+  decoded, failed `ItsSchemasAreReadAsTheyWere`; B, replication fixed at 3, failed the
+  settings test; C, a stored number read +1, did not fail `ItsSegments...` (shared reader),
+  so the stored-values check was added, no second break; D, write_copies fixed at 2, did not
+  fail the one-node test (write_copies never gates a write: Dagda); E, the named holder
+  ignored, failed the forwarding test (lines 179 to 199); F, the stored cluster UUID ignored,
+  failed both restart cases (lines 298, 312). Whole suite 480 of 480 (mars).
+
+## 2026-12-31: old data is read as it was
+
+- Schemas and segments written by efde4e2's writer (before the wildcard field) are kept as
+  `fintan/test/data/old_writer_efde4e2.h`, generated once on mars by
+  `fintan/test/data/make_old_writer_data.cpp` built against that commit's library, never
+  hand-forged: two schemas (the second evolved, with every field type of that time), a
+  segment, and a merged segment with a deletion. `OldWriter.ItsSchemasAreReadAsTheyWere` and
+  `OldWriter.ItsSegmentsAnswerAsTheSameDocumentsWrittenToday`: ids, versions and stored values
+  match, and 32 requests (a query of each kind, with sorts and every aggregation) answer to
+  the last bit as the same documents written today. Whole suite 476 of 476 (mars).
+
+## 2026-12-31: the wildcard field, step (d), the server
+
+- `{"type": "wildcard"}` in mappings (ignore_above taken, always stored, no term bound);
+  case_insensitive on term, prefix, wildcard and regexp; match and query_string on a wildcard
+  field as its whole value; range refused; shard codec version 2. Tests:
+  `ServerSearch.ReadsAWildcardFieldAndCaseInsensitiveQueries`,
+  `ServerApi.AWildcardFieldMatchesItsWholeValues`, the codec round trip. Whole suite 474 of
+    474 (mars). The segment and schema fuzzers then gained a wildcard field and
+    case_insensitive queries; whole suite again 474 of 474 (mars).
+
 ## 2026-12-26: conforming to draft 4f begins
 
 - The standing port: a node never founded and holding no store answers every call 503
@@ -18,6 +96,7 @@ The record, newest first.
   flight). Red was a hang of ServerNodeBackground.WorkThatThrowsIsNoLongerUnderWay; green on
   mars, whole suite 453 of 453. Squashed to develop 766ba02 (tree equal to 238753c's), pushed to
   origin and forge, branch deleted on both, on Tom's own yes.
+
 
 ## 2026-12-25: law 2's defects (a) and (b) fixed
 
@@ -1128,3 +1207,23 @@ brought into line with the stack (Dannan's HTTP and TLS, no Python in the tree, 
 steps 8 to 11 numbered); `fintand`'s authentication made a plugin, Lugh the main one, at
 Tom's word; `LLMS.yaml` passes the LLMS.yaml checker. Committed and pushed to both
 remotes at Tom's word.
+
+## 2026-12-31: the wildcard field, steps (a) and (b) (`feature/wildcard-field`, 1991bc9)
+
+- `case_insensitive` in `wildcard_matches` and `CompiledRegexp`: ASCII letters only, as
+  Elasticsearch 8.15 (single characters fold, in a class or out, before negation; ranges do not).
+- `fintan/query/trigram.{h,cpp}`: byte trigrams ASCII-folded; plans for term, prefix and
+  wildcard; `CompiledRegexp::plan()` after Russ Cox (exact sets, affixes, join trigrams);
+  U+FFFD never planned as itself. Seeded property test: every value the matcher accepts, the
+  plan admits. Gate: fintan_tests 464 of 464 on mars.
+
+## 2026-12-31: the wildcard field, step (c), the library (`feature/wildcard-field`)
+
+- `FieldType::kWildcard` (4): refused unless stored; schema codec and segment open accept
+  it, an older reader refuses it as an unknown type (docs/formats.md).
+- Writer and merge: a wildcard value's distinct folded trigrams and the empty term, postings
+  of frequency 1 without positions; no norms or columns.
+- Searcher and reference index: term, prefix, wildcard and regexp on a wildcard field plan by
+  trigrams then check the stored values (the reference checks every document directly);
+  `case_insensitive` on those four queries, for text and keyword too; sort and aggregation
+  refused. Gate: fintan_tests 472 of 472 on mars.

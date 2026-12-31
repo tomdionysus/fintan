@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include "dagda/store/placement.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/net/message.h"
 #include "dannan/net/routes.h"
@@ -38,11 +39,18 @@ void register_forwarding(dannan::Routes& routes) {
 
 std::optional<std::string> NodeOwners::elsewhere(std::string_view index) {
   const auto lease = _store.leases().read(_scope, std::string(index));
-  if (!lease || lease->holder == _node.nodes().self().id) return std::nullopt;
+  if (!lease) return std::nullopt;
+  return node_of(std::string(lease->holder.bytes.begin(), lease->holder.bytes.end()));
+}
+
+std::optional<std::string> NodeOwners::node_of(std::string_view holder) {
   // A released lease's holder is no node's id, and a dead owner's is not active.
-  const auto active = _node.nodes().active();
-  if (std::none_of(active.begin(), active.end(), [&](const auto& record) { return record.id == lease->holder; })) return std::nullopt;
-  return dannan::identity::to_string(lease->holder);
+  const auto self = _node.nodes().self().id;
+  for (const auto& record : _node.nodes().active())
+    if (record.id != self && std::equal(record.id.bytes.begin(), record.id.bytes.end(), holder.begin(), holder.end(),
+                                        [](auto a, char b) { return static_cast<unsigned char>(a) == static_cast<unsigned char>(b); }))
+      return dannan::identity::to_string(record.id);
+  return std::nullopt;
 }
 
 void NodeOwners::ask(const std::string& node, const ApiRequest& request, Done done) {
@@ -72,7 +80,11 @@ std::vector<ClusterNode> NodeOwners::nodes() {
   const auto self = _node.nodes().self().id;
   std::vector<ClusterNode> out;
   for (const auto& record : _node.nodes().active())
-    out.push_back({.id = dannan::identity::to_string(record.id), .host = record.host, .port = record.port, .here = record.id == self});
+    out.push_back({.id = dannan::identity::to_string(record.id),
+                   .host = record.host,
+                   .port = record.port,
+                   .here = record.id == self,
+                   .hosts = record.advert(dagda::store::extents_advert).has_value()});
   return out;
 }
 

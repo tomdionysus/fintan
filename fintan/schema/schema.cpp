@@ -30,6 +30,8 @@ void check_field(const Field& field) {
     throw std::invalid_argument("field " + field.name + ": only a text field has an analyser");
   }
   if (field.fold_keyword && field.type != FieldType::kKeyword) throw std::invalid_argument("field " + field.name + ": only a keyword field is folded whole");
+  if (field.type == FieldType::kWildcard && !field.stored)
+    throw std::invalid_argument("field " + field.name + ": a wildcard field is stored, since its matches are checked on the value");
 }
 
 void check_fields(const std::vector<Field>& fields) {

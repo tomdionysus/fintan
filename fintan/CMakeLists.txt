@@ -30,6 +30,7 @@ add_library(fintan SHARED
   index/record.cpp
   index/shard.cpp
   query/term_match.cpp
+  query/trigram.cpp
   reference/reference_index.cpp
   schema/codec.cpp
   schema/document.cpp

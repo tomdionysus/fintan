@@ -40,10 +40,19 @@ namespace {
 using Path = std::vector<std::string>;
 using Query = std::vector<std::pair<std::string, std::string>>;
 
-struct Health : testing::Test {
+// A node "a" whose cluster keeps `copies` of each object (storage.copies).
+struct HealthOf : testing::Test {
+  explicit HealthOf(std::size_t copies) : node{documents, space, "a", keeping(copies), &peers} {}
+
+  static server::ApiOptions keeping(std::size_t copies) {
+    server::ApiOptions options;
+    options.copies = copies;
+    return options;
+  }
+
   FakeCluster documents, space;
   FakePeers peers;
-  ApiNode node{documents, space, "a", {}, &peers};
+  ApiNode node;
   std::optional<ApiReply> reply;
   const Access reader{"bob", {{.indices = {"log-*"}, .privileges = {server::Privilege::read}}}};
 
@@ -113,6 +122,22 @@ struct Health : testing::Test {
   bool wants_json = false;
 };
 
+// One copy, as a cluster of one keeps (storage.copies: 1).
+struct Health : HealthOf {
+  Health() : HealthOf(1) {}
+};
+
+// Three copies (storage.copies: 3), over this node and two others.
+struct Copies : HealthOf {
+  Copies() : HealthOf(3) {
+    for (const auto* id : {"b", "c"}) join(id);
+  }
+
+  void join(const std::string& id) {
+    peers.nodes[id] = [](const ApiRequest&, const std::function<void(ApiReply)>&) {};
+  }
+};
+
 }  // namespace
 
 TEST_F(Health, IsGreenWhenEveryIndexCanBeRead) {
@@ -135,6 +160,65 @@ TEST_F(Health, IsGreenWhenEveryIndexCanBeRead) {
   EXPECT_EQ(health({"log-b"}, {{"level", "shards"}}).at("indices").at("log-b").at("shards"),
             *json::parse(R"({"0": {"status": "green", "primary_active": true, "active_shards": 1, "relocating_shards": 0, "initializing_shards": 0,
               "unassigned_shards": 0}})"));
+}
+
+// Elasticsearch's yellow: every primary placed, some replica not. Each shard here is a primary and R-1 replicas, placed on as
+// many members as host DATA.
+TEST_F(Copies, IsYellowWhileFewerMembersHostDataThanTheCopiesKept) {
+  three();
+  auto all = health();
+  EXPECT_EQ(all.at("status"), "green");
+  EXPECT_EQ(all.at("number_of_nodes"), 3);
+  EXPECT_EQ(all.at("number_of_data_nodes"), 3);
+  EXPECT_EQ(all.at("active_primary_shards"), 4);
+  EXPECT_EQ(all.at("active_shards"), 12);
+  EXPECT_EQ(all.at("unassigned_shards"), 0);
+  EXPECT_EQ(health({"log-a"}, {{"level", "indices"}}).at("indices"),
+            *json::parse(R"({"log-a": {"status": "green", "number_of_shards": 2, "number_of_replicas": 2, "active_primary_shards": 2, "active_shards": 6,
+              "relocating_shards": 0, "initializing_shards": 0, "unassigned_shards": 0}})"));
+  EXPECT_EQ(cat({"indices", "log-a"}, {{"h", "health,index,pri,rep"}}), "green log-a 2 2\n");
+  EXPECT_EQ(call({"log-a"})->body->at("log-a").at("settings").at("index").at("number_of_replicas"), "2");
+
+  // A member gone: one replica of each shard has nowhere to be.
+  peers.nodes.erase("c");
+  all = health({}, {{"level", "shards"}});
+  EXPECT_EQ(all.at("status"), "yellow");
+  EXPECT_EQ(all.at("number_of_data_nodes"), 2);
+  EXPECT_EQ(all.at("active_primary_shards"), 4);
+  EXPECT_EQ(all.at("active_shards"), 8);
+  EXPECT_EQ(all.at("unassigned_shards"), 4);
+  EXPECT_EQ(all.at("active_shards_percent_as_number"), 66.6);
+  EXPECT_EQ(all.at("indices").at("log-b").at("status"), "yellow");
+  EXPECT_EQ(all.at("indices").at("log-b").at("shards"),
+            *json::parse(R"({"0": {"status": "yellow", "primary_active": true, "active_shards": 2, "relocating_shards": 0, "initializing_shards": 0,
+              "unassigned_shards": 1}})"));
+  EXPECT_EQ(cat({"health"}, {{"h", "status,node.data,shards,pri,unassign,active_shards_percent"}}), "yellow 2 8 4 4 66.6%\n");
+  EXPECT_EQ(cat({"indices"}, {{"health", "yellow"}, {"h", "index"}}), "log-a\nlog-b\nother\n");
+  EXPECT_EQ(cat({"indices"}, {{"health", "green"}, {"h", "index"}}), "");
+
+  // Yellow meets a wait for yellow; a wait for green stands until the member is back.
+  EXPECT_EQ(health({}, {{"wait_for_status", "yellow"}}).at("status"), "yellow");
+  EXPECT_EQ(health({}, {{"wait_for_active_shards", "8"}}).at("status"), "yellow");
+  EXPECT_FALSE(call({"_cluster", "health"}, {{"wait_for_status", "green"}, {"timeout", "10s"}}));
+  node.api.tick(1000);
+  EXPECT_FALSE(reply);
+  join("c");
+  node.api.tick(2000);
+  ASSERT_TRUE(reply && reply->body);
+  EXPECT_EQ(reply->status, Status::ok);
+  EXPECT_EQ(reply->body->at("status"), "green");
+
+  // Two gone: the primaries alone.
+  peers.nodes.erase("b");
+  peers.nodes.erase("c");
+  all = health();
+  EXPECT_EQ(all.at("status"), "yellow");
+  EXPECT_EQ(all.at("active_shards"), 4);
+  EXPECT_EQ(all.at("unassigned_shards"), 8);
+  EXPECT_EQ(cat({"health"}, {{"h", "status,shards,unassign,active_shards_percent"}}), "yellow 4 8 33.3%\n");
+  // An unreadable index is still red over yellow.
+  spoil("broken");
+  EXPECT_EQ(health().at("status"), "red");
 }
 
 TEST_F(Health, AnUnreadableIndexIsRedAndDoesNotFailTheAnswer) {

@@ -11,29 +11,27 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
-DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference** (new branch off develop, `feature/wildcard-field`):
-- Mapping `{"type": "wildcard"}`; library `schema::FieldType::kWildcard`. Queries on it:
-  term, terms, prefix, wildcard, regexp (each with `case_insensitive`), exists; whole-value
-  matching in Lucene syntax, as Elasticsearch. No highlighting (Elasticsearch has none there).
-- Index: trigrams of the value, each code point lowercased one for one (simple case mapping,
-  so a substring's trigrams are always a subset), postings without positions; the original
-  value kept whole (stored section) for the check. A query takes the trigrams every match
-  must hold (literal runs of a wildcard; for a regexp, the literals of its concatenations
-  outside alternation and optional parts), intersects, then checks each candidate exactly
-  with `wildcard_matches` / `CompiledRegexp` (case-folded when case_insensitive). A pattern
-  with no trigram checks every document holding the field. Constant score 1, as
-  Elasticsearch.
-- Touches: schema (type, flag in the segment's fields section, so format 2), writer invert,
-  segment read, searcher evaluate, reference index (the oracle), differential generator,
-  server mapping (`field_of`, emit), search reader (case_insensitive), shard codec, fields
-  and _source.
-**(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
-supported by design (alone, a node is its own majority for commits and leases), no known
-fault, but no automated case founds one member, writes, stops the process and reopens with
-its data: Fintan's first test there is exactly that, red first. Set replication counts to 1
-(R above the members may leave owed copies that never drain: check). Keep node state and the
-store root together (the node id keys the data). 0.9.0 is one-way.
+**(1) DONE**: the `wildcard` field, develop 030c9aa (COMPLETED). **Old data** DONE
+(`OldWriter.*`); the shard codec is wire-only (LDC). Line numbers settled with the
+code-search host (it matches per line from the blob's bytes).
+
+**(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
+LDC, the code-search host told.
+
+**(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
+dropped, ruled by Dagda (Decisions).
+
+**(5) NEXT: a three-node case with one node down (a
+replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
+2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
+every document and segment is still read from each node left (ask Dagda how a host drives
+collection in 0.8.6). Collection is driven by stepped time through Dagda's
+own entry, never sleeping; the case is a guard, so its red is one hand-written break (claim
+on 1 node instead of write_copies), run once (LDC). Dagda asked how (2026-12-31); waiting.
+Then draft 4g. From Dagda 0.9.0, a
+member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
+**(4) DONE (2026-12-31): the local token**, develop b484b35, suite 492 of 492 (COMPLETED;
+design 9.2; README); LDC accepted it, and the code-search host is told how to use it.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -83,7 +81,9 @@ The plan, in order:
    lease_wait_left; outcome unknown; T17 faults; nothing configured grants nothing; removal stops
    break-glass.
 5. Remove what 4g replaces: the loopback grant (`server/settings.cpp:136-140`,
-   `server/access.h:57`); the unnamed space opens (`tools/fintand.cpp:213`), every space naming
+   `server/access.h:57`). Tom's rulings (2026-12-31) stand through 4g: local auth "Token
+   file" (`auth.local_token`, built), plain HTTP "Yes, loopback only" (TLS everywhere else),
+   a Unix socket "Not now"; the unnamed space opens (`tools/fintand.cpp:213`), every space naming
    its kind and concurrent rule; implicit founding, replaced by `fintand found` and `fintand seed`.
 6. The term-chain fold and the cut-off overlay, against the fakes (merge design, section 8c).
 
@@ -251,8 +251,70 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **Tom's rulings (2026-12-31, his, by the question tool, relayed by LDC):** local auth
+  "Token file" (a built-in static bearer token, 0600 under the state directory, one principal
+  with every privilege, loopback only); local HTTP "Yes, loopback only" (plain HTTP stays on
+  loopback after 4g, TLS everywhere else); Unix socket "Not now" (not in 4g). LDC's
+  conditions: refuse to start when the file is wider than 0600 or not the node's user's,
+  saying why, never printing the token; constant-time compare; the token from the OS random
+  source behind the injected port; a token from a non-loopback peer refused, tested; each
+  red first. Design 9.2 "A local node's token" holds the settings.
+
+- **Health is yellow while fewer members host DATA than storage.copies (2026-12-31).** Reason:
+  Dagda owes nothing for members a cluster lacks and no count reports it (Dagda's ruling), so
+  health is where a short cluster shows; Elasticsearch's yellow is exactly "a replica with no
+  node to take it". A member hosts when its record carries `dagda/extents` (Dagda). An index's
+  `number_of_replicas` is R-1, the cluster's: copies are not per index.
+  `claim.data_barrier.under_claimed` is not read (Dagda, 2026-12-31): it only grows, and each
+  node counts only the barriers of its own commits, so it cannot be a health state.
+
+- **A write finds its owner by asking for the lease (2026-12-31).** When a node's view names
+  no owner, the write takes the index's lease there; refused, it goes once to the holder the
+  store named. Reason: Dagda 0.8.6 has no read that waits for the catch-up, and Dagda's
+  answer was that acquiring with a deadline and acting on the outcome is the intended
+  pattern. A cluster must never 503 a write whose owner is alive. The library's
+  `Leases::acquire` changed to report the holder, since no host outside this tree
+  implements it.
+- **HIS (Tom, 2026-12-31, directly): "Design decisions for Fintan must be carefully checked.
+  It is a cluster system. The fact that its first outing will be a cluster of one MUST NOT
+  influence its design or testing."** So: the restart-with-data test runs on the three-node
+  fixture (every node stopped and reopened), one node only as a case of it; `storage.copies`
+  is described as replication for any cluster, not "for a cluster of one"; the write count
+  per replication count and what a short-handed cluster owes are Dagda's to rule, asked, not
+  derived here. Step (2) below is reworked to this before it is committed.
+- **Dagda's ruling (2026-12-31) on copies:** write_copies, metadata_write_copies and the
+  exchange's write_copies are each a majority of R, floor(R/2)+1; a write answers by its
+  Durability (Dagda's default, replicated) alone, and write_copies is a retention target
+  that never gates it. A short-handed cluster owes nothing for members it lacks and no
+  count reports it: fintand's health must compare hosting members with R and read
+  `claim.data_barrier.under_claimed` (to build, after (2)). Repair reaches new members
+  because every register fintand writes names its objects in refs and both spaces are open
+  on every node.
+
+- 2026-12-31: a cluster of one is a setting, `storage.copies: 1`, not inferred from an empty
+  bootstrap: a founder that later gains peers keeps the count it was given, and the operator
+  says it. Writes wait for min(copies, 2) copies, Dagda's replicated level, or the one there is.
+- 2026-12-31, LDC: no reader of shard codec version 1; refusing it is right, as no release
+  carried it. Stored data is the other matter: old schemas and segments are kept as test
+  data generated by the old build (never hand-forged), with a note of how they were made.
+- 2026-12-31, with the code-search host: line numbers and offsets are its own; it re-matches
+  each candidate's blob per line. fintand returns ids and filtered `_source`, nothing more.
+- 2026-12-31: a case_insensitive regexp folds single characters, not ranges (`[a-z]` stays
+  lower case), as Lucene 9's `RegExp.toAutomaton` builds a range unfolded; Elasticsearch
+  8.15 runs Lucene 9.11. Tested end to end in `ServerApi.AWildcardFieldMatchesItsWholeValues`.
+- 2026-12-31: the shard codec's version moves to 2 for case_insensitive; a peer of version 1
+  is refused, not misread.
+
+- 2026-12-31: a case_insensitive term, prefix, wildcard or regexp on a text or keyword field
+  scores 1, not BM25: Elasticsearch builds an automaton query there, which is constant score.
+- 2026-12-31: the wildcard differential has its own value generator; the shared
+  `test/generator.h` is left alone so every other differential keeps its random stream.
+
 - 2026-12-31, Tom, directly: "Do not perform mutation testing. This is a hard rule. Test once
-  and be done with it." No breaks: a test is written, the suite runs once, green commits.
+  and be done with it." No campaigns of breaks: the suite runs once, green commits.
+- 2026-12-31, HIS (Tom, relayed by LDC and confirmed by Tom himself when asked): "Single
+  breaks are fine". One hand-written break per new test, run once alone, then restored, is
+  not mutation testing. The old-writer test owes its one.
 
 - 2026-12-31, code search is Elasticsearch's `wildcard` field type, inside the API, not a
   Fintan extension: the code-search host is a client of a local fintand (Tom's ruling), and

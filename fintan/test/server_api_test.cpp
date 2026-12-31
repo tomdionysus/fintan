@@ -872,6 +872,74 @@ TEST(ServerApi, AKeywordIsKeptWholeToTheTermBound) {
   EXPECT_EQ(call(a.api, Verb::get, "/m/_doc/5")->status, Status::not_found);
 }
 
+// Elasticsearch's wildcard field: a value of any length, matched whole by term, prefix, wildcard and regexp, each with
+// case_insensitive as keyword fields take it too; it is not sorted on nor aggregated.
+TEST(ServerApi, AWildcardFieldMatchesItsWholeValues) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.node_name = "n", .cluster_name = "c", .cluster_uuid = "u", .shards = 2, .bulk_items = 10, .refresh_wait_ms = 5000});
+  ASSERT_TRUE(call(a.api, Verb::put, "/m", R"({"mappings": {"properties": {"path": {"type": "wildcard"}, "tag": {"type": "keyword"},
+                                                                       "short": {"type": "wildcard", "ignore_above": 3}}}})"));
+  const auto mapped = call(a.api, Verb::get, "/m/_mapping");
+  ASSERT_TRUE(mapped && mapped->body);
+  EXPECT_EQ(mapped->body->at("m").at("mappings").at("properties").at("path"), parsed(R"({"type": "wildcard"})"));
+  EXPECT_EQ(mapped->body->at("m").at("mappings").at("properties").at("short"), parsed(R"({"type": "wildcard", "ignore_above": 3})"));
+
+  const std::string longest(40000, 'q');  // past a keyword's term bound, which a wildcard field does not have
+  const std::string body =
+      "{\"index\": {\"_id\": \"1\"}}\n{\"path\": \"src/Main.c\", \"tag\": \"Red\", \"short\": \"abc\"}\n"
+      "{\"index\": {\"_id\": \"2\"}}\n{\"path\": [\"src/util.h\", \"docs/a.md\"], \"short\": \"abcd\"}\n"
+      "{\"index\": {\"_id\": \"3\"}}\n{\"path\": \"" +
+      longest +
+      "\", \"tag\": \"red\"}\n"
+      "{\"index\": {\"_id\": \"4\"}}\n{\"tag\": \"blue\"}\n";
+  const auto bulk = call(a.api, Verb::post, "/m/_bulk?refresh=wait_for", body);
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+  (void)bulk;
+
+  const auto ids = [&](std::string_view query) {
+    std::vector<std::string> out;
+    const auto found = call(a.api, Verb::post, "/m/_search", R"({"query": )" + std::string(query) + "}");
+    EXPECT_TRUE(found && found->body && found->status == Status::ok) << query;
+    if (!found || !found->body || !found->body->as_object().contains("hits")) return out;
+    for (const auto& hit : found->body->at("hits").at("hits").as_array()) out.push_back(text(hit, "_id"));
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  using Ids = std::vector<std::string>;
+  EXPECT_EQ(ids(R"({"term": {"path": "src/Main.c"}})"), (Ids{"1"}));
+  EXPECT_TRUE(ids(R"({"term": {"path": "src/main.c"}})").empty());
+  EXPECT_EQ(ids(R"({"term": {"path": {"value": "SRC/MAIN.C", "case_insensitive": true}}})"), (Ids{"1"}));
+  EXPECT_EQ(ids(R"({"term": {"path": ")" + longest + R"("}})"), (Ids{"3"}));
+  EXPECT_EQ(ids(R"({"terms": {"path": ["docs/a.md", "src/Main.c"]}})"), (Ids{"1", "2"}));
+  EXPECT_EQ(ids(R"({"prefix": {"path": "src/"}})"), (Ids{"1", "2"}));
+  EXPECT_EQ(ids(R"({"wildcard": {"path": "*.c"}})"), (Ids{"1"}));
+  EXPECT_EQ(ids(R"({"wildcard": {"path": {"value": "*MAIN*", "case_insensitive": true}}})"), (Ids{"1"}));
+  EXPECT_EQ(ids(R"({"wildcard": {"path": "q*q"}})"), (Ids{"3"}));
+  EXPECT_EQ(ids(R"({"regexp": {"path": "[a-z]+/[a-z]+\\.[ch]"}})"), (Ids{"2"}));
+  // Lucene 9 folds a regexp's single characters, not its ranges: [a-z] stays lower case.
+  EXPECT_EQ(ids(R"({"regexp": {"path": {"value": "[a-z]+/[a-z]+\\.[ch]", "case_insensitive": true}}})"), (Ids{"2"}));
+  EXPECT_EQ(ids(R"({"regexp": {"path": {"value": "SRC/main\\.C", "case_insensitive": true}}})"), (Ids{"1"}));
+  EXPECT_EQ(ids(R"({"exists": {"field": "path"}})"), (Ids{"1", "2", "3"}));
+  EXPECT_EQ(ids(R"({"exists": {"field": "short"}})"), (Ids{"1"}));  // past ignore_above
+  EXPECT_EQ(ids(R"({"term": {"tag": {"value": "RED", "case_insensitive": true}}})"), (Ids{"1", "3"}));
+  EXPECT_EQ(ids(R"({"prefix": {"tag": {"value": "B", "case_insensitive": true}}})"), (Ids{"4"}));
+  EXPECT_EQ(ids(R"({"query_string": {"query": "path:src*"}})"), (Ids{"1", "2"}));
+
+  const auto source = call(a.api, Verb::get, "/m/_doc/2");
+  ASSERT_TRUE(source && source->body);
+  EXPECT_EQ(source->body->at("_source").at("path"), parsed(R"(["src/util.h", "docs/a.md"])"));
+
+  const auto sorted = call(a.api, Verb::post, "/m/_search", R"({"sort": [{"path": "asc"}]})");
+  ASSERT_TRUE(sorted);
+  EXPECT_EQ(sorted->status, Status::bad_request);
+  const auto grouped = call(a.api, Verb::post, "/m/_search", R"({"size": 0, "aggs": {"p": {"terms": {"field": "path"}}}})");
+  ASSERT_TRUE(grouped);
+  EXPECT_EQ(grouped->status, Status::bad_request);
+}
+
 TEST(ServerApi, EveryRouteAsksWhatItsCallerMayDo) {
   FakeCluster documents, space;
   Node a(documents, space, "a");

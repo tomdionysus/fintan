@@ -32,7 +32,7 @@ TEST(ServerClusterUuid, TheFirstNodeMakesItAndLetsTheLeaseGo) {
   EXPECT_EQ(uuid, "first");
   EXPECT_EQ(made, 1);
   EXPECT_EQ(a.read(kClusterRegister), "first");
-  EXPECT_TRUE(b.acquire(kClusterLease));  // let go
+  EXPECT_TRUE(b.acquire(kClusterLease).mine);  // let go
 }
 
 TEST(ServerClusterUuid, EveryOtherNodeReadsIt) {
@@ -52,7 +52,7 @@ TEST(ServerClusterUuid, EveryOtherNodeReadsIt) {
 TEST(ServerClusterUuid, NoneWhileAnotherNodeMakesIt) {
   FakeCluster cluster;
   FakeNode a(cluster, "a"), b(cluster, "b");
-  ASSERT_TRUE(b.acquire(kClusterLease));
+  ASSERT_TRUE(b.acquire(kClusterLease).mine);
   int made = 0;
   EXPECT_EQ(cluster_uuid(a, a,
                          [&] {

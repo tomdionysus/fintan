@@ -236,18 +236,22 @@ DagdaLeases::DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::
   if (absence <= std::chrono::milliseconds::zero()) throw std::invalid_argument("a lease absence window that is not positive");
 }
 
-std::optional<index::WriterLease> DagdaLeases::acquire(std::string_view name) {
+Acquired DagdaLeases::acquire(std::string_view name) {
   using Outcome = dagda::lease::Acquisition::Outcome;
   const auto acquired = answered("acquire", [&] { return _dagda.leases().acquire(_scope, std::string(name), _deadline, 0, _absence); });
   switch (acquired.outcome) {
     case Outcome::held:
     case Outcome::taken:
       if (!acquired.lease) throw Unavailable("acquire: held, with no record");
-      return to_writer_lease(*acquired.lease);
+      return {to_writer_lease(*acquired.lease), std::nullopt};
+    // Dagda 0.8.6: held elsewhere, the record names its holder; lost, the record that stood at the majority's join,
+    // which names it unless none stood. Waiting, the holder is gone and its window not over: nobody to name.
     case Outcome::held_elsewhere:
-    case Outcome::waiting:
     case Outcome::lost:
-      return std::nullopt;
+      if (acquired.lease) return {std::nullopt, to_writer_lease(*acquired.lease)};
+      return {};
+    case Outcome::waiting:
+      return {};
     case Outcome::failed:
       break;
   }

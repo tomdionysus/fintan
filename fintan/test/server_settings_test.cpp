@@ -82,6 +82,36 @@ TEST(ServerSettings, TheStoresDataDirectoryIsRequired) {
   EXPECT_TRUE(options.key);
 }
 
+TEST(ServerSettings, ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought) {
+  const auto data = std::vector<std::string>{"--storage-data-path", "/srv/fintand", "--storage-data-limit", "1000000"};
+  const auto given = [&](std::vector<std::string> more) {
+    more.insert(more.begin(), data.begin(), data.end());
+    return store_options(read(with(more)), a_node());
+  };
+  const auto defaults = given({});
+  EXPECT_EQ(defaults.store.replication, 3u);
+  EXPECT_EQ(defaults.store.write_copies, 2u);
+  EXPECT_EQ(defaults.store.metadata_write_copies, 2u);
+  EXPECT_EQ(defaults.exchange.write_copies, 2u);
+  const auto one = given({"--storage-copies", "1"});
+  EXPECT_EQ(one.store.replication, 1u);
+  EXPECT_EQ(one.store.write_copies, 1u);
+  EXPECT_EQ(one.store.metadata_write_copies, 1u);
+  EXPECT_EQ(one.exchange.write_copies, 1u);
+  const auto five = given({"--storage-copies", "5"});
+  EXPECT_EQ(five.store.replication, 5u);
+  EXPECT_EQ(five.store.write_copies, 3u);
+  EXPECT_EQ(five.store.metadata_write_copies, 3u);
+  EXPECT_EQ(five.exchange.write_copies, 3u);
+  const auto four = given({"--storage-copies", "4"});
+  EXPECT_EQ(four.store.write_copies, 3u);
+  EXPECT_THROW((void)given({"--storage-copies", "0"}), config::ConfigError);
+  EXPECT_THROW((void)given({"--storage-copies", "17"}), config::ConfigError);
+  // Health counts the members that host data against the same R.
+  EXPECT_EQ(server_settings(read(with(data))).api.copies, 3u);
+  EXPECT_EQ(server_settings(read(with({"--storage-copies", "5"}))).api.copies, 5u);
+}
+
 TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   const auto defaults = server_settings(read(with({})));
   EXPECT_EQ(defaults.tick, std::chrono::milliseconds(200));
@@ -214,6 +244,22 @@ TEST(ServerSettings, AuthenticationSettingsWithNoPluginAreRefused) {
   EXPECT_THROW((void)server_settings(read(with({"--auth-administrators-scopes", "search.admin"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read(with({"--auth-administrators-groups", "ops"}))), config::ConfigError);
   EXPECT_THROW((void)server_settings(read_file("auth:\n  plugin:\n    settings:\n      url: https://lugh\n")), config::ConfigError);
+}
+
+// A local node's token (design 9.2): off unless asked for, given alone or beside the plugin, and never a reason to
+// leave loopback.
+TEST(ServerSettings, ALocalNodesTokenIsAskedForByAuthLocalToken) {
+  EXPECT_FALSE(server_settings(read(with({}))).local_token);
+  EXPECT_TRUE(server_settings(read(with({"--auth-local-token", "true"}))).local_token);
+  EXPECT_FALSE(server_settings(read(with({"--auth-local-token", "false"}))).local_token);
+  EXPECT_TRUE(server_settings(read_file("auth:\n  local_token: true\n", with({}))).local_token);
+  const auto both = server_settings(read(with_plugin({"--auth-local-token", "yes"})));
+  EXPECT_TRUE(both.local_token);
+  EXPECT_TRUE(both.authentication);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-local-token", "maybe"}))), config::ConfigError);
+  EXPECT_THROW((void)server_settings(read(with({"--auth-local-token", "true", "--http-listen-address", "0.0.0.0", "--http-tls-certificate",
+                                                "/etc/fintand/chain.pem", "--http-tls-key", "/etc/fintand/key.pem"}))),
+               config::ConfigError);
 }
 
 TEST(ServerSettings, AnAddressOffLoopbackNeedsAnAuthenticatorAndTls) {

@@ -584,7 +584,9 @@ bool Api::index_request(const ApiRequest& request, const Respond& respond) {
       allow(request, {"master_timeout", "local"});
       const auto status = _indexes.status(name);
       if (!status) throw index_missing(name);
-      json::object settings{{"number_of_shards", std::to_string(status->shards.size())}, {"number_of_replicas", "0"}, {"provided_name", name}};
+      json::object settings{{"number_of_shards", std::to_string(status->shards.size())},
+                            {"number_of_replicas", std::to_string(_options.copies - 1)},
+                            {"provided_name", name}};  // the cluster's copies (storage.copies): an index has no count of its own
       respond(answer(Status::ok, json::object{{name, json::object{{"aliases", json::object{}},
                                                                   {"mappings", mapping_json(name)},
                                                                   {"settings", json::object{{"index", std::move(settings)}}}}}}));
@@ -631,7 +633,7 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
     if (kind == "_refresh" && (method == Verb::get || method == Verb::post)) {
       if (!may_refresh(request.access, index)) throw forbidden(request.access, "write or manage", index);
       allow(request, {});
-      if (forward(request, index, respond)) return true;
+      if (forward_to(owner_of(request, index), request, respond)) return true;
       if (!_indexes.schema(index)) throw index_missing(index);
       refresh(request, {index}, respond);
       return true;
@@ -901,8 +903,26 @@ std::optional<std::string> Api::owner_of(const ApiRequest& request, const std::s
   return _owners.elsewhere(index);
 }
 
+std::optional<std::string> Api::writer_of(const ApiRequest& request, const std::string& index) {
+  if (auto node = owner_of(request, index)) return node;
+  if (request.forwarded) return std::nullopt;
+  // This node's view of the owners may not yet hold the owner's lease (Dagda reads wait on nothing). Taking the index
+  // asks the cluster: refused, the store names the holder, and a holder this node cannot reach is none.
+  try {
+    _documents.claim(index);
+  } catch (const NotOwner& e) {
+    if (e.holder()) return _owners.node_of(*e.holder());
+  } catch (const std::exception&) {
+    // Not taken: the write here meets the same, and answers it.
+  }
+  return std::nullopt;
+}
+
 bool Api::forward(const ApiRequest& request, const std::string& index, const Respond& respond) {
-  const auto node = owner_of(request, index);
+  return forward_to(writer_of(request, index), request, respond);
+}
+
+bool Api::forward_to(const std::optional<std::string>& node, const ApiRequest& request, const Respond& respond) {
   if (!node) return false;
   _owners.ask(*node, request, [respond](OwnerAnswer got) { respond(got.reply ? std::move(*got.reply) : failure_reply(silent(got.why))); });
   return true;
@@ -1073,7 +1093,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
   for (std::size_t at = 0; at < actions.size(); ++at) {
     const auto& index = actions[at].index;
     auto found = owners.find(index);
-    if (found == owners.end()) found = owners.emplace(index, request.access.may(Privilege::write, index) ? owner_of(request, index) : std::nullopt).first;
+    if (found == owners.end()) found = owners.emplace(index, request.access.may(Privilege::write, index) ? writer_of(request, index) : std::nullopt).first;
     if (found->second)
       others[*found->second].push_back(at);
     else
@@ -1414,20 +1434,60 @@ std::function<bool(std::size_t)> nodes_wanted(const std::string& text) {
   throw std::invalid_argument("Failed to parse value [" + text + "] of [wait_for_nodes]: a count, with >=, <=, > or < before it or none");
 }
 
-std::string_view colour(bool red) { return red ? "red" : "green"; }
+// Health's colours, worst first: a request that waits for one is met by it or a better one.
+enum Colour : int { kRed = 0, kYellow = 1, kGreen = 2 };
+
+std::string_view colour(Colour of) { return of == kRed ? "red" : of == kYellow ? "yellow" : "green"; }
+
+std::optional<Colour> colour_named(std::string_view name) {
+  if (name == "red") return kRed;
+  if (name == "yellow") return kYellow;
+  if (name == "green") return kGreen;
+  return std::nullopt;
+}
+
+// The copies of each shard: R wanted, and placed on as many active members as host DATA, R at most. One at least: an index
+// whose status is read is held somewhere, its primary. Short of R, its replicas past the members are unassigned: yellow.
+struct Copies {
+  std::size_t wanted = 1;
+  std::size_t placed = 1;
+
+  std::size_t replicas() const { return wanted - 1; }
+  std::size_t unplaced() const { return wanted - placed; }
+  Colour readable() const { return placed < wanted ? kYellow : kGreen; }
+};
+
+Copies copies_over(const std::vector<ClusterNode>& nodes, std::size_t wanted) {
+  const auto hosting = static_cast<std::size_t>(std::count_if(nodes.begin(), nodes.end(), [](const ClusterNode& node) { return node.hosts; }));
+  return {.wanted = wanted, .placed = std::clamp<std::size_t>(hosting, 1, wanted)};
+}
 
 // Shards as _cluster/health counts them; an unreadable index, whose shards are not known, as one unassigned.
 struct ShardCount {
+  std::size_t primaries = 0;
   std::size_t active = 0;
   std::size_t unassigned = 0;
+
+  // An index's shards: each a primary and its copies placed, or, unreadable, one unassigned.
+  void add(const std::optional<index::IndexStatus>& status, const Copies& copies) {
+    if (!status) {
+      ++unassigned;
+      return;
+    }
+    const auto shards = status->shards.size();
+    primaries += shards;
+    active += shards * copies.placed;
+    unassigned += shards * copies.unplaced();
+  }
 
   // Tenths of a percent.
   std::size_t active_permille() const { return active + unassigned == 0 ? 1000 : active * 1000 / (active + unassigned); }
 };
 
-json::object shard_fields(std::string_view status, std::size_t active, std::size_t unassigned) {
-  return json::object{{"status", status},         {"active_primary_shards", num(active)}, {"active_shards", num(active)}, {"relocating_shards", 0},
-                      {"initializing_shards", 0}, {"unassigned_shards", num(unassigned)}};
+json::object shard_fields(Colour status, const ShardCount& shards) {
+  return json::object{
+      {"status", colour(status)}, {"active_primary_shards", num(shards.primaries)}, {"active_shards", num(shards.active)}, {"relocating_shards", 0},
+      {"initializing_shards", 0}, {"unassigned_shards", num(shards.unassigned)}};
 }
 
 }  // namespace
@@ -1443,15 +1503,16 @@ void Api::health_request(const ApiRequest& request, const Respond& respond) {
   if (ask.level != "cluster" && ask.level != "indices" && ask.level != "shards")
     throw std::invalid_argument("level parameter must be one of [cluster] or [indices] or [shards] but was [" + ask.level + "]");
   if (const auto wanted = param(request, "wait_for_status")) {
-    if (*wanted != "green" && *wanted != "yellow" && *wanted != "red") throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
-    ask.green = *wanted != "red";
+    const auto named = colour_named(*wanted);
+    if (!named) throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
+    ask.colour = *named;
   }
   if (const auto wanted = param(request, "wait_for_nodes")) ask.nodes = nodes_wanted(*wanted);
   if (const auto wanted = param(request, "wait_for_active_shards")) {
     const auto count = digits(*wanted);
     if (!count && *wanted != "all") throw std::invalid_argument("cannot parse ActiveShardCount[" + *wanted + "]");
     ask.shards = static_cast<std::size_t>(count.value_or(0));
-    ask.green = ask.green || !count;
+    if (!count) ask.colour = kGreen;  // all: every copy active
   }
   if (const auto given = param(request, "timeout")) ask.timeout_ms = millis_of(*given, "timeout");
   if (auto reply = health(ask, ask.timeout_ms == 0))
@@ -1461,44 +1522,45 @@ void Api::health_request(const ApiRequest& request, const Respond& respond) {
 }
 
 std::optional<ApiReply> Api::health(const HealthAsk& ask, bool last) {
-  const auto nodes = _owners.nodes().size();
-  auto met = !ask.nodes || ask.nodes(nodes);
+  const auto nodes = _owners.nodes();
+  const auto copies = copies_over(nodes, _options.copies);
+  auto met = !ask.nodes || ask.nodes(nodes.size());
   if (!met && !last) return std::nullopt;
   std::vector<std::string> missing;
   const auto indexes = look(ask.access, ask.target, missing);
   ShardCount shards;
-  auto red = !missing.empty();
+  auto worst = missing.empty() ? kGreen : kRed;
   json::object each;
   for (const auto& [name, status] : indexes) {
-    red = red || !status;
-    const auto active = status ? status->shards.size() : 0;
-    const std::size_t unassigned = status ? 0 : 1;
-    shards.active += active;
-    shards.unassigned += unassigned;
+    const auto health = status ? copies.readable() : kRed;
+    worst = std::min(worst, health);
+    shards.add(status, copies);
     if (ask.level == "cluster") continue;
-    auto entry = shard_fields(colour(!status), active, unassigned);
-    entry["number_of_shards"] = num(active + unassigned);
-    entry["number_of_replicas"] = 0;
+    ShardCount own;
+    own.add(status, copies);
+    auto entry = shard_fields(health, own);
+    entry["number_of_shards"] = num(status ? status->shards.size() : 1);
+    entry["number_of_replicas"] = num(copies.replicas());
     if (ask.level == "shards") {
-      json::object own;
+      json::object listed;
       if (status)
         for (const auto& shard : status->shards) {
-          auto fields = shard_fields("green", 1, 0);
+          auto fields = shard_fields(health, ShardCount{.primaries = 1, .active = copies.placed, .unassigned = copies.unplaced()});
           fields.erase("active_primary_shards");
           fields["primary_active"] = true;
-          own[std::to_string(shard.range.shard)] = std::move(fields);
+          listed[std::to_string(shard.range.shard)] = std::move(fields);
         }
-      entry["shards"] = std::move(own);
+      entry["shards"] = std::move(listed);
     }
     each[name] = std::move(entry);
   }
-  met = met && missing.empty() && !(ask.green && red) && shards.active >= ask.shards;
+  met = met && missing.empty() && worst >= ask.colour && shards.active >= ask.shards;
   if (!met && !last) return std::nullopt;
-  auto out = shard_fields(colour(red), shards.active, shards.unassigned);
+  auto out = shard_fields(worst, shards);
   out["cluster_name"] = _options.cluster_name;
   out["timed_out"] = !met;
-  out["number_of_nodes"] = num(nodes);
-  out["number_of_data_nodes"] = num(nodes);
+  out["number_of_nodes"] = num(nodes.size());
+  out["number_of_data_nodes"] = num(static_cast<std::size_t>(std::count_if(nodes.begin(), nodes.end(), [](const ClusterNode& node) { return node.hosts; })));
   for (const auto* none : {"delayed_unassigned_shards", "number_of_pending_tasks", "number_of_in_flight_fetch", "task_max_waiting_in_queue_millis"})
     out[none] = 0;
   out["active_shards_percent_as_number"] = static_cast<double>(shards.active_permille()) / 10;
@@ -1654,18 +1716,19 @@ std::vector<std::vector<CatCell>> Api::cat_rows(const ApiRequest& request, std::
   if (!missing.empty()) throw index_missing(missing.front());
 
   if (kind == "health") {
+    const auto members = _owners.nodes();
+    const auto copies = copies_over(members, _options.copies);
     ShardCount shards;
+    auto worst = kGreen;
     for (const auto& index : indexes) {
-      if (index.status)
-        shards.active += index.status->shards.size();
-      else
-        ++shards.unassigned;
+      shards.add(index.status, copies);
+      worst = std::min(worst, index.status ? copies.readable() : kRed);
     }
-    const auto nodes = count(_owners.nodes().size());
+    const auto nodes = count(members.size());
+    const auto data = count(static_cast<std::size_t>(std::count_if(members.begin(), members.end(), [](const ClusterNode& node) { return node.hosts; })));
     const auto permille = shards.active_permille();
-    rows.push_back({seconds, clock_text(seconds), _options.cluster_name, std::string(colour(shards.unassigned != 0)), nodes, nodes, count(shards.active),
-                    count(shards.active), zero, zero, count(shards.unassigned), zero, dash,
-                    std::to_string(permille / 10) + "." + std::to_string(permille % 10) + "%"});
+    rows.push_back({seconds, clock_text(seconds), _options.cluster_name, std::string(colour(worst)), nodes, data, count(shards.active), count(shards.primaries),
+                    zero, zero, count(shards.unassigned), zero, dash, std::to_string(permille / 10) + "." + std::to_string(permille % 10) + "%"});
   } else if (kind == "count") {
     std::uint64_t total = 0;
     for (const auto& index : indexes) {
@@ -1676,13 +1739,15 @@ std::vector<std::vector<CatCell>> Api::cat_rows(const ApiRequest& request, std::
     rows.push_back({seconds, clock_text(seconds), total});
   } else if (kind == "indices") {
     const auto wanted = param(request, "health");
-    if (wanted && *wanted != "green" && *wanted != "yellow" && *wanted != "red") throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
+    if (wanted && !colour_named(*wanted)) throw std::invalid_argument("unknown cluster health status [" + *wanted + "]");
+    const auto copies = copies_over(_owners.nodes(), _options.copies);
     for (const auto& [name, status] : indexes) {
-      if (wanted && *wanted != colour(!status)) continue;
-      Row row{std::string(colour(!status)), std::string("open"), name};
+      const auto health = colour(status ? copies.readable() : kRed);
+      if (wanted && *wanted != health) continue;
+      Row row{std::string(health), std::string("open"), name};
       if (status)
-        row.insert(row.end(), {std::to_string(status->incarnation), count(status->shards.size()), zero, status->documents, status->deleted, status->bytes,
-                               status->bytes, status->bytes, count(status->segments)});
+        row.insert(row.end(), {std::to_string(status->incarnation), count(status->shards.size()), count(copies.replicas()), status->documents, status->deleted,
+                               status->bytes, status->bytes, status->bytes, count(status->segments)});
       row.resize(12);
       rows.push_back(std::move(row));
     }

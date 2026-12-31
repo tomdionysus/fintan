@@ -97,7 +97,7 @@ bool among(std::string_view name, const std::string_view (&names)[N]) {
 }
 
 // A field's kind as the library's queries see it, from its Elasticsearch type; none for a field the mapping lacks.
-enum class Kind { kNone, kText, kKeyword, kBoolean, kNumber, kDate };
+enum class Kind { kNone, kText, kKeyword, kBoolean, kNumber, kDate, kWildcard };
 
 const MappedField* field_in(const Mapping& mapping, std::string_view name) {
   for (const auto& field : mapping.fields)
@@ -111,6 +111,7 @@ Kind kind_of(const Mapping& mapping, std::string_view name) {
   const auto& type = field->type;
   if (type == "text" || type == "match_only_text") return Kind::kText;
   if (type == "keyword") return Kind::kKeyword;
+  if (type == "wildcard") return Kind::kWildcard;
   if (type == "boolean") return Kind::kBoolean;
   if (type == "date" || type == "date_nanos") return Kind::kDate;
   return Kind::kNumber;
@@ -248,18 +249,25 @@ FieldClause field_clause(const json::value& body, std::string_view name, std::in
   return clause;
 }
 
-// Refuses an option the query does not take; boost must be 1, and case_insensitive false.
+// Refuses an option the query does not take; boost must be 1, and case_insensitive false unless taken.
 void check_options(const json::object* options, std::string_view name, std::initializer_list<std::string_view> taken) {
   if (options == nullptr) return;
   for (const auto& [key, value] : *options) {
     if (key == "boost") {
       check_boost(value);
     } else if (key == "case_insensitive") {
-      if (flag(value, key)) throw unsupported("[" + std::string(name) + "] query's case_insensitive is not supported by fintand yet");
+      if (flag(value, key) && !among(key, taken)) throw unsupported("[" + std::string(name) + "] query's case_insensitive is not supported by fintand yet");
     } else if (!among(key, taken)) {
       throw parsing("[" + std::string(name) + "] query does not support [" + std::string(key) + "]");
     }
   }
+}
+
+// A term-level query's case_insensitive: ASCII letters match either case (Elasticsearch 8's).
+bool case_insensitive(const json::object* options) {
+  if (options == nullptr) return false;
+  const auto* value = options->if_contains("case_insensitive");
+  return value != nullptr && flag(*value, "case_insensitive");
 }
 
 // How many edits a fuzzy query's fuzziness allows for the value: 0 to 2, or AUTO by its length in code points.
@@ -528,8 +536,16 @@ class QueryReader {
     }
     if (name == "term") {
       const auto clause = field_clause(body, name, {"value"});
-      check_options(clause.options, name, {"value"});
-      return value_query(_mapping, clause.field, *clause.value);
+      check_options(clause.options, name, {"value", "case_insensitive"});
+      auto out = value_query(_mapping, clause.field, *clause.value);
+      if (case_insensitive(clause.options)) {
+        auto* term = std::get_if<query::Term>(&out.node);
+        if (term == nullptr)
+          throw unsupported("[term] query's case_insensitive on the " + field_in(_mapping, clause.field)->type + " field [" + clause.field +
+                            "] is not supported");
+        term->case_insensitive = true;
+      }
+      return out;
     }
     if (name == "terms") return terms(body);
     if (name == "match" || name == "match_phrase" || name == "match_phrase_prefix") {
@@ -556,6 +572,8 @@ class QueryReader {
       if (name == "match_phrase_prefix") {
         const auto kind = kind_of(_mapping, clause.field);
         if (kind == Kind::kNumber || kind == Kind::kDate || kind == Kind::kBoolean) return value_query(_mapping, clause.field, *clause.value);
+        // A wildcard field's value is one word, as a keyword analyser gives it: a phrase prefix is its prefix.
+        if (kind == Kind::kWildcard) return query::Query{query::Prefix{clause.field, term_text(*clause.value, clause.field)}};
         return query::Query{query::PhrasePrefix{clause.field, term_text(*clause.value, clause.field), expansions}};
       }
       return text_query(clause.field, *clause.value, name == "match_phrase");
@@ -563,19 +581,20 @@ class QueryReader {
     if (name == "multi_match") return multi_match(body);
     if (name == "prefix" || name == "regexp") {
       const auto clause = field_clause(body, name, {"value"});
-      check_options(clause.options, name, {"value", "rewrite", "flags", "max_determinized_states"});
+      check_options(clause.options, name, {"value", "rewrite", "flags", "max_determinized_states", "case_insensitive"});
       if (clause.options != nullptr) {
         if (clause.options->contains("rewrite")) throw unsupported("[" + std::string(name) + "] query's rewrite is not supported by fintand yet");
         if (const auto* flags = clause.options->if_contains("flags"); flags != nullptr && string_of(*flags, "flags") != "ALL")
           throw unsupported("regexp flags [" + text_of(*flags) + "] are not supported by fintand yet");
       }
       const auto value = term_text(*clause.value, clause.field);
-      return name == "prefix" ? query::Query{query::Prefix{clause.field, value}} : query::Query{query::Regexp{clause.field, value}};
+      const bool fold = case_insensitive(clause.options);
+      return name == "prefix" ? query::Query{query::Prefix{clause.field, value, fold}} : query::Query{query::Regexp{clause.field, value, fold}};
     }
     if (name == "wildcard") {
       const auto clause = field_clause(body, name, {"value", "wildcard"});
-      check_options(clause.options, name, {"value", "wildcard"});
-      return query::Query{query::Wildcard{clause.field, term_text(*clause.value, clause.field)}};
+      check_options(clause.options, name, {"value", "wildcard", "case_insensitive"});
+      return query::Query{query::Wildcard{clause.field, term_text(*clause.value, clause.field), case_insensitive(clause.options)}};
     }
     if (name == "fuzzy") return fuzzy(body);
     if (name == "range") return range(body);
@@ -638,6 +657,8 @@ class QueryReader {
     const auto kind = kind_of(_mapping, field);
     if (kind == Kind::kNumber || kind == Kind::kDate || kind == Kind::kBoolean) return value_query(_mapping, field, value);
     const auto text = term_text(value, field);
+    // A wildcard field analyses as a keyword: the whole text is the one term.
+    if (kind == Kind::kWildcard) return query::Query{query::Term{field, text}};
     return phrase ? query::Query{query::Phrase{field, text}} : query::Query{query::Match{field, text}};
   }
 
@@ -692,7 +713,7 @@ class QueryReader {
     const std::string field(key);
     const auto& options = object_of(inner, "range");
     const auto kind = kind_of(_mapping, field);
-    if (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean)
+    if (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean || kind == Kind::kWildcard)
       throw unsupported("a [range] query on the " + field_in(_mapping, field)->type + " field [" + field + "] is not supported by fintand yet");
     // A date bound rounds up where it is an inclusive upper bound or an exclusive lower one.
     const auto bound = [&](const json::value& value, bool inclusive, bool upper) {
@@ -1132,7 +1153,7 @@ class QueryReader {
     for (const auto& field : fields) {
       if (++_clauses > kMaxClauses) throw unsupported("the search holds more than " + std::to_string(kMaxClauses) + " queries");
       const auto kind = kind_of(_mapping, field);
-      if (piece.shape == Shape::kRange && (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean))
+      if (piece.shape == Shape::kRange && (kind == Kind::kText || kind == Kind::kKeyword || kind == Kind::kBoolean || kind == Kind::kWildcard))
         throw unsupported("a range on the " + field_in(_mapping, field)->type + " field [" + field + "] is not supported by fintand yet");
       try {
         auto split = false;

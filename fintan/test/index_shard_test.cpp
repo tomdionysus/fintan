@@ -71,7 +71,7 @@ TEST(ShardIndex, AnswersAsTheReferenceIndexAcrossFlushes) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeNode node(cluster, "n1");
-    const auto lease = node.acquire(kLease);
+    const auto lease = node.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     auto writer = writer_on(node, *lease);
     ShardReader reader(node, node, kShard);
@@ -105,7 +105,7 @@ TEST(ShardIndex, ReputsAndRemovesAnswerAsTheReferenceIndex) {
     Generator generate(seed);
     FakeCluster cluster;
     FakeNode node(cluster, "n1");
-    const auto lease = node.acquire(kLease);
+    const auto lease = node.acquire(kLease).mine;
     ASSERT_TRUE(lease);
     std::optional<ShardWriter> writer(writer_on(node, *lease));
     ShardReader reader(node, node, kShard);
@@ -155,7 +155,7 @@ TEST(ShardIndex, ASuccessorResumesFromTheCursorAndTheOldWriterStops) {
   const auto documents = generate.corpus(20);
   FakeCluster cluster;
   FakeNode first(cluster, "n1"), second(cluster, "n2");
-  const auto lease = first.acquire(kLease);
+  const auto lease = first.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto old = writer_on(first, *lease);
   for (std::size_t d = 0; d < documents.size() / 2; ++d) old.put(documents[d], 0);
@@ -200,7 +200,7 @@ TEST(ShardIndex, AStaleWritersLateRegisterIsIgnoredThenRemoved) {
   const auto documents = generate.corpus(10);
   FakeCluster cluster;
   FakeNode first(cluster, "n1"), second(cluster, "n2");
-  const auto lease = first.acquire(kLease);
+  const auto lease = first.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto old = writer_on(first, *lease);
   old.put(documents[0], 0);
@@ -229,7 +229,7 @@ TEST(ShardIndex, AFaultLosesNothingPending) {
   const auto documents = generate.corpus(12);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto writer = writer_on(node, *lease);
   ReferenceIndex reference(schema());
@@ -268,7 +268,7 @@ TEST(ShardIndex, IsDueAtItsBounds) {
   const auto documents = generate.corpus(10);
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto by_count = writer_on(node, *lease, FlushBounds{3, std::size_t{1} << 20, 1000});
   EXPECT_FALSE(by_count.due(0));
@@ -304,7 +304,7 @@ TEST(ShardIndex, AnEmptyShardAnswersNothing) {
 TEST(ShardIndex, TakesALaterSchemaWhileItWrites) {
   FakeCluster cluster;
   FakeNode node(cluster, "n1");
-  const auto lease = node.acquire(kLease);
+  const auto lease = node.acquire(kLease).mine;
   ASSERT_TRUE(lease);
   auto writer = writer_on(node, *lease);
   writer.put(Document{"a", 1, {{"body", std::string("red fox")}}}, 0);

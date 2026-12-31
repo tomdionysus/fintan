@@ -26,7 +26,9 @@
 //
 // With auth.plugin.path, the authenticator plugin is loaded and started before anything else, and fintand does not start
 // without it; every caller is then known by it, and may do what the stored roles and the administrators' setting allow.
-// Without it every caller may do everything, and the address must be a loopback one.
+// With auth.local_token, callers on loopback authenticate with the token in <cluster.state>/local-token, made at the
+// first start from the CSPRNG (server/local_token.h); a file wider than 0600 or another user's stops the start. With
+// neither, every caller may do everything, and the address must be a loopback one.
 
 #include <algorithm>
 #include <array>
@@ -65,6 +67,7 @@
 #include "server/document_store.h"
 #include "server/http_api.h"
 #include "server/index_mappings.h"
+#include "server/local_token.h"
 #include "server/mapping.h"
 #include "server/node_background.h"
 #include "server/node_owners.h"
@@ -73,6 +76,7 @@
 #include "server/plain_highlighter.h"
 #include "server/plugin_authenticator.h"
 #include "server/plugin_library.h"
+#include "server/posix_token_file.h"
 #include "server/roles.h"
 #include "server/scatter.h"
 #include "server/settings.h"
@@ -105,9 +109,17 @@ int main(int argc, char** argv) {
   // The API's certificate, read with the settings, so one that cannot be served (RSA, or a key not the leaf's) stops
   // the start as a setting does, before any node is built.
   std::shared_ptr<dannan::listen::Certificates> certificates;
+  // A local node's token and where it is kept, read with the settings, so a file that cannot be used stops the start.
+  std::string local_token;
+  std::string local_token_file;
   spec.configure = [&](const dannan::config::Settings& read, dannan::NodeConfig& config) {
     server::require_node(read, config);
     settings = server::server_settings(read);
+    if (settings.local_token) {
+      server::PosixTokenFile file(config.state_path / "local-token");
+      local_token_file = file.where();
+      local_token = server::local_token(file, [](std::size_t count) { return dannan::identity::random_bytes(count); });
+    }
     store_options = server::store_options(read, config);
     extent_size = store_options.store.extent_size;
     if (settings.http.tls) {
@@ -313,6 +325,8 @@ int main(int argc, char** argv) {
     // A body brings at most the largest source the API's bounds on answers admit.
     server::HttpApiOptions http_api_options;
     http_api_options.body_limit = api_options.document_bytes;
+    http_api_options.local_token = local_token;
+    if (!local_token.empty()) log.info("callers on loopback authenticate with the token in " + local_token_file);
     http_api =
         std::make_unique<server::HttpApi>(*api, std::move(authentication), [&](std::function<void()> job) { worker.post(std::move(job)); }, http_api_options);
     dannan::http::Router router;

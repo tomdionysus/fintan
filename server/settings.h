@@ -80,7 +80,9 @@ struct ServerSettings {
   ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
   std::optional<AuthenticationSettings> authentication;
-  ApiOptions api;  // its bounds on a body and on _mget answers as given, the rest as ApiOptions has them
+  // auth.local_token: callers on loopback authenticate with the token in <cluster.state>/local-token (design 9.2).
+  bool local_token = false;
+  ApiOptions api;  // its bounds on a body and on _mget answers and its copies (storage.copies) as given, the rest as ApiOptions has them
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.
@@ -97,7 +99,7 @@ void require_node(const dannan::config::Settings& settings, const dannan::NodeCo
 // fintand's settings, checked. Throws dannan::config::ConfigError for a value that cannot be used.
 ServerSettings server_settings(const dannan::config::Settings& settings);
 
-// The Dagda node's options: its state, its key and its DATA backend. Throws dannan::config::ConfigError as
+// The Dagda node's options: its state, its key, its DATA backend and the copies kept (storage.copies). Throws dannan::config::ConfigError as
 // require_node does, and without storage.data.path and storage.data.limit.
 dagda::NodeOptions store_options(const dannan::config::Settings& settings, const dannan::NodeConfig& node);
 

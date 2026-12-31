@@ -174,9 +174,12 @@ interfaces:
     authentication: >-
       Through an authenticator plugin (auth.plugin.path); the Lugh plugin
       checks bearer tokens against Lugh's keys, and HTTP basic by a bind over
-      LDAPS, where service/NAME names a service. With none
-      configured, fintand listens on loopback only; off loopback it needs one
-      and TLS.
+      LDAPS, where service/NAME names a service. A single-user node sets
+      auth.local_token: its token is kept in <cluster.state>/local-token
+      (mode 0600, made at the first start) and is taken as a bearer token
+      from a loopback peer only, as the principal local with every
+      privilege. With neither configured, fintand listens on loopback only;
+      off loopback it needs a plugin and TLS.
     specification:
       - path: TODO/2026-12-14-design.md
         section: 9. The server, fintand

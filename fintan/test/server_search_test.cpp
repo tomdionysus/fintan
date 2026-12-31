@@ -51,7 +51,8 @@ Mapping mapping() {
     "count": {"type": "long"},
     "price": {"type": "double"},
     "at": {"type": "date"},
-    "flag": {"type": "boolean"}
+    "flag": {"type": "boolean"},
+    "path": {"type": "wildcard"}
   }})"));
 }
 
@@ -69,19 +70,21 @@ std::string list(const std::vector<query::Query>& queries) {
   return "[" + out + "]";
 }
 
-// A query in short words, for comparison: term(tag,x), range(count,[5,5]), bool(must=[...]).
+std::string folded(bool case_insensitive) { return case_insensitive ? ",ci" : ""; }
+
+// A query in short words, for comparison: term(tag,x), range(count,[5,5]), bool(must=[...]); ",ci" marks case_insensitive.
 std::string describe(const query::Query& query) {
   return std::visit(
       [](const auto& node) -> std::string {
         using T = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<T, query::Term>) return "term(" + node.field + "," + node.value + ")";
+        if constexpr (std::is_same_v<T, query::Term>) return "term(" + node.field + "," + node.value + folded(node.case_insensitive) + ")";
         if constexpr (std::is_same_v<T, query::Match>) return "match(" + node.field + "," + node.text + ")";
         if constexpr (std::is_same_v<T, query::Phrase>) return "phrase(" + node.field + "," + node.text + ")";
         if constexpr (std::is_same_v<T, query::PhrasePrefix>)
           return "phrase_prefix(" + node.field + "," + node.text + "," + std::to_string(node.max_expansions) + ")";
-        if constexpr (std::is_same_v<T, query::Prefix>) return "prefix(" + node.field + "," + node.value + ")";
-        if constexpr (std::is_same_v<T, query::Wildcard>) return "wildcard(" + node.field + "," + node.pattern + ")";
-        if constexpr (std::is_same_v<T, query::Regexp>) return "regexp(" + node.field + "," + node.pattern + ")";
+        if constexpr (std::is_same_v<T, query::Prefix>) return "prefix(" + node.field + "," + node.value + folded(node.case_insensitive) + ")";
+        if constexpr (std::is_same_v<T, query::Wildcard>) return "wildcard(" + node.field + "," + node.pattern + folded(node.case_insensitive) + ")";
+        if constexpr (std::is_same_v<T, query::Regexp>) return "regexp(" + node.field + "," + node.pattern + folded(node.case_insensitive) + ")";
         if constexpr (std::is_same_v<T, query::Fuzzy>)
           return "fuzzy(" + node.field + "," + node.value + "," + std::to_string(node.edits) + "," + std::to_string(node.prefix_length) + "," +
                  (node.transpositions ? "t" : "f") + ")";
@@ -181,6 +184,30 @@ TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
   EXPECT_EQ(translated(R"({"term": {"absent": 5}})"), "term(absent,5)");
 }
 
+// Elasticsearch's wildcard field, and case_insensitive on the term-level queries: a wildcard field's value is one term,
+// as a keyword's, and its queries pass to the library, which matches them by trigrams and the stored values.
+TEST(ServerSearch, ReadsAWildcardFieldAndCaseInsensitiveQueries) {
+  EXPECT_EQ(translated(R"({"term": {"path": "src/a.c"}})"), "term(path,src/a.c)");
+  EXPECT_EQ(translated(R"({"term": {"path": {"value": "SRC/a.c", "case_insensitive": true}}})"), "term(path,SRC/a.c,ci)");
+  EXPECT_EQ(translated(R"({"term": {"tag": {"value": "Red", "case_insensitive": true}}})"), "term(tag,Red,ci)");
+  EXPECT_EQ(translated(R"({"term": {"tag": {"value": "Red", "case_insensitive": false}}})"), "term(tag,Red)");
+  EXPECT_EQ(translated(R"({"terms": {"path": ["a", "b"]}})"), "bool(filter=[bool(should=[term(path,a),term(path,b)];msm=1)])");
+  EXPECT_EQ(translated(R"({"prefix": {"path": {"value": "Src/", "case_insensitive": true}}})"), "prefix(path,Src/,ci)");
+  EXPECT_EQ(translated(R"({"wildcard": {"path": {"value": "*.C", "case_insensitive": true}}})"), "wildcard(path,*.C,ci)");
+  EXPECT_EQ(translated(R"({"wildcard": {"path": "*.c"}})"), "wildcard(path,*.c)");
+  EXPECT_EQ(translated(R"({"regexp": {"path": {"value": "src/[a-z]+", "case_insensitive": true}}})"), "regexp(path,src/[a-z]+,ci)");
+  EXPECT_EQ(translated(R"({"match": {"path": "src/a b.c"}})"), "term(path,src/a b.c)");
+  EXPECT_EQ(translated(R"({"match_phrase": {"path": "src/a b.c"}})"), "term(path,src/a b.c)");
+  EXPECT_EQ(translated(R"({"match_phrase_prefix": {"path": "src/a"}})"), "prefix(path,src/a)");
+  EXPECT_EQ(translated(R"({"exists": {"field": "path"}})"), "exists(path)");
+  EXPECT_EQ(translated(R"({"query_string": {"query": "path:src*"}})"), "prefix(path,src)");
+
+  const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
+  EXPECT_EQ(query(R"({"range": {"path": {"gte": "a"}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"term": {"count": {"value": 5, "case_insensitive": true}}})"), "illegal_argument_exception");
+  EXPECT_EQ(query(R"({"fuzzy": {"tag": {"value": "red", "case_insensitive": true}}})"), "illegal_argument_exception");
+}
+
 TEST(ServerSearch, RefusesWhatItCannotAnswerExactly) {
   const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
   EXPECT_EQ(query(R"({"nonsense": {}})"), "parsing_exception");
@@ -204,8 +231,8 @@ TEST(ServerSearch, ReadsAQueryStringAsLucenesClassicParser) {
   const auto qs = [](std::string_view options) { return translated(std::string(R"({"query_string": {)") + std::string(options) + "}}"); };
   EXPECT_EQ(qs(R"("query": "fox", "default_field": "title")"), "match(title,fox)");
   EXPECT_EQ(qs(R"("query": "fox", "fields": ["title", "tag"])"), "bool(should=[match(title,fox),match(tag,fox)];msm=1)");
-  // With no field named, every text and keyword field (Elasticsearch's default_field of *).
-  EXPECT_EQ(qs(R"("query": "fox")"), "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox)];msm=1)");
+  // With no field named, every field (Elasticsearch's default_field of *), leniently: a wildcard field's is a term.
+  EXPECT_EQ(qs(R"("query": "fox")"), "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox),term(path,fox)];msm=1)");
   EXPECT_EQ(qs(R"("query": "tag:red count:5 flag:true")"), "bool(should=[match(tag,red),range(count,[5,5]),term(flag,true)])");
   EXPECT_EQ(qs(R"("query": "tag:red AND tag:blue")"), "bool(must=[match(tag,red),match(tag,blue)])");
   EXPECT_EQ(qs(R"("query": "tag:red && tag:blue || tag:green")"), "bool(must=[match(tag,red),match(tag,blue)];should=[match(tag,green)])");
@@ -271,7 +298,8 @@ TEST(ServerSearch, ReadsASimpleQueryStringAsLucenesSimpleParser) {
   EXPECT_EQ(sqs(R"("red~1")"), "fuzzy(tag,red,1,0,t)");
   EXPECT_EQ(sqs(R"("(red | blue) + green")"), "bool(must=[bool(should=[match(tag,red),match(tag,blue)]),match(tag,green)])");
   EXPECT_EQ(sqs(R"("wi-fi")"), "match(tag,wi-fi)");
-  EXPECT_EQ(translated(R"({"simple_query_string": {"query": "fox"}})"), "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox)];msm=1)");
+  EXPECT_EQ(translated(R"({"simple_query_string": {"query": "fox"}})"),
+            "bool(should=[match(title,fox),match(title.keyword,fox),match(tag,fox),term(path,fox)];msm=1)");
 
   const auto query = [](std::string_view text) { return refusal([&] { parse_query(parsed(text), mapping()); }); };
   EXPECT_EQ(query(R"({"simple_query_string": {"query": "\"a b\"~2", "fields": ["title"]}})"), "illegal_argument_exception");

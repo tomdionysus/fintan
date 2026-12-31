@@ -27,6 +27,13 @@ the Snowball list is exempt).
   segment read, searcher evaluate, reference index (the oracle), differential generator,
   server mapping (`field_of`, emit), search reader (case_insensitive), shard codec, fields
   and _source.
+**(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
+supported by design (alone, a node is its own majority for commits and leases), no known
+fault, but no automated case founds one member, writes, stops the process and reopens with
+its data: Fintan's first test there is exactly that, red first. Set replication counts to 1
+(R above the members may leave owed copies that never drain: check). Keep node state and the
+store root together (the node id keys the data). 0.9.0 is one-way.
+
 - Waiting on: the host's choice of unit (one document per file, the host finding lines in
   the candidates, recommended; or one per line), and anything beyond those queries; Dagda's
   answer on a cluster of one (found, stop, restart; cost). Build red first meanwhile.

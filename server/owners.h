@@ -42,6 +42,8 @@ class Owners {
   virtual ~Owners() = default;
   // The other node that owns the index; none when this one does, when nobody does, and when its owner is gone.
   virtual std::optional<std::string> elsewhere(std::string_view index) = 0;
+  // The active node other than this one whose id is `holder`, as its bytes, named as `ask` takes it; none for any other.
+  virtual std::optional<std::string> node_of(std::string_view holder) = 0;
   // Has `node` answer the request as one forwarded. `done` is called once, in time, whatever becomes of the node.
   virtual void ask(const std::string& node, const ApiRequest& request, Done done) = 0;
   // The cluster's active nodes, this one first.

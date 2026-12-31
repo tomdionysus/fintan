@@ -70,11 +70,11 @@ void check_registers(store::Registers& registers, const std::string& prefix, Set
 }
 
 inline void check_leases(store::Leases& leases, const std::string& name) {
-  const auto mine = leases.acquire(name);
+  const auto mine = leases.acquire(name).mine;
   ASSERT_TRUE(mine);
   EXPECT_FALSE(mine->holder.empty());
   EXPECT_GE(mine->epoch, 1u);
-  EXPECT_EQ(leases.acquire(name), mine);  // held here: the same lease
+  EXPECT_EQ(leases.acquire(name).mine, mine);  // held here: the same lease
   EXPECT_TRUE(leases.stands(name, *mine));
 
   auto other = *mine;
@@ -83,7 +83,7 @@ inline void check_leases(store::Leases& leases, const std::string& name) {
 
   leases.release(name, *mine);
   EXPECT_FALSE(leases.stands(name, *mine));
-  const auto again = leases.acquire(name);
+  const auto again = leases.acquire(name).mine;
   ASSERT_TRUE(again);
   EXPECT_TRUE(index::stands_over(*again, *mine));
   leases.release(name, *mine);  // no longer stands: nothing

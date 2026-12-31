@@ -38,6 +38,7 @@ add_executable(fintan_tests
   server_forwarding_test.cpp
   server_authenticator_test.cpp
   server_cat_test.cpp
+  server_cluster_restart_test.cpp
   server_cluster_uuid_test.cpp
   server_document_store_test.cpp
   server_health_test.cpp

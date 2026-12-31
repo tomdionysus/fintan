@@ -97,7 +97,7 @@ void require_node(const dannan::config::Settings& settings, const dannan::NodeCo
 // fintand's settings, checked. Throws dannan::config::ConfigError for a value that cannot be used.
 ServerSettings server_settings(const dannan::config::Settings& settings);
 
-// The Dagda node's options: its state, its key and its DATA backend. Throws dannan::config::ConfigError as
+// The Dagda node's options: its state, its key, its DATA backend and the copies kept (storage.copies). Throws dannan::config::ConfigError as
 // require_node does, and without storage.data.path and storage.data.limit.
 dagda::NodeOptions store_options(const dannan::config::Settings& settings, const dannan::NodeConfig& node);
 

@@ -94,7 +94,7 @@ class DagdaLeases final : public Leases {
  public:
   DagdaLeases(dagda::Context& dagda, std::string scope, std::chrono::milliseconds deadline, std::chrono::milliseconds absence = std::chrono::seconds(30));
 
-  std::optional<index::WriterLease> acquire(std::string_view name) override;
+  Acquired acquire(std::string_view name) override;
   bool stands(std::string_view name, const index::WriterLease& mine) override;
   void release(std::string_view name, const index::WriterLease& mine) override;
 

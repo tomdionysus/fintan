@@ -82,6 +82,33 @@ TEST(ServerSettings, TheStoresDataDirectoryIsRequired) {
   EXPECT_TRUE(options.key);
 }
 
+TEST(ServerSettings, ThreeCopiesAreKeptOrAsManyAsGivenAndAMajorityIsSought) {
+  const auto data = std::vector<std::string>{"--storage-data-path", "/srv/fintand", "--storage-data-limit", "1000000"};
+  const auto given = [&](std::vector<std::string> more) {
+    more.insert(more.begin(), data.begin(), data.end());
+    return store_options(read(with(more)), a_node());
+  };
+  const auto defaults = given({});
+  EXPECT_EQ(defaults.store.replication, 3u);
+  EXPECT_EQ(defaults.store.write_copies, 2u);
+  EXPECT_EQ(defaults.store.metadata_write_copies, 2u);
+  EXPECT_EQ(defaults.exchange.write_copies, 2u);
+  const auto one = given({"--storage-copies", "1"});
+  EXPECT_EQ(one.store.replication, 1u);
+  EXPECT_EQ(one.store.write_copies, 1u);
+  EXPECT_EQ(one.store.metadata_write_copies, 1u);
+  EXPECT_EQ(one.exchange.write_copies, 1u);
+  const auto five = given({"--storage-copies", "5"});
+  EXPECT_EQ(five.store.replication, 5u);
+  EXPECT_EQ(five.store.write_copies, 3u);
+  EXPECT_EQ(five.store.metadata_write_copies, 3u);
+  EXPECT_EQ(five.exchange.write_copies, 3u);
+  const auto four = given({"--storage-copies", "4"});
+  EXPECT_EQ(four.store.write_copies, 3u);
+  EXPECT_THROW((void)given({"--storage-copies", "0"}), config::ConfigError);
+  EXPECT_THROW((void)given({"--storage-copies", "17"}), config::ConfigError);
+}
+
 TEST(ServerSettings, TheTickAndTheDeadlineAreBounded) {
   const auto defaults = server_settings(read(with({})));
   EXPECT_EQ(defaults.tick, std::chrono::milliseconds(200));

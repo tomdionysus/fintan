@@ -626,7 +626,7 @@ bool Api::document_request(const ApiRequest& request, const Respond& respond) {
     if (kind == "_refresh" && (method == Verb::get || method == Verb::post)) {
       if (!may_refresh(request.access, index)) throw forbidden(request.access, "write or manage", index);
       allow(request, {});
-      if (forward(request, index, respond)) return true;
+      if (forward_to(owner_of(request, index), request, respond)) return true;
       if (!_indexes.schema(index)) throw index_missing(index);
       refresh(request, {index}, respond);
       return true;
@@ -896,8 +896,26 @@ std::optional<std::string> Api::owner_of(const ApiRequest& request, const std::s
   return _owners.elsewhere(index);
 }
 
+std::optional<std::string> Api::writer_of(const ApiRequest& request, const std::string& index) {
+  if (auto node = owner_of(request, index)) return node;
+  if (request.forwarded) return std::nullopt;
+  // This node's view of the owners may not yet hold the owner's lease (Dagda reads wait on nothing). Taking the index
+  // asks the cluster: refused, the store names the holder, and a holder this node cannot reach is none.
+  try {
+    _documents.claim(index);
+  } catch (const NotOwner& e) {
+    if (e.holder()) return _owners.node_of(*e.holder());
+  } catch (const std::exception&) {
+    // Not taken: the write here meets the same, and answers it.
+  }
+  return std::nullopt;
+}
+
 bool Api::forward(const ApiRequest& request, const std::string& index, const Respond& respond) {
-  const auto node = owner_of(request, index);
+  return forward_to(writer_of(request, index), request, respond);
+}
+
+bool Api::forward_to(const std::optional<std::string>& node, const ApiRequest& request, const Respond& respond) {
   if (!node) return false;
   _owners.ask(*node, request, [respond](OwnerAnswer got) { respond(got.reply ? std::move(*got.reply) : failure_reply(silent(got.why))); });
   return true;
@@ -1068,7 +1086,7 @@ void Api::bulk(const ApiRequest& request, const std::string& default_index, cons
   for (std::size_t at = 0; at < actions.size(); ++at) {
     const auto& index = actions[at].index;
     auto found = owners.find(index);
-    if (found == owners.end()) found = owners.emplace(index, request.access.may(Privilege::write, index) ? owner_of(request, index) : std::nullopt).first;
+    if (found == owners.end()) found = owners.emplace(index, request.access.may(Privilege::write, index) ? writer_of(request, index) : std::nullopt).first;
     if (found->second)
       others[*found->second].push_back(at);
     else

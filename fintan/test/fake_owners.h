@@ -21,7 +21,8 @@
 #include "server/owners.h"
 
 // The owners' port in memory, for tests: the nodes that can be asked, and one node's view of them. A request and its
-// answer go through the codec, as between real nodes. Faults to step: a node that does not answer.
+// answer go through the codec, as between real nodes. Faults to step: a node that does not answer, and an index whose
+// owner the nodes' views do not yet hold (as a Dagda lease read that waits on nothing).
 
 namespace fintan::test {
 
@@ -29,6 +30,7 @@ struct FakePeers {
   using Handle = std::function<void(const server::ApiRequest&, std::function<void(server::ApiReply)>)>;
   std::map<std::string, Handle> nodes;
   std::set<std::string> silent;
+  std::set<std::string, std::less<>> unseen;  // indexes whose owner no view holds yet
   std::size_t asked = 0;
 };
 
@@ -38,10 +40,15 @@ class FakeOwners : public server::Owners {
   FakeOwners(FakeCluster& leases, std::string id, FakePeers* peers) : _leases(leases), _id(std::move(id)), _peers(peers) {}
 
   std::optional<std::string> elsewhere(std::string_view index) override {
-    if (_peers == nullptr) return std::nullopt;
-    auto holder = _leases.holder(index);
-    if (!holder || *holder == _id || !_peers->nodes.contains(*holder)) return std::nullopt;
-    return holder;
+    if (_peers == nullptr || _peers->unseen.contains(index)) return std::nullopt;
+    const auto holder = _leases.holder(index);
+    if (!holder) return std::nullopt;
+    return node_of(*holder);
+  }
+
+  std::optional<std::string> node_of(std::string_view holder) override {
+    if (_peers == nullptr || holder == _id || !_peers->nodes.contains(std::string(holder))) return std::nullopt;
+    return std::string(holder);
   }
 
   void ask(const std::string& node, const server::ApiRequest& request, Done done) override {

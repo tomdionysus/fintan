@@ -28,8 +28,9 @@ class OwnerLeases final : public store::Leases {
   explicit OwnerLeases(store::Leases& owners) : _owners(owners) {}
 
   // The owner's lease of the name's index: taken if it is free, as a write arriving here would take it; none while
-  // another node owns the index. Throws std::invalid_argument for a name not of the two shapes above.
-  std::optional<index::WriterLease> acquire(std::string_view name) override;
+  // another node owns the index, whose lease it is when the store names it. Throws std::invalid_argument for a name not of
+  // the two shapes above.
+  store::Acquired acquire(std::string_view name) override;
   bool stands(std::string_view name, const index::WriterLease& mine) override;
   // Checks the name and does nothing else.
   void release(std::string_view name, const index::WriterLease& mine) override;

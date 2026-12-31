@@ -44,7 +44,7 @@ class Objects {
  public:
   virtual ~Objects() = default;
   // Writes the bytes, at most max_bytes(), and returns their id: the same bytes have the same id. Durable once
-  // returned (Dagda: persisted). An object no register names may be collected.
+  // returned (Dagda: replicated, on disk on a majority of its copies). An object no register names may be collected.
   virtual std::string put(std::string_view bytes) = 0;
   // Each of `objects` put, in their order, each answering for itself. One after another here; an adapter whose store
   // takes several at once puts them side by side.
@@ -95,12 +95,19 @@ class Registers {
   virtual void unwatch(std::size_t token) = 0;
 };
 
+// What an acquire found: this node's lease, held or just taken; or, refused, the lease another node holds when the store
+// could name it. Neither when it could not: the record not yet known here, or its holder gone and not yet replaced.
+struct Acquired {
+  std::optional<index::WriterLease> mine;
+  std::optional<index::WriterLease> other;
+};
+
 // A writer's lease by name (design 4: `fintan/{index}/{shard}`), Dagda's or a host's own.
 class Leases {
  public:
   virtual ~Leases() = default;
-  // The lease when this node holds it or has just taken it; none while another holds it.
-  virtual std::optional<index::WriterLease> acquire(std::string_view name) = 0;
+  // This node's lease when it holds it or has just taken it; otherwise none, and another's when the store names it.
+  virtual Acquired acquire(std::string_view name) = 0;
   // Whether `mine` still stands against the record as this node holds it.
   virtual bool stands(std::string_view name, const index::WriterLease& mine) = 0;
   // Lets the lease go, when `mine` still stands; otherwise nothing.

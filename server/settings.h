@@ -80,7 +80,7 @@ struct ServerSettings {
   ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
   std::optional<AuthenticationSettings> authentication;
-  ApiOptions api;  // its bounds on a body and on _mget answers as given, the rest as ApiOptions has them
+  ApiOptions api;  // its bounds on a body and on _mget answers and its copies (storage.copies) as given, the rest as ApiOptions has them
 };
 
 // Adds fintand's own settings to `reader`, beside the helper's.

@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include "dagda/store/placement.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/net/message.h"
 #include "dannan/net/routes.h"
@@ -79,7 +80,11 @@ std::vector<ClusterNode> NodeOwners::nodes() {
   const auto self = _node.nodes().self().id;
   std::vector<ClusterNode> out;
   for (const auto& record : _node.nodes().active())
-    out.push_back({.id = dannan::identity::to_string(record.id), .host = record.host, .port = record.port, .here = record.id == self});
+    out.push_back({.id = dannan::identity::to_string(record.id),
+                   .host = record.host,
+                   .port = record.port,
+                   .here = record.id == self,
+                   .hosts = record.advert(dagda::store::extents_advert).has_value()});
   return out;
 }
 

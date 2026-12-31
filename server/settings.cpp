@@ -114,8 +114,16 @@ void require_node(const config::Settings& settings, const dannan::NodeConfig& no
   if (!settings.find("cluster.key")) throw config::ConfigError("cluster.key is required: the store's key is derived from it");
 }
 
+namespace {
+
+// storage.copies: the copies of each object, R. The store places that many; health counts the members that host them.
+std::size_t copies_of(const config::Settings& settings) { return static_cast<std::size_t>(settings.number("storage.copies", 1, 16).value_or(3)); }
+
+}  // namespace
+
 ServerSettings server_settings(const config::Settings& settings) {
   ServerSettings out;
+  out.api.copies = copies_of(settings);
   if (const auto tick = settings.number("index.tick_ms", 10, 10000)) out.tick = std::chrono::milliseconds(*tick);
   if (const auto deadline = settings.number("store.deadline_ms", 100, 600000)) out.deadline = std::chrono::milliseconds(*deadline);
   if (const auto documents = settings.number("search.scatter_documents", 1, 1000000000000)) out.scatter.documents = static_cast<std::uint64_t>(*documents);
@@ -164,7 +172,7 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   // counts in claim.data_barrier.under_claimed. A write never waits on it; it answers by its Durability alone. A control claim
   // and a register space's merges, foundings and policy commits are sought on the same majority (Dagda's ruling, 2026-12-31).
   // Every member must run the same count: the exchange advertises it.
-  const auto copies = static_cast<std::size_t>(settings.number("storage.copies", 1, 16).value_or(3));
+  const auto copies = copies_of(settings);
   out.store.replication = copies;
   out.store.write_copies = copies / 2 + 1;
   out.store.metadata_write_copies = out.store.write_copies;

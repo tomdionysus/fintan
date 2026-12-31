@@ -32,15 +32,29 @@ is exact (trigrams choose candidates, the full matcher checks stored values), th
 match the whole value (so `.*lit.*`), that `.` takes a newline, that ranges do not fold, and
 that a pattern past the bounds is refused.
 
-**(2) DONE (2026-12-31), to Tom's cluster-first rule:** `storage.copies` (majority writes,
-Dagda's ruling) and the three-node restart test, which found and fixed a fault (a write to a
-node whose lease view lagged answered 503; it now goes to the holder the store names). Whole
-suite 480 of 480 (mars), breaks A to F; see COMPLETED. NEXT, in order: commit, merge to
-develop, push; tell LDC the sha, counts and breaks; tell the code-search host (2) is green,
-with a usage note. Then: fintand health reports hosting members below R and
-`claim.data_barrier.under_claimed` (Dagda); a three-node case with one node down (a
-replicated write then needs both live nodes, Dagda); then draft 4g. Keep node state and the
-store root together (the node id keys the data); Dagda 0.9.0 is one-way.
+**(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
+LDC, the code-search host told.
+
+**(3) IN PROGRESS: health below R, on `feature/health-copies`** (b7cd64d: write_copies's
+comment says what it is, a retention target, LDC accepted). Uncommitted, green alone (62 of
+62, mars), its break run (every copy counted as placed: the new test failed at lines 185 to
+196) and restored: `ApiOptions::copies` (R, from storage.copies through one reader
+`copies_of`); `ClusterNode::hosts` from Dagda's `dagda/extents` advert (NodeOwners;
+`ServerNodeOwnersDagda` checks real members carry it); health, `_cat health` and `_cat
+indices` are yellow while fewer active members host DATA than R, each shard a primary and
+R-1 replicas, the rest unassigned; `wait_for_status` three-valued; an index's
+`number_of_replicas` is R-1. Test `Copies.IsYellowWhileFewerMembersHostDataThanTheCopiesKept`;
+`Health.*` keep R=1. Design 9 "The colour", README Copies updated. NEXT: the whole suite once
+(running), COMPLETED, commit, merge, push, tell LDC. Then the under_claimed half: fintand
+calls no retain_data, so ask Dagda which node runs the barriers whose
+`claim.data_barrier.under_claimed` counts, and whether a host should read it at all; then a
+three-node case with one node down; then draft 4g. From Dagda 0.9.0, a member hosts with
+`dagda/extents` or `dagda/hosts` (one with only the latter is starting or stopping).
+
+**Open, put to LDC for Tom (2026-12-31):** what a single-user local node configures once R13
+ends the loopback grant (recommended: a built-in bearer token from a 0600 file, one principal,
+loopback only); whether plain HTTP on loopback stays after 4g; a Unix socket (not planned). The
+code-search host builds against the loopback grant behind a port meanwhile.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -257,6 +271,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Health is yellow while fewer members host DATA than storage.copies (2026-12-31).** Reason:
+  Dagda owes nothing for members a cluster lacks and no count reports it (Dagda's ruling), so
+  health is where a short cluster shows; Elasticsearch's yellow is exactly "a replica with no
+  node to take it". A member hosts when its record carries `dagda/extents` (Dagda). An index's
+  `number_of_replicas` is R-1, the cluster's: copies are not per index.
 
 - **A write finds its owner by asking for the lease (2026-12-31).** When a node's view names
   no owner, the write takes the index's lease there; refused, it goes once to the holder the

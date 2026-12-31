@@ -36,8 +36,11 @@ that a pattern past the bounds is refused.
 LDC, the code-search host told.
 
 **(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
-dropped, ruled by Dagda (Decisions). NEXT: a three-node case with one node down (a
-replicated write then needs both live nodes, Dagda); then draft 4g. From Dagda 0.9.0, a
+dropped, ruled by Dagda (Decisions). NEXT after (4): a three-node case with one node down (a
+replicated write then needs both live nodes, Dagda), which is also write_copies's test (LDC,
+2026-12-31; no test in Fintan or Dagda shows it): R=3, write, take a node down, collect, and
+every document and segment is still read from each node left (ask Dagda how a host drives
+collection in 0.8.6). Then draft 4g. From Dagda 0.9.0, a
 member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
 The code-search host waits on the R13 ruling for its setting names.
 

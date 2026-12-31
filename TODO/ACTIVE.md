@@ -12,7 +12,28 @@ push to origin (GitHub) only. No tracked file may name the code-search tool (Tom
 the Snowball list is exempt).
 
 **(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
-DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference** (new branch off develop, `feature/wildcard-field`):
+DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference**
+
+Resume here for (c), designed from reading the code (nothing written yet):
+- `schema::FieldType::kWildcard` appended (value 4); schema codec `decode_field` and segment
+  open accept it (`type > kTime` checks become kWildcard). The schema refuses a wildcard
+  field that is not stored: the check reads the stored value. Older readers refuse the new
+  type byte, which is the format guard (no new format number); say so in docs/formats.md.
+- Segment: a new `indexed(field)` (text, keyword, wildcard) governs the terms and postings
+  sections and merge's term copy; `scored(field)` (text, keyword) keeps norms only. Writer
+  invert: each wildcard value adds its distinct folded trigrams (3-byte terms, frequency 1,
+  no positions) and the empty term "" (marks that the document holds the field: exists,
+  and the candidates of a plan with no trigram). `gather` and merge's per-type branches
+  must not fall into the time branch for a wildcard field.
+- Searcher: term, terms, prefix, wildcard, regexp and exists on a wildcard field: plan,
+  intersect or unite postings by the plan, then check each candidate's stored values (any
+  value matching) with the matcher, case-folded on request; constant score. `query.h`
+  gains `case_insensitive` on Term, Prefix, Wildcard, Regexp. Sort and aggregation on a
+  wildcard field are refused, naming it.
+- Reference index: wildcard fields checked directly on every document (no trigrams); the
+  differential generator gains a wildcard field.
+- Open: Lucene 9 regexp folding of ranges (`[b-d]` with case_insensitive), taken as single
+  characters only; check against Lucene's source before the server step. (new branch off develop, `feature/wildcard-field`):
 - Mapping `{"type": "wildcard"}`; library `schema::FieldType::kWildcard`. Queries on it:
   term, terms, prefix, wildcard, regexp (each with `case_insensitive`), exists; whole-value
   matching in Lucene syntax, as Elasticsearch. No highlighting (Elasticsearch has none there).

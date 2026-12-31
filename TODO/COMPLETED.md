@@ -1111,3 +1111,12 @@ brought into line with the stack (Dannan's HTTP and TLS, no Python in the tree, 
 steps 8 to 11 numbered); `fintand`'s authentication made a plugin, Lugh the main one, at
 Tom's word; `LLMS.yaml` passes the LLMS.yaml checker. Committed and pushed to both
 remotes at Tom's word.
+
+## 2026-12-31: the wildcard field, steps (a) and (b) (`feature/wildcard-field`, 1991bc9)
+
+- `case_insensitive` in `wildcard_matches` and `CompiledRegexp`: ASCII letters only, as
+  Elasticsearch 8.15 (single characters fold, in a class or out, before negation; ranges do not).
+- `fintan/query/trigram.{h,cpp}`: byte trigrams ASCII-folded; plans for term, prefix and
+  wildcard; `CompiledRegexp::plan()` after Russ Cox (exact sets, affixes, join trigrams);
+  U+FFFD never planned as itself. Seeded property test: every value the matcher accepts, the
+  plan admits. Gate: fintan_tests 464 of 464 on mars.

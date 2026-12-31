@@ -80,6 +80,8 @@ struct ServerSettings {
   ScatterOptions scatter;
   dannan::supervise::ListenerSettings http;  // the address defaults to 127.0.0.1
   std::optional<AuthenticationSettings> authentication;
+  // auth.local_token: callers on loopback authenticate with the token in <cluster.state>/local-token (design 9.2).
+  bool local_token = false;
   ApiOptions api;  // its bounds on a body and on _mget answers and its copies (storage.copies) as given, the rest as ApiOptions has them
 };
 

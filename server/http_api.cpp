@@ -12,6 +12,9 @@
 #include <string>
 #include <utility>
 
+#include "dannan/identity/crypto.h"
+#include "server/local_token.h"
+
 namespace fintan::server {
 
 namespace {
@@ -150,8 +153,8 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
   std::string accept;
   for (auto [at, end] = exchange->head().equal_range(boost::beast::http::field::accept); at != end; ++at) accept += std::string(at->value()) + ",";
   request.wants_json = wants_json(accept);
-  if (!_authentication) {
-    take(exchange, std::move(request), std::nullopt);
+  if (!_authentication && _options.local_token.empty()) {
+    take(exchange, std::move(request), Caller{});
     return;
   }
   const auto& fields = exchange->head();
@@ -166,6 +169,19 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
     exchange->respond(unauthenticated("the Authorization field is not one Basic or Bearer credential", head));
     return;
   }
+  if (!_options.local_token.empty() && credentials->kind == Credentials::Kind::bearer && local_token_is(credentials->secret)) {
+    // The token stands for this machine's own user: from anywhere else it is refused, and goes no further.
+    if (!is_loopback(exchange->client())) {
+      exchange->respond(unauthenticated("the local token is taken from this machine only", head));
+      return;
+    }
+    take(exchange, std::move(request), Caller{.kind = Caller::Kind::local, .principal = {}});
+    return;
+  }
+  if (!_authentication) {
+    exchange->respond(unauthenticated("unable to authenticate with the credentials given", head));
+    return;
+  }
   try {
     _authentication->authenticator.authenticate(*credentials, [this, exchange, head, request = std::move(request)](Identity identity) mutable {
       if (identity.verdict == Verdict::refused) {
@@ -173,7 +189,7 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
       } else if (identity.verdict != Verdict::accepted || identity.principal.subject.empty()) {
         exchange->respond(unavailable("the authenticator did not answer", head));
       } else {
-        take(exchange, std::move(request), std::move(identity.principal));
+        take(exchange, std::move(request), Caller{.kind = Caller::Kind::known, .principal = std::move(identity.principal)});
       }
     });
   } catch (const std::exception&) {
@@ -181,22 +197,38 @@ void HttpApi::serve(const std::shared_ptr<dannan::http::Exchange>& exchange) {
   }
 }
 
-void HttpApi::take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, std::optional<Principal> principal) {
+bool HttpApi::local_token_is(std::string_view secret) const {
+  const auto* given = reinterpret_cast<const std::uint8_t*>(secret.data());
+  const auto* held = reinterpret_cast<const std::uint8_t*>(_options.local_token.data());
+  return dannan::identity::constant_time_equal({given, secret.size()}, {held, _options.local_token.size()});
+}
+
+void HttpApi::take(const std::shared_ptr<dannan::http::Exchange>& exchange, ApiRequest request, Caller caller) {
   const auto head = request.method == Verb::head;
-  exchange->read_whole(_options.body_limit, [this, exchange, head, request = std::move(request), principal = std::move(principal)](
-                                                std::optional<std::string> body, std::string) mutable {
-    if (!body) return;  // past the bound the core has answered 413; otherwise the connection is gone
-    request.body = std::move(*body);
-    _post([this, exchange, head, request = std::move(request), principal = std::move(principal)]() mutable {
-      try {
-        request.access = principal ? _authentication->access(*principal) : Access::everything();
-      } catch (const std::exception&) {
-        exchange->respond(unavailable("the caller's roles could not be read", head));
-        return;
-      }
-      _api.handle(request, [exchange, head](ApiReply reply) { exchange->respond(http_response(reply, head)); });
-    });
-  });
+  exchange->read_whole(_options.body_limit,
+                       [this, exchange, head, request = std::move(request), caller = std::move(caller)](std::optional<std::string> body, std::string) mutable {
+                         if (!body) return;  // past the bound the core has answered 413; otherwise the connection is gone
+                         request.body = std::move(*body);
+                         _post([this, exchange, head, request = std::move(request), caller = std::move(caller)]() mutable {
+                           try {
+                             switch (caller.kind) {
+                               case Caller::Kind::anyone:
+                                 request.access = Access::everything();
+                                 break;
+                               case Caller::Kind::local:
+                                 request.access = Access::everything(std::string(kLocalPrincipal));
+                                 break;
+                               case Caller::Kind::known:
+                                 request.access = _authentication->access(caller.principal);
+                                 break;
+                             }
+                           } catch (const std::exception&) {
+                             exchange->respond(unavailable("the caller's roles could not be read", head));
+                             return;
+                           }
+                           _api.handle(request, [exchange, head](ApiReply reply) { exchange->respond(http_response(reply, head)); });
+                         });
+                       });
 }
 
 }  // namespace fintan::server

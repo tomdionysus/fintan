@@ -94,6 +94,8 @@ void add_settings(config::Reader& reader) {
            setting("auth.deadline_ms", Kind::value, "how long the authenticator plugin has to answer, 100 to 20000; default 10000"),
            setting("auth.administrators.scopes", Kind::list, "the scopes whose holders may do everything, the roles included"),
            setting("auth.administrators.groups", Kind::list, "the groups whose members may do everything, the roles included"),
+           setting("auth.local_token", Kind::value,
+                   "whether callers on loopback authenticate with the token kept in <cluster.state>/local-token, true or false; default false"),
        })
     reader.settings.push_back(std::move(s));
   dannan::supervise::add_listener_settings(reader, std::string(settings_prefix), "http", http_default_port);
@@ -143,6 +145,7 @@ ServerSettings server_settings(const config::Settings& settings) {
   out.http = dannan::supervise::listener_settings(settings, "http", http_default_port);
   if (out.http.address.empty()) out.http.address = "127.0.0.1";
   out.authentication = authentication_settings(settings);
+  out.local_token = settings.toggle("auth.local_token").value_or(false);
   if (out.http.address != "127.0.0.1" && out.http.address != "::1" && out.http.address != "localhost") {
     const auto refuse = [&](const std::string& why) {
       throw config::ConfigError("http.listen.address is a loopback address (127.0.0.1, ::1 or localhost), not \"" + out.http.address + "\": " + why);

@@ -44,6 +44,7 @@ add_executable(fintan_tests
   server_health_test.cpp
   server_http_api_test.cpp
   server_index_mappings_test.cpp
+  server_local_token_test.cpp
   server_mapping_test.cpp
   server_merge_test.cpp
   server_node_background_test.cpp

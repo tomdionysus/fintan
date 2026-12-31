@@ -11,7 +11,8 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field, in design** (new branch off develop, `feature/wildcard-field`):
+**(1) The `wildcard` field: (a) case_insensitive in the matchers and (b) the trigram planner
+DONE (suite 464 of 464, mars); next (c) schema, segment, searcher, reference** (new branch off develop, `feature/wildcard-field`):
 - Mapping `{"type": "wildcard"}`; library `schema::FieldType::kWildcard`. Queries on it:
   term, terms, prefix, wildcard, regexp (each with `case_insensitive`), exists; whole-value
   matching in Lucene syntax, as Elasticsearch. No highlighting (Elasticsearch has none there).
@@ -45,7 +46,16 @@ store root together (the node id keys the data). 0.9.0 is one-way.
   on 18k files warm: a selective query under 20 ms round trip; a put visible under 50 ms;
   index within 2x source on disk; a few hundred MB resident across roots; first build of
   18k files in seconds. About 21 clients on loopback; the same file may be put by several
-  (same content, last writer wins). It wants to know when an index is current: to answer.
+  (same content, last writer wins). It wants to know when an index is current: answered, its own state (its first bulk
+  unanswered) or a marker document it puts last; nothing new in Fintan.
+- The host offers (2026-12-31): its regex-to-trigram planner (Russ Cox's codesearch shape,
+  same author and licence) to read and port; its property test shape (candidates a superset
+  of brute-force matches, answers exact) to gate ours; edge cases (patterns under three
+  characters, non-ASCII case folding the same at index and query, bytes not UTF-8, lines of
+  10k characters, an alternation branch with no trigram, a literal `|`); an acceptance run
+  against `git grep` on four trees once a one-node fintand is on a branch; a stress tree.
+- The work is on `feature/wildcard-field` (off develop); this plan is kept in step on both
+  branches until feature/cluster-4f merges.
 
 **2026-12-26: conforming to Dannan's cluster design, draft 4g** (`/Users/tom/devroot/dannan/build/cluster-design-draft4g-2026-12-26.md`,
 changes in `draft4g-changes.md`). Everything else waits behind it. Questions go to LDC
@@ -240,6 +250,9 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2026-12-31, Tom, directly: "Do not perform mutation testing. This is a hard rule. Test once
+  and be done with it." No breaks: a test is written, the suite runs once, green commits.
 
 - 2026-12-31, code search is Elasticsearch's `wildcard` field type, inside the API, not a
   Fintan extension: the code-search host is a client of a local fintand (Tom's ruling), and

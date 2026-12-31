@@ -9,7 +9,8 @@ The record, newest first.
   field as its whole value; range refused; shard codec version 2. Tests:
   `ServerSearch.ReadsAWildcardFieldAndCaseInsensitiveQueries`,
   `ServerApi.AWildcardFieldMatchesItsWholeValues`, the codec round trip. Whole suite 474 of
-  474 (mars).
+    474 (mars). The segment and schema fuzzers then gained a wildcard field and
+    case_insensitive queries; whole suite again 474 of 474 (mars).
 
 ## 2026-12-25: law 2's defects (a) and (b) fixed
 

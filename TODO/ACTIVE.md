@@ -11,16 +11,17 @@ needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge 
 push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
 the Snowball list is exempt).
 
-**(1) The `wildcard` field: steps (a) to (d) DONE (suite 474 of 474, mars); left: the
-fuzzers.** The library has `FieldType::kWildcard` (4), always stored, matched by trigrams then
+**(1) The `wildcard` field: DONE, steps (a) to (d) and the fuzzers (suite 474 of 474,
+mars).** The library has `FieldType::kWildcard` (4), always stored, matched by trigrams then
 the stored values (constant score 1); `case_insensitive` on Term, Prefix, Wildcard and Regexp,
 for text and keyword fields too. The server maps `{"type": "wildcard"}` (takes
 `ignore_above`; no term bound), reads `case_insensitive` on term, prefix, wildcard and regexp
 (refused on a field whose term is a value query, and on fuzzy), takes match, match_phrase and
 query_string on a wildcard field as its whole value (match_phrase_prefix as a prefix),
 refuses a range on it, and joins it as terms across indexes; sort and aggregation refuse it
-(the library). The shard codec is version 2 and carries the flag. Next: the fuzzers
-(`fintan/fuzz/*`) gain a wildcard field, then (2).
+(the library). The shard codec is version 2 and carries the flag. The segment and schema fuzzers hold a
+ wildcard field and ask its four queries either case. Next: (2), and tell the code-search host
+ that this branch serves the wildcard field on one node.
 
 **(2) A local fintand, a cluster of one** (Dagda, 2026-12-31, by reading 0.8.6, unmeasured):
 supported by design (alone, a node is its own majority for commits and leases), no known

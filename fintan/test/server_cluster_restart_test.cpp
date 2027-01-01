@@ -42,7 +42,9 @@
 
 // A cluster of fintand nodes over real Dagda nodes, each wired as tools/fintand.cpp wires it, keeping as many copies as
 // it has nodes: it founds, takes writes, stops every node, and opened again over the same directories serves from each
-// node what it held and writes on. Three nodes, and one as a case of the same.
+// node what it held and writes on. Three nodes, and one as a case of the same. And three nodes with one down, to what
+// the level promises: the two left answer from what they hold, write on once one of them takes the index, and the
+// third, back, answers the same.
 
 namespace fintan::test {
 namespace {
@@ -97,8 +99,9 @@ dagda::heads::SpaceId space(dagda::Context& dagda, const std::string& name) {
 
 // One fintand over its host, as the root builds it, in its order; let go of in reverse once its worker has stopped.
 struct Fintand {
-  // `mark` tells this node's UUID from another's, were each made.
-  Fintand(Host& host, std::string name, std::uint8_t mark)
+  // `mark` tells this node's UUID from another's, were each made. `absence` is the owners' leases' window, the root's
+  // unless a case shortens it.
+  Fintand(Host& host, std::string name, std::uint8_t mark, std::chrono::milliseconds absence = std::chrono::seconds(30))
       : worker(host.worker),
         name(std::move(name)),
         mark(mark),
@@ -107,7 +110,7 @@ struct Fintand {
         objects(dagda, kDeadline, kExtent, host.node.context().time().executor()),
         index_registers(dagda, space(dagda, "fintand.indexes"), kDeadline, worker.executor()),
         document_registers(dagda, space(dagda, "fintand.documents"), kDeadline, worker.executor()),
-        owners(dagda, "fintand", kDeadline),
+        owners(dagda, "fintand", kDeadline, absence),
         leases(owners),
         mappings(document_registers),
         roles(document_registers),
@@ -241,12 +244,29 @@ using Ids = std::vector<std::string>;
 
 // Every node's process, started together and stopped together, the workers first so no job outlives its fintand.
 struct Processes {
-  Processes(dagda::test::Cluster& cluster, const std::vector<dagda::test::ClusterNode*>& nodes, std::uint8_t run) {
+  Processes(dagda::test::Cluster& cluster, const std::vector<dagda::test::ClusterNode*>& nodes, std::uint8_t run,
+            std::chrono::milliseconds absence = std::chrono::seconds(30))
+      : absence(absence) {
     for (auto* node : nodes) hosts.push_back(std::make_unique<Host>(*node));
     EXPECT_TRUE(cluster.converged());
     for (std::size_t at = 0; at < hosts.size(); ++at)
-      fintands.push_back(std::make_unique<Fintand>(*hosts[at], "n" + std::to_string(at), static_cast<std::uint8_t>(run * 16 + at + 1)));
+      fintands.push_back(std::make_unique<Fintand>(*hosts[at], "n" + std::to_string(at), static_cast<std::uint8_t>(run * 16 + at + 1), absence));
   }
+  // The last process ends, as its own would: it stops answering, its worker stops, then its fintand and its node go.
+  void down_last() {
+    fintands.back()->stop_answering();
+    hosts.back()->worker.stop();
+    fintands.pop_back();
+    hosts.pop_back();
+  }
+  // A process opens `node` again, over the directories its earlier self left, as the last of them.
+  void back(dagda::test::Cluster& cluster, dagda::test::ClusterNode& node, std::uint8_t run) {
+    hosts.push_back(std::make_unique<Host>(node));
+    EXPECT_TRUE(cluster.converged());
+    const auto at = hosts.size() - 1;
+    fintands.push_back(std::make_unique<Fintand>(*hosts[at], "n" + std::to_string(at), static_cast<std::uint8_t>(run * 16 + at + 1), absence));
+  }
+  std::chrono::milliseconds absence;
   ~Processes() {
     for (auto& fintand : fintands) fintand->stop_answering();
     for (auto& host : hosts) host->worker.stop();
@@ -327,6 +347,101 @@ TEST_P(ServerClusterRestart, FoundsWritesStopsAndOpensAgainWithItsData) {
     for (auto& fintand : up.fintands) EXPECT_EQ(fintand->ids_of(R"({"wildcard": {"content": "*fox*"}})"), (Ids{"a", "d"})) << fintand->name;
     drained();
   }
+}
+
+// R=3, and n2, which made the index and took its first writes, so holds the index's owner lease (every shard's lease is
+// folded onto it), goes. What the level promises, and only that (design 2): what the two left hold they answer at once,
+// never an error; once one of them takes the lease, the index writes on from either; and n2, back, answers the same,
+// its old lease fenced. What only n2 held would be missing while it is down, which is the level too, and is held on the
+// fake store (IndexesWriting's missing-segment cases): here every copy is paid before n2 goes, so the left hold it all.
+TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSame) {
+  // Short windows, so the lease passes soon after n2 stops (Tom, 2027-01-01): Dannan drops a silent node after
+  // dead_after, and the lease is takeable `absence` after that.
+  constexpr auto kDeadAfter = std::chrono::milliseconds(500);
+  constexpr auto kAbsence = std::chrono::milliseconds(500);
+  // The wait for the lease to pass, a bound and never a timing: dead_after 0.5 s, plus absence 0.5 s, plus the taker's
+  // majority lease commit (well under 0.5 s unloaded), is about 1.5 s; times 20, for a loaded machine, is 30 s.
+  constexpr auto kLeasePasses = std::chrono::seconds(30);
+  dagda::test::Cluster cluster(kDeadAfter);
+  dagda::test::ClusterNodeOptions options;
+  const auto copies = with_copies(3);
+  options.store = copies.store;
+  options.exchange = copies.exchange;
+  std::vector<dagda::test::ClusterNode*> nodes;
+  for (std::size_t at = 0; at < 3; ++at) nodes.push_back(&cluster.add("n" + std::to_string(at), options));
+  const auto drained = [&] {
+    for (auto* node : nodes) dagda::test::wait_until([&] { return node->store().owed_count() == 0; });
+    for (auto* node : nodes) EXPECT_EQ(node->store().owed_count(), 0u) << node->name();
+  };
+
+  Processes up(cluster, nodes, 0, kAbsence);
+  {
+    auto& lost = *up.fintands[2];
+    ASSERT_EQ(lost.call(Verb::put, "/code", R"({"mappings": {"properties": {"path": {"type": "keyword"}, "content": {"type": "wildcard"}}}})").status,
+              Status::ok);
+    const auto bulk = lost.call(Verb::post, "/code/_bulk?refresh=wait_for",
+                                "{\"index\": {\"_id\": \"a\"}}\n{\"path\": \"src/a.c\", \"content\": \"int main() { fox(); }\"}\n"
+                                "{\"index\": {\"_id\": \"b\"}}\n{\"path\": \"src/b.h\", \"content\": \"void fox(void);\"}\n"
+                                "{\"index\": {\"_id\": \"c\"}}\n{\"path\": \"docs/c.md\", \"content\": \"# The dog\"}\n");
+    ASSERT_EQ(bulk.status, Status::ok);
+    ASSERT_TRUE(bulk.body);
+    EXPECT_FALSE(bulk.body->at("errors").as_bool()) << boost::json::serialize(*bulk.body);
+  }
+  // Every copy paid, and the owner lease n2's, as the two left see it.
+  drained();
+  auto& first = *up.fintands[0];
+  auto& second = *up.fintands[1];
+  const auto held = first.owners.acquire("code");
+  ASSERT_FALSE(held.mine);
+  ASSERT_TRUE(held.other);
+  const auto n2_lease = *held.other;
+
+  up.down_last();
+  for (auto* fintand : {&first, &second}) {
+    EXPECT_EQ(fintand->ids_of(R"({"wildcard": {"content": "*fox*"}})"), (Ids{"a", "b"})) << fintand->name;
+    for (const auto* id : {"a", "b", "c"})
+      EXPECT_EQ(fintand->call(Verb::get, std::string("/code/_doc/") + id).status, Status::ok) << fintand->name << " " << id;
+  }
+
+  // The lease passes to one of the two left, by fintand's own path, either of them, and both come to know it: the
+  // taker's record spreads afterwards, and until it does a write on the other is forwarded to n2 and refused (503, it
+  // may have been made), which is an answer, not a loss.
+  const auto passed = dagda::test::wait_until(
+      [&] {
+        for (auto* fintand : {&first, &second}) {
+          const auto now = fintand->owners.acquire("code");
+          if (!now.mine && !(now.other && now.other->holder != n2_lease.holder)) return false;
+        }
+        return true;
+      },
+      kLeasePasses);
+  ASSERT_TRUE(passed) << "n2's lease was not taken, as both nodes left see it";
+
+  // Writes from each of the two left.
+  const auto replaced = second.call(Verb::put, "/code/_doc/a?refresh=wait_for", R"({"path": "src/a.c", "content": "int main() { fox(); dog(); }"})");
+  EXPECT_EQ(replaced.status, Status::ok) << (replaced.body ? boost::json::serialize(*replaced.body) : "");
+  const auto deleted = first.call(Verb::delete_, "/code/_doc/b?refresh=wait_for");
+  EXPECT_EQ(deleted.status, Status::ok) << (deleted.body ? boost::json::serialize(*deleted.body) : "");
+  const auto added = second.call(Verb::put, "/code/_doc/d?refresh=wait_for", R"({"path": "src/d.c", "content": "fox again"})");
+  EXPECT_EQ(added.status, Status::created) << (added.body ? boost::json::serialize(*added.body) : "");
+  const auto answers_the_same = [&](Fintand& fintand) {
+    EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*fox*"}})"), (Ids{"a", "d"})) << fintand.name;
+    EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*dog*"}})"), (Ids{"a", "c"})) << fintand.name;
+    EXPECT_EQ(fintand.ids_of(R"({"match_all": {}})"), (Ids{"a", "c", "d"})) << fintand.name;
+    const auto a = fintand.call(Verb::get, "/code/_doc/a");
+    ASSERT_EQ(a.status, Status::ok) << fintand.name;
+    EXPECT_EQ(a.body->at("_source").at("content"), "int main() { fox(); dog(); }") << fintand.name;
+    EXPECT_EQ(fintand.call(Verb::get, "/code/_doc/b").status, Status::not_found) << fintand.name;
+  };
+  for (auto* fintand : {&first, &second}) answers_the_same(*fintand);
+
+  // n2 back, over its own directories: it answers the same, and the lease it held no longer stands.
+  up.back(cluster, *nodes[2], 1);
+  auto& returned = *up.fintands[2];
+  EXPECT_FALSE(returned.owners.stands("code", n2_lease));
+  answers_the_same(returned);
+  for (auto* fintand : {&first, &second}) answers_the_same(*fintand);
+  drained();  // and the copies owed it while it was away are paid
 }
 
 INSTANTIATE_TEST_SUITE_P(Nodes, ServerClusterRestart, testing::Values(std::size_t{3}, std::size_t{1}),

@@ -358,7 +358,7 @@ TEST(ServerHttpApi, ALocalTokenIsTakenFromALoopbackPeerOnly) {
   EXPECT_EQ(wire.exchange(http::Verb::get, "/_security/role", "", bearer).result(), http::Status::ok);
 
   // From any other peer, the right token is refused, before the body is read.
-  for (const auto* other : {"10.44.1.247", "192.168.1.2", "::ffff:10.0.0.1", "fe80::1", "2001:db8::1"}) {
+  for (const auto* other : {"10.9.8.7", "192.168.1.2", "::ffff:10.0.0.1", "fe80::1", "2001:db8::1"}) {
     wire.peer = other;
     const auto refused = wire.exchange(http::Verb::get, "/mail/_doc/1", "", bearer);
     EXPECT_EQ(refused.result(), http::Status::unauthorized) << other;
@@ -387,7 +387,7 @@ TEST(ServerHttpApi, ALocalTokenStandsBesideTheAuthenticator) {
   EXPECT_EQ(authenticator.asked[0].secret, "other");
   EXPECT_EQ(principals, (Strings{"bob"}));
   // From another peer the token is refused, and never handed to the authenticator.
-  wire.peer = "10.44.1.247";
+  wire.peer = "10.9.8.7";
   EXPECT_EQ(wire.exchange(http::Verb::get, "/", "", {"Bearer " + token}).result(), http::Status::unauthorized);
   EXPECT_EQ(authenticator.asked.size(), 1u);
 }

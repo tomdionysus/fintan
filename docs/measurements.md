@@ -84,9 +84,9 @@ index already awake keeps its lease for `IndexesBounds::idle_ms` (60 s by defaul
 pays only the segment and the manifest. Whether to wake indexes concurrently, or to
 lengthen the default, waits for the server (ACTIVE, Decisions).
 
-## 2027-01-01, the wildcard check and the hit fetch, code-shaped, corvus-mars, seed 1
+## 2027-01-01, the wildcard check and the hit fetch, code-shaped, buildd, seed 1
 
-corvus-mars (4 Cortex-A76 cores, shared, nice 19), Release. Before is develop b784050's
+buildd (4 Cortex-A76 cores, shared, nice 19), Release. Before is develop b784050's
 library with the same tool; after is the fix on `feature/search-cost`. 400 files, 14.4 MB
 of content, one shard, one segment. Each figure is the median of five runs; no hits are
 asked for unless said. A leaf is a case-insensitive `*abc*` unless said, and "a leaf for
@@ -127,7 +127,7 @@ trigrams or skip data would narrow that (design 10, the audit's ceilings in ACTI
 The server's hit fetch is not in these figures: a search with `_source: false` and
 nothing else of the store now fetches nothing (`ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`).
 
-## 2027-01-01, the hit fetch over Dagda, corvus-mars
+## 2027-01-01, the hit fetch over Dagda, buildd
 
 Three in-process Dagda nodes (`MeasureDagda.DISABLED_HitFetch`), Release, one run. 171
 documents of about 36 KB (6.2 MB) written on a, then fetched on b as a search's hits are,
@@ -152,7 +152,7 @@ nodes and 0.42 ms on one, the fetch about 72% of it; writing the 30 KB answer, u
 The work count is `ServerDocumentStore.APageOfHitsIsOneListAndOneGet`
 and `ServerSearch.AnswersInElasticsearchsShape` (one fetch for the page).
 
-## 2027-01-01, ceiling 4, doc values from the index, corvus-mars
+## 2027-01-01, ceiling 4, doc values from the index, buildd
 
 The same run's last step (`MeasureDagda.DISABLED_HitFetch`), Release, best of 20. The 171
 documents' path and blob, as keywords, in one segment. Each reply is built by
@@ -174,7 +174,7 @@ less on three. The work count is `SegmentFields.GivesEachHitItsValuesReadForTheW
 (8 values read for a window of 3 from 5 among 50) and
 `ServerApi.DocValueFieldsAskNothingOfTheStore`.
 
-## 2027-01-01, the first search that meets a segment, corvus-mars
+## 2027-01-01, the first search that meets a segment, buildd
 
 `MeasureDagda.DISABLED_FirstSearch`, Release, one run, three in-process Dagda nodes. The
 index holds 400 code-shaped files (5.3 MB of content, about 13 KB each as the code-search
@@ -202,7 +202,7 @@ Opening the segment costs:
 A search that finds the segment held pays only the refresh, a register list and read.
 Measured only; nothing is changed.
 
-## 2027-01-01, `Segment::open` by stage, corvus-mars
+## 2027-01-01, `Segment::open` by stage, buildd
 
 `MeasureDagda.DISABLED_SegmentOpen`, Release, one run at each size. The segments are built
 from the code-shaped files of the first-search measurement, with path and blob as keywords
@@ -224,4 +224,3 @@ and content as a wildcard. Each stage is timed as it ends, through a `passed` fu
   time through a table, about 250 MB/s.
 - Opened alone, a segment costs 34 ms. That is less than the 55-75 ms inferred from the first
   search on three loaded nodes, so part of the remainder there was elsewhere.
-

@@ -34,10 +34,27 @@
   13 KB on average (largest 116 KB), so size is not it; its 4 ms was timed at the client over
   an ssh tunnel, with no `took`. Argus reruns on f213d27 printing `took`, with and without
   `_source`. LDC wants where the time goes, as measured, before any mend for it.
-- **In hand: ceiling 4** (`feature/hit-fields`, off develop f213d27): a hit's `fields` (and `docvalue_fields`) from the segment's stored
-  values for the kept window only (`Segment::find`, `stored_of`), carried on the shard wire,
-  so a host gets `blob` without the document store. The code-search host sends
-  `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads `fields.x[0]`.
+- **In hand: ceiling 4** (`feature/hit-fields`, off develop f213d27). The code-search host
+  sends `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads
+  `fields.x[0]`. Design, nothing written yet:
+  - `query::Request::fields` (names, in order) and `query::Hit::fields`
+    (`std::vector<std::vector<SortValue>>`, one list for each name asked, a keyword's
+    strings, a number's or time's values as doubles; none for a field the document lacks).
+  - Filled in `segment::share` after `order.first`, for the kept window only: each kept hit
+    found in its part (`Segment::find`, the part's deleted flags), its values from the
+    columns (`ordinals` and `term` for a keyword, `values`, `times`). A text or wildcard field
+    is refused, as Elasticsearch's `docvalue_fields` refuses one without doc values.
+  - The shard wire: add `fields` to `parts(query::Hit)` in server/shard_codec.cpp, and see
+    whether the codec has a version (a node on the old wire must fail plainly, not misread).
+  - server/search.cpp: take `fields` and `docvalue_fields` (strings; patterns and `format`
+    refused "not yet"), out of kBodyNotYet; reply `"fields": {"path": ["..."]}` for each hit,
+    dates as format_date strings, booleans as true or false, a field the hit lacks left out.
+    `fields` alone asks nothing of the store (the `fetched` test in `search_reply`).
+  - Gates: a work-count test (fields with `_source: false` fetches nothing, and the segment
+    reads values for the window only), the differential or reference where it applies, the
+    shard codec round trip, the measurement on the host's shape, the suite; then the sha to
+    Argus and LDC.
+
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)

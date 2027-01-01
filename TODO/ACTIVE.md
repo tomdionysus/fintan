@@ -2,26 +2,11 @@
 
 ## Resume here
 
-**2027-01-01, 14:45Z.** In one screen:
-- **Done:** 1. every object at `persisted` (75193cc); 2. docs/cluster.md on
-  `feature/cluster-4f` says so (8e3c2b6); 3. a segment the store does not return is asked
-  again, then rebuilt past `missing_ms` (12528ff); 3b below. All in COMPLETED. Leave
-  `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **Done: 3b, LDC's three points on 12528ff** (`feature/missing-backoff`, merged;
-  COMPLETED): the backoff (1 s doubling to 60 s), a missing source `Unavailable` so a
-  rebuild waits for it, and a running merge's missing input on the same rule. Tom told.
-- **Done: 4, the one-node-down case** (develop e846945), and LDC's two follow-ups (develop
-  8018c25: the forwarding window in design 9.4 and docs/cluster.md on 4f; a forwarded
-  write is whole or not made). COMPLETED.
-- **Done since:** the operator's note in docs/cluster.md (4f b30fbe9): a stopped node's last
-  writes may be unreadable until it returns, and lost if it never does. LDC withdrew its
-  "find it while n2 is down" step under Tom's ruling.
-- **Done: 6, ceiling 3, the batched `_source` fetch** (`feature/hit-fetch`): a page of hits
-  is one register `list_many` (one head read) and one object `get_many` (32 at once). 171
-  hits of 36 KB on b: 3.47 ms a hit one by one, 0.80 ms in pages of 10, 0.54 ms as one page
-  (docs/measurements.md). COMPLETED. Tell the code-search host the sha; LDC the sha and counts.
-- **Done: LDC's mend on 416ad65** (`feature/get-many-stop`): a page's reads stop at the first
-  failure (`store::at_once`, shared with `put_many`, which tries every put). COMPLETED.
+**2027-01-01, 17:10Z.** In one screen:
+- **Done today, all in COMPLETED:** every object at `persisted`; the missing-segment
+  retry and rebuild with LDC's points; the one-node-down case; ceiling 3, the batched
+  `_source` fetch (416ad65); LDC's mend, a page's reads stop at the first failure (f213d27,
+  accepted 509/509). Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
 - **A finding, in hand with the mend (Argus on 416ad65):** its single-node fintand still
   pays about 4 ms a hit with `_source: [path, blob]` (89 hits 465-516 ms, 153 ms without),
   size 1000, sorted by path. My measurement timed only the store calls, on three nodes.
@@ -54,6 +39,10 @@
     reads values for the window only), the differential or reference where it applies, the
     shard codec round trip, the measurement on the host's shape, the suite; then the sha to
     Argus and LDC.
+  - Written, uncommitted, not yet built: `Request::fields`, `Hit::fields`, `Work::fields_read`,
+    and `fill_fields` in segment/searcher.cpp (refuses a text or wildcard field before any
+    hit, then reads each kept hit's values from the part holding it live). Next: the wire,
+    the server's body and reply, the tests, one build.
 
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
@@ -62,8 +51,9 @@
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
   git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
   (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
-  hit, so it waits for the batched fetch (ceiling 3), then keyword values (4), and will
-  measure a larger tree then; tell it the sha. LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
+  hit; ceiling 3 is in (416ad65), so it waits for keyword values (4) and will measure a
+  larger tree then; tell it the sha. It owes `took` with and without `_source` on f213d27
+  (the 4 ms finding above). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
   MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
   a gate, and a commit finishes short when peers are slow).
 - **Lessons (the three concept mistakes, 2026-12-31 to 2027-01-01):** the design's
@@ -321,6 +311,16 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01, `put_many` runs without the stop that `get_many` has (LDC agreed). Reason:
+  each put is its own edit's answer, so one failing fails only its edit; the others must
+  still be tried.
+- 2027-01-01, ceiling 4 serves `fields` from the index's columns for the kept window, and
+  refuses a text or wildcard field. Reason: the keyword columns already hold `path` and
+  `blob`, so the hit needs no store read; Elasticsearch refuses `docvalue_fields` on a
+  field without doc values likewise.
+- 2027-01-01, the 4 ms a hit on the code-search host is placed by measurement before any
+  mend (LDC). Reason: that node is the real user, and the in-process whole reply is 0.42 ms
+  a hit, so a mend now would be a guess.
 - 2027-01-01, the one-node-down case moves n2's leases by short windows, not stepped clocks
   (Tom, asked). Reason: the node's steady clock also drives its heartbeats, and Dagda's
   fixture warns that a stepped clock makes live peers look dead; a take-over by the test

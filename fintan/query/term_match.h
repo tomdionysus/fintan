@@ -36,6 +36,31 @@ inline constexpr unsigned kMaxEdits = 2;
 // std::invalid_argument past kMaxPatternBytes.
 bool wildcard_matches(std::string_view pattern, std::string_view term, bool case_insensitive = false);
 
+// The same pattern read once, for matching many terms. A pattern of ASCII bytes and stars alone, which is what a search
+// for a run of text is, is matched on the term's bytes: its ends compared and the runs between found in order, with no
+// decoding. That is exact because the decoder never takes an ASCII byte into an ill-formed sequence. Any other pattern
+// is matched on code points.
+class WildcardPattern {
+ public:
+  // Throws std::invalid_argument past kMaxPatternBytes.
+  explicit WildcardPattern(std::string_view pattern, bool case_insensitive = false);
+
+  bool matches(std::string_view term) const;
+
+ private:
+  struct Unit {
+    char32_t code_point;
+    bool literal;
+  };
+
+  bool plain_matches(std::string_view term) const;
+
+  bool _fold;
+  bool _plain = true;
+  std::vector<std::string> _runs;  // plain: the literal runs the stars part, folded when folding; one run is no star
+  std::vector<Unit> _units;        // otherwise: the pattern as code points, each literal or wild, folded when folding
+};
+
 // A regular expression in a subset of Lucene's syntax, matched against the whole term: literals; `.`; classes `[...]`
 // with ranges and a leading `^` to negate; groups; `|`; `*`, `+`, `?`, `{n}`, `{n,}` and `{n,m}`; `\` takes the next
 // code point literally. Lucene's optional operators (`~ & @ < > #`) and quoted strings are refused rather than read as

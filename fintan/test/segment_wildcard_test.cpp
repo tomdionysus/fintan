@@ -88,6 +88,29 @@ TEST(SegmentWildcard, MatchesAWholeValueByItsTrigramsThenChecksIt) {
   EXPECT_EQ(ids(segment, {query::Exists{"content"}}), (Ids{"a", "b", "c", "d", "f"}));
 }
 
+// The cost, held without a clock: a leaf its trigrams prove reads no value, and any other reads only the documents its
+// trigrams admit. One three-byte run between stars, its letters in either case, is proven: the trigrams are folded.
+TEST(SegmentWildcard, ReadsNoValueWhenTheTrigramsProveTheMatch) {
+  const Segment segment = code_segment(code());
+  const auto checked = [&](query::Query query, const Ids& expected) {
+    query::Request request;
+    request.query = std::move(query);
+    request.size = 100;
+    fintan::segment::Work work;
+    Ids found;
+    for (const auto& hit : fintan::segment::search(segment, {}, request, &work).hits) found.insert(hit.id);
+    EXPECT_EQ(found, expected);
+    return work.documents_checked;
+  };
+  EXPECT_EQ(checked({query::Wildcard{"content", "*mai*", true}}, {"a", "d", "f"}), 0u);
+  EXPECT_EQ(checked({query::Wildcard{"content", "*"}}, {"a", "b", "c", "d", "f"}), 0u);
+  EXPECT_EQ(checked({query::Wildcard{"content", "*) {*"}}, {"a"}), 0u);  // no letter: either case is the same
+  // Case-sensitive letters are not proven (the folded trigram admits MAI too), nor is a longer run: the three its
+  // trigrams admit, of six, are read.
+  EXPECT_EQ(checked({query::Wildcard{"content", "*mai*"}}, {"a", "f"}), 3u);
+  EXPECT_EQ(checked({query::Wildcard{"content", "*main*", true}}, {"a", "d", "f"}), 3u);
+}
+
 TEST(SegmentWildcard, TakesCaseInsensitiveOnAKeywordFieldToo) {
   const Segment segment = code_segment(code());
   EXPECT_EQ(ids(segment, {query::Term{"path", "readme.MD", true}}), (Ids{"b"}));

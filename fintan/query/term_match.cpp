@@ -25,6 +25,34 @@ void check_pattern_length(std::string_view pattern) {
 
 char32_t fold_code_point(char32_t c) { return c >= U'A' && c <= U'Z' ? c - U'A' + U'a' : c; }
 
+char fold_byte(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+// Whether the bytes held are the run, whose letters are lower case, in either case.
+bool same_folded(std::string_view held, std::string_view run) {
+  return held.size() == run.size() && std::equal(held.begin(), held.end(), run.begin(), [](char h, char r) { return fold_byte(h) == r; });
+}
+
+// Where the run, whose letters are lower case, first stands in the bytes at or after `from`, in either case; npos when
+// nowhere. The search is for the run's first byte in each case, so most of the bytes are passed over unread.
+std::size_t find_folded(std::string_view bytes, std::string_view run, std::size_t from) {
+  if (run.size() > bytes.size()) return std::string_view::npos;
+  const std::size_t last = bytes.size() - run.size();
+  const char lower = run.front();
+  const bool letter = lower >= 'a' && lower <= 'z';
+  std::size_t a = bytes.find(lower, from);
+  std::size_t b = letter ? bytes.find(static_cast<char>(lower - 'a' + 'A'), from) : std::string_view::npos;
+  for (;;) {
+    const std::size_t at = std::min(a, b);
+    if (at > last) return std::string_view::npos;
+    if (same_folded(bytes.substr(at + 1, run.size() - 1), run.substr(1))) return at;
+    if (at == a) {
+      a = bytes.find(lower, at + 1);
+    } else {
+      b = bytes.find(static_cast<char>(lower - 'a' + 'A'), at + 1);
+    }
+  }
+}
+
 char32_t other_case(char32_t c) {
   if (c >= U'A' && c <= U'Z') return c - U'A' + U'a';
   if (c >= U'a' && c <= U'z') return c - U'a' + U'A';
@@ -146,35 +174,75 @@ Info alternate(Info x, Info y) {
 
 }  // namespace
 
-bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_bytes, bool case_insensitive) {
-  check_pattern_length(pattern_bytes);
-  // The pattern as code points, each marked literal or wild.
-  struct Unit {
-    char32_t code_point;
-    bool literal;
-  };
-  std::vector<Unit> pattern;
-  const std::u32string decoded = unicode::decode_utf8(pattern_bytes);
+bool wildcard_matches(std::string_view pattern, std::string_view term, bool case_insensitive) {
+  return WildcardPattern(pattern, case_insensitive).matches(term);
+}
+
+WildcardPattern::WildcardPattern(std::string_view pattern, bool case_insensitive) : _fold(case_insensitive) {
+  check_pattern_length(pattern);
+  _runs.emplace_back();
+  for (std::size_t i = 0; i < pattern.size() && _plain; ++i) {
+    char c = pattern[i];
+    if (c == '*') {
+      _runs.emplace_back();
+      continue;
+    }
+    if (c == '\\' && i + 1 < pattern.size()) {
+      c = pattern[++i];
+    } else if (c == '?') {
+      _plain = false;
+    }
+    if (static_cast<unsigned char>(c) >= 0x80) _plain = false;
+    _runs.back() += _fold ? fold_byte(c) : c;
+  }
+  if (_plain) return;
+  _runs.clear();
+  const std::u32string decoded = unicode::decode_utf8(pattern);
   for (std::size_t i = 0; i < decoded.size(); ++i) {
     if (decoded[i] == U'\\' && i + 1 < decoded.size()) {
-      pattern.push_back({decoded[++i], true});
+      _units.push_back({decoded[++i], true});
     } else {
-      pattern.push_back({decoded[i], decoded[i] != U'*' && decoded[i] != U'?'});
+      _units.push_back({decoded[i], decoded[i] != U'*' && decoded[i] != U'?'});
     }
   }
-  std::u32string term = unicode::decode_utf8(term_bytes);
-  if (case_insensitive) {
-    for (auto& unit : pattern) unit.code_point = fold_code_point(unit.code_point);
-    for (auto& c : term) c = fold_code_point(c);
+  if (_fold)
+    for (auto& unit : _units) unit.code_point = fold_code_point(unit.code_point);
+}
+
+bool WildcardPattern::plain_matches(std::string_view term) const {
+  const auto same = [&](std::string_view held, std::string_view run) { return _fold ? same_folded(held, run) : held == run; };
+  const std::string& first = _runs.front();
+  if (_runs.size() == 1) return term.size() == first.size() && same(term, first);
+  const std::string& last = _runs.back();
+  // The two ends are apart: `a*a` is not `a`.
+  if (term.size() < first.size() + last.size()) return false;
+  if (!same(term.substr(0, first.size()), first) || !same(term.substr(term.size() - last.size()), last)) return false;
+  // Each run between, at its leftmost place after the one before: what a star gives up early it can never need later.
+  const std::string_view middle = term.substr(first.size(), term.size() - first.size() - last.size());
+  std::size_t at = 0;
+  for (std::size_t r = 1; r + 1 < _runs.size(); ++r) {
+    const std::string& run = _runs[r];
+    if (run.empty()) continue;
+    const std::size_t found = _fold ? find_folded(middle, run, at) : middle.find(run, at);
+    if (found == std::string_view::npos) return false;
+    at = found + run.size();
   }
+  return true;
+}
+
+bool WildcardPattern::matches(std::string_view term_bytes) const {
+  if (_plain) return plain_matches(term_bytes);
+  std::u32string term = unicode::decode_utf8(term_bytes);
+  if (_fold)
+    for (auto& c : term) c = fold_code_point(c);
   // matched[j]: the pattern's first j units match the term's first i code points, row by row over i.
-  std::vector<char> matched(pattern.size() + 1, 0), next(pattern.size() + 1, 0);
+  std::vector<char> matched(_units.size() + 1, 0), next(_units.size() + 1, 0);
   matched[0] = 1;
-  for (std::size_t j = 0; j < pattern.size() && !pattern[j].literal && pattern[j].code_point == U'*'; ++j) matched[j + 1] = 1;
+  for (std::size_t j = 0; j < _units.size() && !_units[j].literal && _units[j].code_point == U'*'; ++j) matched[j + 1] = 1;
   for (const char32_t c : term) {
     std::fill(next.begin(), next.end(), 0);
-    for (std::size_t j = 0; j < pattern.size(); ++j) {
-      const Unit& unit = pattern[j];
+    for (std::size_t j = 0; j < _units.size(); ++j) {
+      const Unit& unit = _units[j];
       if (!unit.literal && unit.code_point == U'*') {
         next[j + 1] = static_cast<char>(next[j] || matched[j + 1] || matched[j]);
       } else if (matched[j] && (!unit.literal || unit.code_point == c)) {
@@ -183,7 +251,7 @@ bool wildcard_matches(std::string_view pattern_bytes, std::string_view term_byte
     }
     std::swap(matched, next);
   }
-  return matched[pattern.size()] != 0;
+  return matched[_units.size()] != 0;
 }
 
 // Parses a pattern to a tree, then builds the automaton from it back to front: each node is built given the state it

@@ -172,3 +172,24 @@ TEST(Trigram, TheReplacementCharacterIsNeverPlannedAsItself) {
                          .plan(),
                      broken));
 }
+
+// From the definition: the candidates are the matches only for stars alone, or stars around one run of three ASCII
+// bytes; and a run with a letter only when either case matches, since a trigram is folded.
+TEST(Trigram, ALeafOfThreeBytesBetweenStarsIsProvenByItsTrigram) {
+  using fintan::query::proven_by_trigrams;
+  EXPECT_TRUE(proven_by_trigrams("*", false));
+  EXPECT_TRUE(proven_by_trigrams("***", true));
+  EXPECT_FALSE(proven_by_trigrams("", true));  // the empty value alone
+  EXPECT_TRUE(proven_by_trigrams("*abc*", true));
+  EXPECT_FALSE(proven_by_trigrams("*abc*", false));  // the trigram holds ABC too
+  EXPECT_FALSE(proven_by_trigrams("*1;Z*", false));
+  EXPECT_TRUE(proven_by_trigrams("*(1;*", false));     // no letter, so no other case
+  EXPECT_TRUE(proven_by_trigrams("**a\\*b**", true));  // an escaped star is a byte of the run
+  EXPECT_FALSE(proven_by_trigrams("abc*", true));      // held at an end
+  EXPECT_FALSE(proven_by_trigrams("*abc", true));
+  EXPECT_FALSE(proven_by_trigrams("*ab*", true));    // under three bytes, every document is a candidate
+  EXPECT_FALSE(proven_by_trigrams("*abcd*", true));  // its two trigrams may stand apart
+  EXPECT_FALSE(proven_by_trigrams("*a?c*", true));
+  EXPECT_FALSE(proven_by_trigrams("*abc*def*", true));
+  EXPECT_FALSE(proven_by_trigrams("*\xe2\x82\xac*", true));  // not ASCII
+}

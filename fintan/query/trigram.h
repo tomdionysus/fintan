@@ -55,4 +55,9 @@ TrigramQuery plan_term(std::string_view value);
 TrigramQuery plan_prefix(std::string_view prefix);
 TrigramQuery plan_wildcard(std::string_view pattern);
 
+// Whether plan_wildcard's candidates for this pattern are exactly its matches, so that no value need be read: the
+// pattern is stars alone, or stars around one run of exactly three ASCII bytes with no `?`. A trigram is folded, so a
+// run holding a letter is proven only when the match takes either case.
+bool proven_by_trigrams(std::string_view pattern, bool case_insensitive);
+
 }  // namespace fintan::query

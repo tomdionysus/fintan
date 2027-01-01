@@ -2066,8 +2066,12 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
   for (const auto& [part, hit] : found.hits) {
     const auto& index = parts[part].index;
     const auto& highlights = parts[part].search.highlights;
-    const auto stored = fetch(index, hit.id);
-    if (!stored) continue;
+    // The store is asked only for what the reply shows of it: each fetch is a round trip to it.
+    std::optional<Stored> stored;
+    if (search.source.enabled || !highlights.empty() || search.version || search.seq_no_primary_term) {
+      stored = fetch(index, hit.id);
+      if (!stored) continue;
+    }
     json::object entry{{"_index", index}, {"_id", hit.id}};
     if (search.version) entry["_version"] = count_json(stored->version);
     if (search.seq_no_primary_term) {

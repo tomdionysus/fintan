@@ -69,6 +69,8 @@ project:
       HTTP or TLS, authentication by plugin, writes forwarded to an index's owner, searches
       over several indexes, a large index's search spread over the nodes, cluster health and
       _cat. Not yet: a run of the official clients against it.
+      Cost is gated as answers are (design 7): a count of a search's work asserted in tests,
+      and each host's shape measured beside a plain scan (docs/measurements.md).
       The design and the plan are in TODO/.
     environment:
       - Debian 13 on arm64 and amd64.

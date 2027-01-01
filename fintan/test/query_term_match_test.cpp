@@ -32,6 +32,27 @@ TEST(TermMatch, AWildcardStarIsAnyRunAndAQuestionMarkOneCodePoint) {
   EXPECT_FALSE(wildcard_matches("*a*b*a*", "xxaxxbxx"));
 }
 
+// The edges of a pattern of plain bytes and stars: its ends are anchored and do not overlap, its runs are found in
+// order, and bytes that are not UTF-8 in the value stand between them like any other.
+TEST(TermMatch, AWildcardOfPlainRunsIsAnchoredAtItsEnds) {
+  using fintan::query::wildcard_matches;
+  EXPECT_FALSE(wildcard_matches("a*a", "a"));
+  EXPECT_TRUE(wildcard_matches("a*a", "aa"));
+  EXPECT_TRUE(wildcard_matches("ab*", "abx"));
+  EXPECT_FALSE(wildcard_matches("ab*", "xab"));
+  EXPECT_TRUE(wildcard_matches("*ab", "xab"));
+  EXPECT_FALSE(wildcard_matches("*ab", "abx"));
+  EXPECT_TRUE(wildcard_matches("a*b*c", "a-b-b-c"));
+  EXPECT_FALSE(wildcard_matches("a*bc*b", "a-bc"));
+  EXPECT_TRUE(wildcard_matches("a*c",
+                               "a\xff\xfe"
+                               "c"));
+  EXPECT_TRUE(wildcard_matches("*MAIN*", "bytes \xff then main", true));
+  EXPECT_FALSE(wildcard_matches("*MAIN*", "bytes \xff then main"));
+  EXPECT_TRUE(wildcard_matches("**", ""));
+  EXPECT_FALSE(wildcard_matches("*a**b*", "b a"));
+}
+
 TEST(TermMatch, AWildcardEscapeIsLiteral) {
   EXPECT_TRUE(wildcard_matches("a\\*", "a*"));
   EXPECT_FALSE(wildcard_matches("a\\*", "ab"));

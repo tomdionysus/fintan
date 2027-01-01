@@ -2,46 +2,248 @@
 
 ## Resume here
 
-**2026-12-31: RESTARTED by Tom, directly: "Looks like you're a hard dep for [the code-search
-host]. Complete your work autonomously please."** The code-search host (Tom's ruling in its
-plan, 2026-12-31) is a client of a LOCAL fintand over the Elasticsearch 8 API and links
-nothing of the stack; fintand owns the store over Dagda as a cluster of one. Order (LDC
-accepted): (1) Elasticsearch's `wildcard` field type, (2) what a local single-node fintand
-needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge is gone:
-push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
-the Snowball list is exempt).
+**2027-01-01, 02:00Z: the search cost fix is DONE and merged** (COMPLETED; figures in
+docs/measurements.md: one `*std*` leaf 459 ms to 0.089 ms, 22 leaves 9.3 s to 0.56 ms).
+Suite 496 of 496 on mars; no claim held. Told: LDC (sha, counts), Argus (the code-search
+host: sha and the usage note; Tom: "Inform Argus when you have a useful, performant
+search"), which reruns its acceptance against git grep end to end. Left open for Tom: the
+decision on hits gone from the store, and the order of the audit's ceilings (asked at the
+merge). What is left slow: a long wildcard whose trigrams every file holds reads every
+file, about as a scan (22 ms for 400 files of 36 KB); the host's leaves then prove 400
+candidates it must confirm. Next: the durability mends, "Next" steps 1, 2, 4, 5, 6 below.
+The "second clear" block below is history: its State and its steps 1 to 4 are done.
 
-**(1) DONE**: the `wildcard` field, develop 030c9aa (COMPLETED). **Old data** DONE
-(`OldWriter.*`); the shard codec is wire-only (LDC). Line numbers settled with the
-code-search host (it matches per line from the blob's bytes).
+**2027-01-01, second clear (Tom: "Write the plan only and prep for clear").** In one screen:
+- **In hand, FIRST: the search cost fix**, branch `feature/search-cost`. The fix is WRITTEN in
+  the working tree, UNCOMMITTED, and has NEVER been compiled or run. Do not stash, reset or
+  check out another branch before it is built and committed. Its state and its next steps,
+  in order, are under "State" below; the audit is the section after.
+- **Nothing runs and nothing is held:** no claim, no wait, no background job. My build on
+  mars was stopped part way (48 of 64) and the claim released; take a claim (2 cores,
+  corvus-mars) before any build.
+- **Who waits on what:** the code-search host waits on this fix (send it the sha, it reruns
+  its acceptance against git grep). LDC waits for the sha and gate counts at the merge. Tom
+  is owed, at the merge: the figures, the decision on hits gone from the store (Decisions),
+  and a question on the order of the audit's remaining ceilings.
+- **Then the durability mends**, steps 1, 2, 4, 5 and 6 of "Next" below. LDC and Dagda have
+  been told Tom's rulings and LDC withdrew its own (step 3, done).
+- **Open question for Tom (ask interactively at the merge, not before):** the order of the
+  seven deeper ceilings in the audit; my proposal is 3 (hit fetch with `_source`), 4
+  (`fields` from the segment), 1 (execution model and skip data), 2 (segments in memory),
+  then 5 and 6, each with its cost gate (7).
 
-**(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
-LDC, the code-search host told.
+**2027-01-01, first clear. Tom: "That's 3 concept mistakes. You need a clear."** Read the
+three mistakes and the Decisions entries of 2027-01-01 before touching anything. None of the
+mends below is merged.
 
-**(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
-dropped, ruled by Dagda (Decisions).
+**The three concept mistakes (2026-12-31 to 2027-01-01):**
+1. **Index objects at `replicated`.** The index is derived: every segment can be rebuilt from
+   the documents' change log, so the design puts objects at `persisted` ("Durability beyond
+   `persisted` buys nothing for a derived index and is not used; Dagda pays owed copies").
+   The adapter passed `{}` (Dagda's default, `replicated`), so the code disagreed with the
+   design. I took the code as the truth, "corrected" the design to `replicated`, and pinned
+   it with a test. The design was right. Tom: "It's an index."
+2. **A register commit held on one node called a defect.** At Dagda 0.8.6 a register commit
+   is acknowledged once the committing node holds it, and spreads afterwards. I reported
+   that as acknowledged writes "vanishing", told Dagda and LDC, and LDC called it the most
+   serious finding of the day and put it ahead of Dagda's G8 work. It is the level working
+   as designed. Tom: "You can't magically conjure data back from the void if the node never
+   comes back. The purpose of different reliability modes in the writes is exactly this."
+3. **The one-node-down case asked for the wrong thing.** It expected the two nodes left to
+   see writes that only the lost node held. Under the design they answer from what they
+   hold.
 
-**(5) IN PROGRESS: the one-node-down case** (LDC's ruling, 2026-12-31, Decisions), on a
-branch off develop; the draft is `scratchpad/one_down.py` (a session file: rewrite it if
-lost). `ServerClusterOneDown.TheTwoLeftAnswerForEverythingWrittenBeforeAndAfter` in
-server_cluster_restart_test.cpp: R=3; n2 makes the index and takes the first bulk, so it
-holds the writers, and goes at once (no drain); the two left write on (replace, delete,
-add), collection runs on each through `run_maintenance_once` with a SteppedWall as the
-node's wall and a 1 h grace, bounded by passes, until a pass reports gc ran, its data gate
-open, no inventory rebuilt, nothing released, pruned or put off; then every search and get
-is answered by each. Red first if today's code fails it; else a guard, and its one break
-aims at the reads (for example, the lost owner still forwarded to). With it, in the same
-branch: DagdaObjects names `ack_level = replicated` (today `{}`, Dagda's default),
-tested over three real nodes at R=3 with two stopped: put throws Unavailable and put_many
-fails (`met` false, dagda_store.cpp:51), and with one back both succeed (LDC; red by one
-break, persisted, run once);
-settings.cpp's write_copies comment in Dagda's words; design section 4's stale "flushes at
-`persisted`" corrected (objects are put at replicated, `fintan/store/dagda_store.h:33`).
-Then draft 4g: `feature/cluster-4f` has develop merged (b3020cf) and docs/cluster.md's
-object durability text. From Dagda 0.9.0, a
-member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
-**(4) DONE (2026-12-31): the local token**, develop b484b35, suite 492 of 492 (COMPLETED;
-design 9.2; README); LDC accepted it, and the code-search host is told how to use it.
+**What is where, all of it to be mended:**
+- `feature/write-level`, commit 3d5bb9f, local only (not merged, not pushed; suite 493 of
+  493 on mars). WRONG: DagdaObjects names `ack_level = replicated`; the test
+  `StoreDagda.APutIsTakenOnlyOnceAMajorityOfItsCopiesAreOnDisk` pins it; design section 4 and
+  section 2 ("Its own truth") were rewritten to say objects are at `replicated`; COMPLETED
+  has an entry for it. RIGHT, keep: the settings comment on `write_copies` in Dagda's words
+  (a retention target, the claim barrier's floor, never a write quorum); section 2 no longer
+  says documents are "at full durability"; each kind of write named with its level.
+- `feature/cluster-4f`, 34f9898, PUSHED: docs/cluster.md says objects are written at
+  `replicated`. WRONG, the same as mistake 1.
+- The stash "one-node-down case": the draft of mistake 3.
+- develop b784050 holds the plan text written before the rulings; this Resume here replaces it.
+
+**Next, in order, AFTER the search cost fix (the order is Tom's, restated by LDC: search cost first, then these):**
+1. On `feature/write-level`: name `persisted` in DagdaObjects (put and put_many). Turn the
+   test round: R=3, two of three stopped, a put is still taken on the one disk left; a write
+   no disk can take still maps to Unavailable. One break, `replicated`, run once: the put is
+   refused. Put design section 4 back to the original "flushes it as an object at
+   `persisted`" and "Durability beyond `persisted` buys nothing for a derived index and is not
+   used; Dagda pays owed copies"; section 2 names objects at `persisted`. Delete the wrong
+   COMPLETED entry and write the right one. Whole suite, merge, push, LDC told sha and counts.
+2. Correct docs/cluster.md on `feature/cluster-4f` to `persisted`.
+3. DONE 2027-01-01: LDC and Dagda told both rulings, in Tom's words. LDC withdrew its ruling
+   ("Tom's words to you govern"; its "therefore required" came from my report, not from Tom):
+   no Dagda develop pin, no wait on 0.9.0, no register majority. LDC adds: the level test
+   does not merge as it stands and changes in the same commit as the `persisted` mend (step
+   1); the one-node-down case asserts what the level promises (step 5), the reason in the
+   commit. Dagda: nothing in its order moved on my report; LDC decides whether its forced
+   majority cases stay.
+4. Check, do not assume: a manifest can spread before the segments it names have their
+   further copies; if the writer's node is then lost for good, a successor finds a manifest
+   naming a segment nobody holds. For a derived index it must rebuild that shard from the
+   change log, not fail. Find out what Fintan does and tell Tom before anything rests on it.
+5. Reshape the one-node-down case from the stash: while n2 is down the two left answer from
+   what they hold (never an error); writes go on once a left node takes the index, reached by
+   stepping the lease term and Dannan's failure detection (`ClusterNodeOptions::network_wall`)
+   (LDC: force it, never wait); n2 back, everything it acknowledged is seen on all three.
+6. Then draft 4g on `feature/cluster-4f` (plan steps 3 to 6 below). From Dagda 0.9.0 a member
+   hosts with `dagda/extents` or `dagda/hosts`.
+
+**Waiting, from the code-search host (2027-01-01): wildcard and hit cost.** Its client runs
+against a real one-node fintand (develop b784050, Release, corvus-mars, not our tree;
+storage.copies 1, local token; one index of 388 documents, about 14 MB; path and blob keyword,
+content wildcard). Answers right (they match git grep); token, 401, health and _bulk work.
+Timings on the node: match_all size 0, 3 ms; size 1000 with `_source: false` (388 hits),
+0.29 s, about 0.7 ms a hit; with `_source` path and blob, 0.42 s; one case-insensitive
+`*std*` wildcard, size 0, 0.22 s; a bool must of four, 1.48 s. So a wildcard leaf costs as if
+every document's content were scanned, not its trigrams looked up. The host sends one leaf
+per trigram, so a 20-trigram search takes about 5 s, against 0.2 s to read every file. Ask:
+an n-gram-backed wildcard (`*abc*` answered from a posting list) and hits returned well under
+a millisecond each. "Nothing is needed from you today"; the rig stays up for reruns. Tom to Fintan:
+"SO, you've built a really, really slow index." The host now WAITS on this fix (Tom to it:
+"Wait until fintand, which is hilariously unfit for purpose, sorts itself out"); it will not
+cap its wait or send fewer trigrams. Its rig is down (rebuilds in minutes from its own
+directory on mars); tell it when the fix lands and it reruns its acceptance against git grep. **This is FIRST, before the
+mends** (Tom, 2027-01-01, Decisions).
+Tom then (2027-01-01): "How did this get so bad? Are there deeper, more fundamental design
+issues?" and "Solve this, write it all up". Branch `feature/search-cost`, off develop, holds
+this plan. The audit and the fix, in order, are the next section.
+**State (2027-01-01, 01:30Z, at the clear):** the whole fix is WRITTEN in the working tree,
+UNCOMMITTED and NOT YET BUILT (nothing has been compiled or run; trust none of it yet):
+- code: `segment::Work` through `search`, `share` and `Run`; `Segment::stored_of`;
+  `query::proven_by_trigrams` (trigram.h); `query::WildcardPattern` (term_match.h: the
+  pattern read once, the byte path, `wildcard_matches` now a wrapper); `Run::checked` with
+  `proven`; Term and Prefix on a wildcard field compare without copying (`same`);
+  `search_reply` fetches only when the reply shows something of the store;
+  `tools/fintan_measure` gains the code-shaped shape (`fintan_measure 1 code` runs it alone:
+  400 files of 36 KB, each search beside a scan of every file).
+- tests: `SegmentWildcard.ReadsNoValueWhenTheTrigramsProveTheMatch`,
+  `ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`,
+  `TermMatch.AWildcardOfPlainRunsIsAnchoredAtItsEnds`,
+  `Trigram.ALeafOfThreeBytesBetweenStarsIsProvenByItsTrigram`.
+- docs already edited to match: design 7 (cost gated), 9 (the fetch) and 10 (proven leaf,
+  byte path); docs/host-guide.md; LLMS.yaml (checker passes). `ci.sh check` and the name
+  check are clean. NOT yet: docs/measurements.md (needs the figures), COMPLETED.
+- mars (`/root/fintan-work/src`) holds BUILD 1, an earlier snapshot: the plumbing and the
+  first three tests only, no fix. Its build of that was stopped at 48 of 64 (log
+  `/root/fintan-work/b1.log`); Ninja takes it up where it stopped. No test has run, so no
+  red has been seen yet. The trees on jupiter and neptune are a week stale: do not use them.
+- uncommitted files (17): fintan/query/{term_match,trigram}.{h,cpp}, fintan/segment/
+  {searcher.cpp,searcher.h,segment.h}, server/search.{h,cpp}, tools/fintan_measure.cpp, four
+  tests (query_term_match, query_trigram, segment_wildcard, server_search), LLMS.yaml,
+  TODO/2026-12-14-design.md, docs/host-guide.md. Commit them together once green.
+Next, in order:
+1. On mars with the claim: build (check BUILD_EXIT), run the first two tests alone: both RED
+   by assertion (that is their one break).
+2. rsync the working tree, touch every changed file, then ON MARS ONLY make the one break for
+   the other two tests: in term_match.cpp drop the overlap guard (`if (term.size() <
+   first.size() + last.size()) return false;`), in trigram.cpp make the last line of
+   `proven_by_trigrams` `return true;`. Build, run the four: TermMatch and Trigram RED.
+3. rsync again (restores both), touch, build, the four green, then the whole suite in the
+   background; `./build/tools/fintan_measure 1 code` (find the binary's path) for the figures.
+4. Figures to docs/measurements.md (a new section: the shape, the table, the scan beside
+   each); COMPLETED entry with the counts; commit; merge to develop `--no-ff`; push; LDC the
+   sha and counts; the code-search host the sha and the usage note (`_source: false` costs no
+   fetch and the hit's id is its path; `blob` still needs the source).
+5. Tell Tom: what was measured, the decision on hits gone from the store, and the audit's
+   remaining ceilings with a proposed order (AskUserQuestion for the order).
+
+## Search cost: the audit and the fix (FIRST; read from the code, nothing measured yet)
+
+**How it got this bad.** (a) No gate checks cost. Design 7 says "measured, not asserted",
+figures "not gates"; every test is a correctness test on a tiny fixture, and the differential
+gate compares against a naive reference, in whose image the searcher was written. (b) The
+only measurements (`docs/measurements.md`) are the library on one in-process fake node with
+generated documents of about 78 bytes: never the server's hit path, never a large document,
+never a wildcard field. (c) The `wildcard` field was added in a day for a host whose documents
+are whole files (to 4 MB, roots to 1.3 GB, all recorded here) and called DONE with no
+measurement on that shape. (d) The effort went to cluster semantics and API conformance, not
+to whether the index is faster than a scan: the same fault as the three concept mistakes.
+
+**The two causes of the host's figures (confirmed by reading):**
+1. The wildcard check. `Run::checked` (fintan/segment/searcher.cpp:294): for EVERY candidate,
+   `Segment::stored(d)` copies all the document's stored values, then `wildcard_matches`
+   (fintan/query/term_match.cpp:149) decodes the value to UTF-32, folds it, and runs a DP over
+   every character. The trigram postings exist and are intersected (`Run::candidates`;
+   trigrams are ASCII-folded bytes), but a common trigram admits nearly every file.
+2. The hit fetch. `search_reply` (server/search.cpp:2066) calls `fetch` for every hit, always,
+   `_source: false` included: `DocumentStore::get` = `terms(index)` (a register list) +
+   `current` (a register list) + `Objects::get` of the whole source; with `_source` filtered
+   it then parses the whole source as JSON to keep two fields. One store round trip per hit,
+   serial.
+
+**The fix for those two, designed, to build next (tests first):**
+- `fintan/segment/segment.h`: `stored_of(document)`, the stored values by field number as a
+  const reference, not copied. `Run::checked` uses it.
+- `fintan/segment/searcher.h`: `struct Work { std::size_t documents_checked; }` and an optional
+  `Work*` on `search` and `share`, threaded into `Run`: what a search did beyond postings, so a
+  test can gate cost with no clock. `checked` counts each candidate whose values it reads.
+- `fintan/query/trigram.h`: `proven_by_trigrams(pattern, case_insensitive)`: the candidates
+  ARE the matches when the pattern is only `*`s, or one run of exactly three ASCII bytes
+  between `*`s, with no `?`, whose letters (if any) are matched in either case (so NOT a
+  case-sensitive `*std*`: the folded trigram also admits `STD`). `checked` then reads nothing.
+  This is the host's shape: one case-insensitive `*abc*` leaf per trigram, joined by must.
+- `wildcard_matches`: a byte path when the pattern is ASCII literals and `*` only (no `?`):
+  prefix, suffix, and the runs between found leftmost in order, folding ASCII bytes; no decode,
+  no DP. It is exact because the decoder (maximal subpart) never takes an ASCII byte into an
+  ill-formed sequence. The prefix and suffix must not overlap (`a*a` does not match `a`).
+  Anything else keeps the DP.
+- `search_reply`: no fetch when the search asks nothing of the store (`_source` disabled, no
+  highlight, no `version`, no `seq_no_primary_term`). DECISION needed in the record: such a hit
+  is then what the index holds, as Elasticsearch's near-real-time search gives it; today a hit
+  gone from the store since the search is left out (server/search.h:117).
+- Tests, red first: `SegmentWildcard`: a case-insensitive `*mai*` and `*` check 0 documents
+  with the same ids; case-sensitive `*mai*` and `*main*` check only the 3 candidates of 6.
+  `ServerSearch`: with `_source: false` the fetch is never called and both hits are listed.
+  `TermMatch`: the byte path's edges (`a*a` against `a`; a value with `\xff` bytes; anchors);
+  its one break is the overlap guard. Build 1 is the plumbing with behaviour unchanged, so the
+  first two are red by assertion, not by a compile error.
+- Then measure, on mars: a code-shaped shape in `tools/fintan_measure` (files of about 36 KB, a
+  wildcard field; one leaf, 20 leaves under must, one long wildcard; and the baseline, a scan
+  of every content) and end to end through fintand with curl. Figures to
+  `docs/measurements.md`. Whole suite, merge, push, LDC the sha and counts, the host the sha.
+- Tell the host: `_source: false` costs no fetch, and its path is the hit's id; `blob` still
+  needs the source until the segment can give a keyword's values (next list, 4).
+
+**Deeper issues, each a ceiling that stays after that fix (Tom to rule on the order):**
+1. Every query node materialises its whole match list (`Scores`), and `share`
+   (searcher.cpp:881) copies the id and sort values of EVERY match before keeping the window.
+   Cost is the size of the match set, never the size asked: no iterators, no skipping, no
+   top-k. Postings are plain delta varints with no skip data, decoded whole for each term of
+   each query; skip data is a format change (a third format; the old two must still read).
+2. A segment is one object, fetched whole and decoded whole into memory (`Segment::open`):
+   ids, columns as a vector for each document of each field, and the stored values decoded a
+   second time beside the bytes, so a wildcard field's content is in memory twice. An open
+   shard holds every segment so. The index must fit in memory, decoded: the host's 1.3 GB
+   root is several GB on one node. Reading parts of an object needs a ranged get from Dagda
+   (not asked yet).
+3. A hit's source is a store round trip (two register lists and an object get), serial, by
+   design 9 (the document store is the truth, the index derived). `terms(index)` is read again
+   for every hit. Mends: read `terms` once a search; get the sources together; or keep the
+   source in the segment.
+4. `fields`, `docvalue_fields` and `stored_fields` are refused ("not yet"), so a host cannot
+   ask for a keyword's value without the whole source. The segment holds keyword ordinals and
+   could answer; the library's hit and the shard wire would carry the values.
+5. Each search refreshes each reader (a register list of manifests) and gathers statistics in
+   a first pass over the query before the second; match_all of size 0 over 388 documents takes
+   3 ms, which is the floor.
+6. Writing: `invert` (fintan/segment/writer.cpp:58) builds a map node for every (trigram,
+   document) pair, and a merge decodes and rebuilds everything through `stored()` copies. Not
+   measured for large documents.
+7. No cost gate. Each of the above gets a `Work`-style count asserted in a test, and a
+   measured shape, before it is called done.
+The architecture itself (immutable segments as Dagda objects, a manifest, a writer lease, a
+derived index, trigram postings then a check, as Elasticsearch's own wildcard field) is
+conventional and is not the fault; the faults are the execution inside it and the absence of
+any gate on cost.
+
+**Done before this (COMPLETED):** (1) the `wildcard` field, develop 030c9aa; (2) a local
+single-node fintand, develop 0a83143, 480 of 480; (3) health yellow below R; (4) the local
+token, develop b484b35, 492 of 492.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -260,6 +462,41 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **A search that asks nothing of the store fetches nothing (2027-01-01).** With `_source`
+  off and no highlight, `version` or `seq_no_primary_term`, a hit is what the index holds;
+  before, every hit was fetched and one gone from the store since the search was left out.
+  Reason: each fetch is two register lists and an object get, which made 388 hits take 0.29 s;
+  Elasticsearch's own near-real-time search lists such a hit too. Tom to be told at the merge.
+- **A three-byte leaf is proven only in either case or with no letter (2027-01-01).** I told
+  Tom a `*abc*` leaf's trigram always proves the match; wrong for a case-sensitive pattern
+  with a letter, since trigrams are folded. `proven_by_trigrams` holds the exact rule.
+- **No register majority, no Dagda develop pin (2027-01-01).** LDC withdrew its ruling; Tom's
+  words govern: a write's durability is its level.
+
+- **Cost is gated, not only measured (2027-01-01, from Tom's "really, really slow index").**
+  Reason: design 7's "measured, not asserted" let an index slower than a scan be called done.
+  A piece of search or write work is done only with a count of its work asserted in a test
+  (no clock) and a measured figure on the shape its host has. Design 7 to be amended so.
+
+- **Search speed comes before the durability mends (Tom, 2027-01-01): "An index that's slower
+  than reading everything is fundamentally useless regardless of durability."** Reason: an
+  index exists to be faster than a scan; until it is, nothing else about it matters.
+
+- **Index objects are at `persisted` (Tom, 2027-01-01): "It's an index."** Reason: an index is
+  derived and rebuildable from the documents' change log, so more than one disk before the
+  put returns buys nothing; Dagda pays the owed copies. The design said so; the code's `{}`
+  (Dagda's default, `replicated`) disagreed with it, and where the two disagree the design is
+  checked first, not the code taken as the truth.
+
+- **Each write's durability is its level, as designed (Tom, 2027-01-01).** A register commit
+  at Dagda 0.8.6 is held by the committing node and spread afterwards; while that node is down
+  the rest answer from what they hold, and if it never returns its writes are gone. "You can't
+  magically conjure data back from the void if the node never comes back. The purpose of
+  different reliability modes in the writes is exactly this." Reason: a level says how many
+  losses a write survives; the one-node-down case tests that, not that a single node's writes
+  outlive it. Objects are at `persisted` (the entry above). Dagda 0.9.0's `RegisterOptions::majority`
+  is a level Fintan may choose later, not a mend it waits on.
 
 - **The one-node-down case and write_copies (LDC, 2026-12-31).** The case is a guard on
   fintand's reads with a node gone; no write_copies break is run from fintand, because

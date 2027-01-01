@@ -114,7 +114,9 @@ struct Found {
   std::vector<AggregationShape> shapes;                // one for each
 };
 
-// A hit's stored document; none when it has gone since the search, and the hit is then left out.
+// A hit's stored document; none when it has gone since the search, and the hit is then left out. A search that asks
+// nothing of the store (no source, no highlight, no version, no sequence number) fetches nothing: its hits are what the
+// index holds, as a near-real-time search gives them.
 using Fetch = std::function<std::optional<Stored>(std::string_view index, std::string_view id)>;
 
 struct ReplyOptions {

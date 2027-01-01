@@ -439,6 +439,24 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
   EXPECT_EQ(typed.at("hits").at("total"), json::value(3));
 }
 
+// A search that asks nothing of the store costs it nothing: no hit is fetched, and each is what the index holds.
+TEST(ServerSearch, FetchesNoHitThatAsksNothingOfTheStore) {
+  const auto search = parse_search(parsed(R"({"_source": false})"), mapping());
+  query::Results results;
+  results.total = 2;
+  results.hits = {query::Hit{.id = "a", .score = 2, .sort = {2.0}}, query::Hit{.id = "b", .score = 1, .sort = {1.0}}};  // a score order's value is the score
+  std::size_t fetched = 0;
+  const auto fetch = [&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
+    ++fetched;
+    return std::nullopt;
+  };
+  const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = search, .results = results}};
+  const auto reply = fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 10), fetch, {}, {});
+  EXPECT_EQ(fetched, 0u);
+  EXPECT_EQ(json::value(reply.at("hits").as_object().at("hits")),
+            parsed(R"([{"_index": "idx", "_id": "a", "_score": 2.0}, {"_index": "idx", "_id": "b", "_score": 1.0}])"));
+}
+
 TEST(ServerSearch, FiltersTheSourceByDottedPatterns) {
   const auto source = parsed(R"({"a": 1, "ab": 2, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}, "b": [1, 2]})").as_object();
   const auto filtered = [&](std::string_view body) { return json::value(fintan::server::filter_source(source, parse_search(parsed(body), mapping()).source)); };

@@ -5,84 +5,47 @@
 **2027-01-01, 18:40Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
   measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
-  slicing-by-8 (1006 MB/s against 224 on buildd; 518/518, 6 disabled, log
-  buildd:/root/fintan-work/gate-crc-slicing.log; LDC accepted 34ebaa7). cef190a mends three
-  lines of private names (documents only).
-- **In hand: release 0.1.0 (Tom).** In LDC's order:
-  1. The gate `tools/ci.sh release` on buildd at 9bca01a, in /root/fintan-release, log
-     `gate-0.1.0-release.log` there. Show LDC that 9bca01a..main touches no built or packaged
-     file (so far cef190a: CONTRIBUTING, ACTIVE, measurements).
-  2. Debian packaging, new: `debian/` modelled on Dagda's (`libfintan0.1.0`, `libfintan-dev`,
-     `fintand`, and the Lugh plugin if it is packaged). The debs for amd64 and arm64 are
-     staged in `tomcully-apt/incoming/fintan/0.1.0/` with checksums. Signing and upload are
-     Tom's.
-  3. `main` made from develop and pushed; tag `0.1.0` (annotated) only once main's CI, ASan
-     and TSan included, is green (LDC's ruling).
-  4. Send LDC the tag's commit, the gate's total and the CI run's number. LDC tells Argus.
-  - The forge (git.tomcully.com) refused TLS at 18:15Z; push develop there again.
-- **Next: amend the format 3 design (`TODO/2027-01-01-format-3.md`) with LDC's rulings A1-A10
-  and B11-B12, as one commit, and send LDC its id with what changed.** The shape is accepted.
-  - A1: sparse columns and norms: an encoding byte, all, dense or sparse.
-  - A2: u64 or a base per block past 4 GiB; give every width's limit; a merge stops growing a
-    segment, never wraps.
-  - A3: skip data enough for ceiling 1's top-k (block score bounds); then what ceilings 5 and
-    6 and range need of the segment, or "nothing". Fixed-width entries; a decoded block
-    checked against its entry.
-  - A4: format 3's size against format 2's on the two roots, before code; measured after.
-  - A5: little-endian; no aligned reads needed.
-  - A6: a page failing its checksum: drop and fetch once more, then rebuild as a lost
-    segment. Marks belong to the bytes held, are safe across searches, and are checked again
-    after a fetch.
-  - A7: 64 KiB pages, yes, with the size read from the footer within bounds. The open and
-    first-touch checks, yes.
-  - A8: memory (a) now, (c) with ranged reads. The host decides on (b) from the figures after
-    step 4.
-  - A9 (LDC's ruling, which it tells Tom): old indexes rebuilt automatically, one at a time
-    per cluster, yielding to writes. The old shard serves until the commit, and the same live
-    ids at the same cursor are shown before the switch. Survives a restart and a node
-    leaving. It includes date_nanos held in ms.
-  - A10: the codec speaks 3 and reads 3 and 4 until the gate is on, tested with an old node in
-    both directions. A new cluster starts with the gate on; an upgraded one has the operator
-    turn it on, which asks the members and refuses naming the too-old or silent ones. One
-    way.
-  - B11: refusals (300 in a byte) at the API only. A replayed document indexes as it was
-    accepted, with a red test: a lost segment rebuilt whole. Say what ignore_malformed and
-    coerce: false do.
-  - B12: float and half_float rounded at read for old segments too, red first with an old
-    segment.
-  - LDC: add a fixture, a store written by the tagged 0.1.0, opened, searched and rebuilt
-    by format 3, with the long past 2^53 exact after the rebuild from the stored source.
-  - A4's counts: `report_sizes` added (uncommitted) to `measure_open` in the worktree
-    scratchpad/measure on `measure/segment-open`; run it, then extrapolate to the two roots.
-  - ES 8.17.0, read from its source (NumberFieldMapper, DateFieldMapper,
-    UnsignedLongFieldMapper, DocValueFormat, FieldSortBuilder, SearchPhaseController,
-    AbstractXContentParser, SearchAfterBuilder):
-    - index: out of range "Value [X] is out of range for a byte|short|an integer|a long"
-      (no period); coerce false "Value [X] has a decimal part"; coerce true truncates toward
-      zero; a string past 2^53 is exact; ignore_malformed indexes the document without the
-      field and adds it to `_ignored`.
-    - `term` with a fraction or out of range: matches nothing, no error. `terms`: fractions
-      dropped, out of range an error.
-    - `range` on a whole field: lower bound ceil, upper floor; an exclusive bound moves by
-      one; gt MAX or lt MIN matches nothing; a bound out of range is an error.
-    - float: held and queried at float precision; doc value shown widened
-      (1.100000023841858). half_float likewise, out of range matches nothing.
-    - unsigned_long: 0 to 2^64-1; above 2^63 shown as an integer; a sort across
-      unsigned_long and another type is refused.
-    - Across indexes, a long against a double sort: refused, "Can't sort on field [X]; the
-      field has incompatible sort types", unless `numeric_type` is given. We widen today:
-      the design must match.
-    - date_nanos: sort value a nanosecond long. `search_after` on a long: exact; a fraction
-      truncated.
-  - The rows marked "ES to confirm" are confirmed from the source or docs of one named 8.x
-    version, written in the design. Behaviour only, no code copied.
+  slicing-by-8. cef190a mends three lines of private names (documents only).
+- **In hand: release 0.1.0 (Tom; LDC's order, ruled 18:35Z).** Hosted CI cannot run: the
+  repository's CI and CodeQL workflows are disabled and GitHub refuses jobs on the account's
+  billing (run 49345763892, 2026-12-14). Tom chose cluster gates and arm64 debs now; LDC
+  accepted it and withdrew "main's CI green". Leave both workflows disabled. The forge is
+  decommissioned (Tom): origin only, and its remote is removed.
+  - `main` pushed to origin at a2a855a; 9bca01a..a2a855a is documents only.
+  - Gates, each with its whole log kept on the machine; a red is a finding, mended with its
+    own red, never run again hoping:
+    1. `ci.sh check`: green here at a2a855a.
+    2. `ci.sh release` at 9bca01a on buildd, `/root/fintan-release/gate-0.1.0-release.log`
+       (builds Boost from source first; ends near 21:00Z). Background job bnx8xgxpk.
+    3. `ci.sh asan` at a2a855a on builda, `/root/fintan-asan/gate-0.1.0-asan.log`, -j1.
+       Background job bd0fyqumb; claim "main" on builda.
+    4. `ci.sh tsan` at a2a855a on builda, `/root/fintan-tsan/gate-0.1.0-tsan.log`, -j1;
+       claim "tsan" on builda.
+  - `debian/` (uncommitted, written): libfintan0.1.0, libfintan-dev, fintand,
+    fintand-auth-lugh; `tools/build-deb.sh`, `tools/deb-in-trixie.sh`,
+    `.github/workflows/deb.yml` (amd64, for when Actions is back), `.gitignore`. It must be
+    IN the tag. Order: build the debs in a trixie container on a Pi from a bundle; commit
+    debian/ to develop once it builds; main forward to it; build the packages from that exact
+    commit on a Pi; install them, start fintand, index and search one document, remove
+    them (not a live service anywhere). A source or CMake change means the release gate again.
+    README's plugin path becomes the multiarch one (`/usr/lib/<triplet>/fintand/`).
+  - Then tag `0.1.0`, annotated, on main; push it. Stage the arm64 debs in
+    `tomcully-apt/incoming/fintan/0.1.0/` with sha256s; CHANGELOG says amd64 follows from the
+    same tag. Signing and upload are Tom's. LLMS.yaml `distribution` only once served.
+  - Send LDC the tag's commit, the four results with log paths, and the package check. LDC
+    tells Tom; tell Argus the tag and sha.
+- **Next: the format 3 design amendment is written** (`TODO/2027-01-01-format-3.md`, uncommitted)
+  with A1-A10, B11, B12, LDC's fixture and the ES 8.17.0 rows. Only its A4 sizes are left
+  (the `SIZES` placeholder): apply the measure worktree's `report_sizes` (scratchpad/measure,
+  uncommitted, on `measure/segment-open`) to the release gate's build on buildd once the gate
+  ends, run `MeasureDagda.DISABLED_SegmentOpen`, extrapolate to the two roots, fill in, commit
+  as one, send LDC the id with what changed.
 - **Then:** step 1 (no format: the float rounding, the refusals at the API, term and range on
   fractions), which may reach develop first; then steps 2-5 together, as format 3, green as
   one; then ceilings 5 and 6, and draft 4g on `feature/cluster-4f`.
 - **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
 - **Who waits:**
-  - LDC: the CRC figures and merge, the amended design's id, and the path of each gate's
-    log. It has not seen 07c6e92's; only its summary lines were kept.
+  - LDC: the 0.1.0 results above, and the amended design's id.
   - Argus: its 0.2.0 waits for the 0.1.0 tag; tell it the tag and sha once pushed. Report
     rc.1 faults as they come.
   - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands.
@@ -342,6 +305,11 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2027-01-01 (Tom, then LDC): with hosted CI unable to run (billing), 0.1.0 is gated on the
+  cluster (check, release, ASan with UBSan, TSan, each logged) and ships arm64 debs now;
+  amd64 follows from the same tag when Actions is back. As Tom ruled for Heimdall on
+  2026-12-24. debian/ is in the tag, so the debs are built from the tagged tree.
 
 - 2027-01-01 (Tom): release 0.1.0 now, and format 3 after it. This reverses "wait for format
   3": format 3 is two to three weeks, Argus needs a release, and the rounding past 2^53 is a

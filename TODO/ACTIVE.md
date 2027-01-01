@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-01, 14:00Z.** In one screen:
+**2027-01-01, 14:20Z.** In one screen:
 - **Done:** 1. every object at `persisted` (75193cc); 2. docs/cluster.md on
   `feature/cluster-4f` says so (8e3c2b6); 3. a segment the store does not return is asked
   again, then rebuilt past `missing_ms` (12528ff); 3b below. All in COMPLETED. Leave
@@ -10,9 +10,13 @@
 - **Done: 3b, LDC's three points on 12528ff** (`feature/missing-backoff`, merged;
   COMPLETED): the backoff (1 s doubling to 60 s), a missing source `Unavailable` so a
   rebuild waits for it, and a running merge's missing input on the same rule. Tom told.
-- **Done: 4, the one-node-down case** (`feature/node-down`, merged; COMPLETED).
-- **Next, in order:**
-  5. Draft 4g on `feature/cluster-4f` (below). 6. The audit's ceilings in Tom's order (below).
+- **Done: 4, the one-node-down case** (develop e846945), and LDC's two follow-ups (develop
+  8018c25: the forwarding window in design 9.4 and docs/cluster.md on 4f; a forwarded
+  write is whole or not made). COMPLETED.
+- **Next, in order (LDC, 2027-01-01: the ceilings next):**
+  6. The audit's ceilings in Tom's order, 3 first (the batched `_source` fetch; tell the
+     code-search host the sha), then 4, 1, 2, 5, 6. 5. Draft 4g on `feature/cluster-4f`
+     (below) after them, unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
   waits for Dagda 0.9.0.
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match

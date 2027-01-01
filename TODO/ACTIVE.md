@@ -30,7 +30,11 @@
   36 KB, one node, the whole reply 0.42 ms a hit (the fetch 72% of it), so neither the
   store calls nor the parse explain 4 ms. Asked Argus for the reply's `took` and the hits'
   source bytes, to place the rest: in fintand (HTTP, the worker, the disk store) or outside.
-- **Then ceiling 4:** a hit's `fields` (and `docvalue_fields`) from the segment's stored
+  Like with like so far: both Release, the same body, one page each. Argus's files are
+  13 KB on average (largest 116 KB), so size is not it; its 4 ms was timed at the client over
+  an ssh tunnel, with no `took`. Argus reruns on f213d27 printing `took`, with and without
+  `_source`. LDC wants where the time goes, as measured, before any mend for it.
+- **In hand: ceiling 4** (`feature/hit-fields`, off develop f213d27): a hit's `fields` (and `docvalue_fields`) from the segment's stored
   values for the kept window only (`Segment::find`, `stored_of`), carried on the shard wire,
   so a host gets `blob` without the document store. The code-search host sends
   `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads `fields.x[0]`.

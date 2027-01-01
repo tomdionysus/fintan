@@ -908,6 +908,81 @@ TEST(IndexesWriting, ReportsAnIndexWhoseRecordIsNotOfItsFormat) {
   EXPECT_EQ(indexes.writers(), 0u);
 }
 
+// A shard whose manifest names segments the store does not return is asked again, not given up: its holders may be
+// away. Until they return it is unavailable, to its writer and to search, and it is neither unreadable nor rebuilt within
+// missing_ms; back, its segments are the writer's again.
+TEST(IndexesWriting, AShardWhoseSegmentsAreAwayIsAskedAgain) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  source.put("mail", "a");
+  source.put("mail", "b");
+  on_a.changed("mail");
+  on_a.tick(0);
+  on_a.tick(1000);
+  ASSERT_EQ(sole(on_a.committed("mail")), "2");
+
+  cluster.take_over("fintan/mail/0", "n2");
+  cluster.hide_objects();
+  const auto bound = IndexesBounds{}.missing_ms;
+  for (const std::int64_t now : {std::int64_t{2000}, 2000 + bound - 1}) {
+    on_b.changed("mail");
+    const auto report = on_b.tick(now);
+    EXPECT_EQ(report.unavailable, (std::vector<std::string>{"mail"})) << now;
+    EXPECT_TRUE(report.unreadable.empty()) << now;
+    EXPECT_TRUE(report.rebuilt.empty()) << now;
+    EXPECT_EQ(on_b.writers(), 0u) << now;
+    EXPECT_THROW(on_b.search("mail", everything()), fintan::store::Unavailable) << now;
+  }
+
+  cluster.bring_back_objects();
+  const auto report = on_b.tick(2000 + bound);  // asked again without the host saying it changed
+  EXPECT_TRUE(report.unavailable.empty());
+  EXPECT_TRUE(report.rebuilt.empty());
+  EXPECT_EQ(on_b.writers(), 1u);
+  EXPECT_EQ(on_b.search("mail", everything())->total, 2u);
+}
+
+// A shard whose segments stay away past missing_ms is rebuilt from the source's first change, and the tick says so: its
+// holders stayed unheard. Its first commit stands over the manifest that named them, and search finds every document.
+TEST(IndexesWriting, AShardWhoseSegmentsStayAwayIsRebuilt) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  source.put("mail", "a");
+  source.put("mail", "b");
+  on_a.changed("mail");
+  on_a.tick(0);
+  on_a.tick(1000);
+  ASSERT_EQ(sole(on_a.committed("mail")), "2");
+
+  cluster.take_over("fintan/mail/0", "n2");
+  cluster.hide_objects();
+  const auto bound = IndexesBounds{}.missing_ms;
+  on_b.changed("mail");
+  EXPECT_EQ(on_b.tick(2000).unavailable, (std::vector<std::string>{"mail"}));
+  const auto report = on_b.tick(2000 + bound);
+  EXPECT_TRUE(report.unavailable.empty());
+  ASSERT_EQ(report.rebuilt.size(), 1u);
+  EXPECT_EQ(report.rebuilt[0].index, "mail");
+  EXPECT_EQ(report.rebuilt[0].shard, 0u);
+  EXPECT_EQ(on_b.writers(), 1u);
+  source.put("mail", "c");
+  on_b.changed("mail");
+  on_b.tick(3000 + bound);
+  on_b.tick(4000 + bound);
+  EXPECT_EQ(sole(on_b.committed("mail")), "3");
+  EXPECT_EQ(on_b.search("mail", everything())->total, 3u);
+}
+
 // An index's status: each shard's standing manifest and this node's writer, summed; the host's cursor past a shard's is
 // its lag.
 TEST(IndexesStatus, CountsEachShardsDocumentsSegmentsAndBytes) {

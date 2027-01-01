@@ -200,7 +200,12 @@ const auto report = indexes.tick(now_ms);  // from the host's timer
 - **The report** (`TickReport`) names what the tick could not do: `unavailable` indexes,
   whose store or source did not answer, are tried again at the next tick; `unreadable`
   ones, whose record is not of its format, are passed until the host says they changed
-  again; `refused` documents carry the index, the id and why.
+  again; `refused` documents carry the index, the id and why. A shard whose manifest names
+  an object the store does not return is `unavailable` and asked again at each tick, since
+  its holders may only be away; searches of it throw `store::Unavailable`. Once
+  `missing_ms` (5 min) has passed since it was first found so, its writer opens it afresh
+  and pulls from the source's first change, and the shard is in `rebuilt`: the host may
+  log that its holders stayed unheard.
 - **Lost leases.** A writer whose lease another node took, or whose index was dropped or
   made again, is let go without committing; its pending changes are the next writer's to
   pull again from the standing cursor.

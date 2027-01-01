@@ -66,6 +66,9 @@ struct IndexesBounds {
   std::size_t batch = 1000;                 // the most changes one pull asks for; at least 1
   std::size_t pulls = 10;                   // the most pulls one index takes in one tick, so one index cannot hold a tick; at least 1
   std::uint64_t split_documents = 1000000;  // a shard holding this many live documents splits in two; 0 never splits
+  // How long a shard whose manifest names an object the store does not return is asked again, at each tick, before its
+  // writer rebuilds it afresh from the source's first change: its holders may be away, not the object gone.
+  std::int64_t missing_ms = 300000;
 };
 
 // A document the index's schema refuses: the writer passes it, and the tick says so.
@@ -76,11 +79,14 @@ struct Refused {
 };
 
 // What a tick could not do. An index whose store or source did not answer is tried again at the next tick; one whose
-// record is not of its format is passed until the host says it changed again.
+// record is not of its format is passed until the host says it changed again. A shard whose manifest names an object the
+// store did not return is unavailable until missing_ms has passed since it was first found so, then rebuilt: its holders
+// stayed unheard, which is not proof the object is gone.
 struct TickReport {
   std::vector<std::string> unavailable;
   std::vector<std::string> unreadable;
   std::vector<Refused> refused;
+  std::vector<ShardName> rebuilt;
 };
 
 // One shard as this node sees it: its standing manifest, and its writer if this node holds it.
@@ -249,8 +255,9 @@ class Indexes {
   bool change_record(std::string_view name, const std::function<std::optional<std::vector<store::RegisterOp>>()>& change);
   using WriterKey = std::pair<std::string, std::uint32_t>;  // the index and the shard
 
-  // Opens a writer for each of the index's shards this node is not writing and can take the lease of.
-  void open_writers(const std::string& name, std::int64_t now_ms);
+  // Opens a writer for each of the index's shards this node is not writing and can take the lease of; one whose objects
+  // have stayed missing past missing_ms is opened afresh, and said in `report`.
+  void open_writers(const std::string& name, std::int64_t now_ms, TickReport& report);
   // One tick of one writer; answers whether to keep it.
   bool tick_writer(const WriterKey& key, Writing& writing, std::int64_t now_ms, TickReport& report);
   void let_go(const WriterKey& key, Writing& writing);
@@ -274,7 +281,8 @@ class Indexes {
   std::map<std::string, Open, std::less<>> _open;
   std::list<std::string> _recent;  // the open indexes' names, most recently searched first
   std::map<WriterKey, Writing> _writing;
-  std::vector<std::string> _changed;  // indexes the host has changed that this node is not writing, in order told
+  std::vector<std::string> _changed;           // indexes the host has changed that this node is not writing, in order told
+  std::map<WriterKey, std::int64_t> _missing;  // since when each shard's manifest has named an object the store did not return
 };
 
 }  // namespace fintan::index

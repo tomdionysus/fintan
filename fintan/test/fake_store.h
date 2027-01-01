@@ -59,6 +59,22 @@ class FakeCluster {
     return found->second.holder;
   }
 
+  // Takes every object held now out of reach, as a store whose holders are away: get answers none for each, as Dagda
+  // 0.8.6 does when it asks no member holding it, and a put of the same bytes writes them again under a new id.
+  void hide_objects() {
+    _hidden.merge(_objects);
+    _objects.clear();
+    _ids.clear();
+  }
+  // Brings back what hide_objects took, as holders returning.
+  void bring_back_objects() {
+    for (auto& [id, bytes] : _hidden) {
+      _ids.try_emplace(bytes, id);
+      _objects.try_emplace(id, std::move(bytes));
+    }
+    _hidden.clear();
+  }
+
   std::size_t object_count() const { return _objects.size(); }
   std::size_t commits() const { return _commits; }
   // How many objects each put_many took.
@@ -86,6 +102,8 @@ class FakeCluster {
 
   std::map<std::string, std::string> _objects;  // id to bytes
   std::map<std::string, std::string> _ids;      // bytes to id
+  std::map<std::string, std::string> _hidden;   // id to bytes, out of reach
+  std::size_t _next_object = 1;
   std::map<std::string, FakeRegister> _registers;
   std::map<std::string, index::WriterLease> _leases;
   std::map<std::string, bool> _released;
@@ -107,7 +125,7 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
     if (bytes.size() > _max_bytes) throw std::invalid_argument("fake store: an object past max_bytes");
     const auto found = _cluster._ids.find(std::string(bytes));
     if (found != _cluster._ids.end()) return found->second;
-    auto id = "obj-" + std::to_string(_cluster._ids.size() + 1);
+    auto id = "obj-" + std::to_string(_cluster._next_object++);
     _cluster._ids.emplace(std::string(bytes), id);
     _cluster._objects.emplace(id, std::string(bytes));
     return id;

@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2027-01-01: a segment the store does not return: retry, then rebuild (Tom's ruling)
+
+- `index::MissingObject`, a `store::Unavailable`: shard.cpp's `fetch` throws it for an
+  object a manifest names and the store does not return, in place of `FormatError`, so the
+  writer, a reader and a merge treat it as unavailable. At Dagda 0.8.6 such a read answers
+  not found when the only holders are away, so it is not proof of a loss.
+- `Opening::afresh` for `ShardWriter`: the standing manifest's lease order and generation,
+  with no segments and no cursor. `Indexes::open_writers` tries the standing manifest
+  first. Once `IndexesBounds::missing_ms` (300000) has passed since a shard was first found
+  so, it reopens the shard afresh from the source's first change and reports it in
+  `TickReport::rebuilt`. fintand logs a rebuild at warn.
+- Tests: `IndexesWriting.AShardWhoseSegmentsAreAwayIsAskedAgain` (one break, `fetch`
+  throwing `FormatError` again: red) and `IndexesWriting.AShardWhoseSegmentsStayAwayIsRebuilt`
+  (one break, never reopen afresh: red, the other test green). Fake: `hide_objects` and
+  `bring_back_objects`. Index suites 62 of 62; whole suite 500 of 500, 2 disabled (mars).
+
 ## 2027-01-01: every object at `persisted` (durability mend, step 1)
 
 - `DagdaObjects` names `Durability::persisted` for put and put_many (one helper), never

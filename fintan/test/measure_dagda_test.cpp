@@ -23,6 +23,9 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "fintan/index/indexes.h"
 #include "fintan/index/source.h"
+#include "fintan/segment/searcher.h"
+#include "fintan/segment/segment.h"
+#include "fintan/segment/writer.h"
 #include "fintan/store/dagda_store.h"
 #include "fintan/test/fake_background.h"
 #include "fintan/test/generator.h"
@@ -351,6 +354,39 @@ void measure_hits(std::size_t hits, std::size_t nodes) {
               made, fetching_seconds, written, answer.size(), (made + written) * 1e6 / static_cast<double>(hits));
   timed.print();
   timed.clear();
+
+  // Ceiling 4, as the code-search host now asks it: _source false and docvalue_fields [path, blob], the values from the
+  // segment's columns for the page alone, and the store asked nothing. Timed against the same search without fields.
+  fintan::segment::SegmentWriter built(fintan::schema::Schema({fintan::schema::Field{"path", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                                               fintan::schema::Field{"blob", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                                               fintan::schema::Field{"content", fintan::schema::FieldType::kWildcard, true, {}, false}}));
+  for (std::size_t at = 0; at < hits; ++at)
+    built.add(fintan::schema::Document{
+        ids[at], 1, {{"path", ids[at]}, {"blob", std::string("0123456789abcdef0123456789abcdef01234567")}, {"content", sources[at].substr(0, 36000)}}});
+  const auto segment = fintan::segment::Segment::open(built.finish());
+  std::size_t asked = 0;
+  const auto none = [&](const std::vector<std::pair<std::string, std::string>>& page) {
+    asked += page.size();
+    return std::vector<std::optional<fintan::server::Stored>>(page.size());
+  };
+  for (const auto* given : {R"({"size": 1000, "sort": [{"path": "asc"}], "_source": false})",
+                            R"({"size": 1000, "sort": [{"path": "asc"}], "_source": false, "docvalue_fields": ["path", "blob"]})"}) {
+    const auto search = fintan::server::parse_search(*dannan::json::parse(given), mapping);
+    double best = 1e9;
+    std::size_t size = 0;
+    for (int run = 0; run < 20; ++run) {
+      start = Clock::now();
+      fintan::segment::Work work;
+      const std::vector<fintan::server::SearchedIndex> one{
+          {.index = "code", .search = search, .results = fintan::segment::search(segment, {}, search.request, &work)}};
+      const auto made_one = fintan::server::search_reply(one, fintan::server::merge_results(one, 0, 1000), none, {}, {});
+      size = dannan::json::to_bytes(dannan::json::value(made_one)).size();
+      best = std::min(best, seconds_since(start));
+    }
+    std::printf("the reply from the segment, %s: best of 20 %.3f ms, %zu bytes, %.1f us a hit, the store asked for %zu\n", given, best * 1e3, size,
+                best * 1e6 / static_cast<double>(hits), asked);
+  }
+  EXPECT_EQ(asked, 0u);
 }
 
 }  // namespace

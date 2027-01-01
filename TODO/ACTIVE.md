@@ -2,47 +2,26 @@
 
 ## Resume here
 
-**2027-01-01, 17:10Z.** In one screen:
+**2027-01-01, 17:40Z.** In one screen:
 - **Done today, all in COMPLETED:** every object at `persisted`; the missing-segment
   retry and rebuild with LDC's points; the one-node-down case; ceiling 3, the batched
   `_source` fetch (416ad65); LDC's mend, a page's reads stop at the first failure (f213d27,
   accepted 509/509). Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **In hand: ceiling 4 and `took`** (`feature/hit-fields`, off develop f213d27; all
-  written, formatted, uncommitted; a build and the named tests running on mars, claim held
-  until 17:05Z). Tom: Fintan is an Elasticsearch server first, so the body takes
-  `docvalue_fields` (doc values, what the index holds), and `fields` (values as the source
-  holds them) stays "not yet". Done in the tree:
-  - `query::Request::fields`, `query::Hit::fields` (defaulted), `Work::fields_read`;
-    `fill_fields` in segment/searcher.cpp after `order.first`, the window only, from the
-    part holding the hit live; text or wildcard refused before any hit.
-  - The shard wire at version 3 (Request and Hit fields); 1 and 2 refused.
-  - server/search.cpp `add_fields`: strings or `{"field": x}`, each once in order; a pattern,
-    `format` or wildcard field "not yet"; a text field Elasticsearch's fielddata error; an
-    unmapped name gives nothing. Reply `"fields"` per hit via `field_json` (date text,
-    boolean true/false), its bytes counted in `hold`; it asks nothing of the store.
-  - `took`: `ReplyOptions::took` is now a function asked after the fetch (api.cpp passes
-    `took(start)`), as Elasticsearch's holds the fetch phase.
-  - Tests: SegmentFields.* (4: the window only by count, 8 of 50; distinct ascending; the
-    live part; refusals), ServerSearch.GivesDocValueFieldsFromTheIndexWithoutTheStore,
-    ServerShardCodec (fields round trip, versions 1 and 2 refused), ServerApi.
-    ASearchsTookHoldsItsFetch (the fake store's new `on_get` steps the clock 30 ms),
-    ServerApi.DocValueFieldsAskNothingOfTheStore (trips unchanged). Positional `Request{}`
-    in the fuzz and old_writer tests gained the member.
-  - Next: green the named tests; one break each for the window count and took (run once);
-    the suite; measure Argus's shape (docvalue_fields, no fetch) in
-    `MeasureDagda.DISABLED_HitFetch`; ci.sh, LLMS.yaml; COMPLETED; merge, push; the sha to
-    Argus (it sends `{"_source": false, "docvalue_fields": ["path","blob"]}`) and to LDC.
-- **Then: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
+- **Done: ceiling 4 and `took`** (`feature/hit-fields`, merged, in COMPLETED). Argus's
+  request, `_source: false` with `docvalue_fields: ["path","blob"]`, takes 2.0 ms for 171
+  hits, against 69 ms fetched, and asks nothing of the store. Send the sha and counts to
+  Argus and LDC.
+- **In hand: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
   then 2-4). LDC: measure only, and send where it goes before deciding.
-- **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
+- **Next, in order:** ceilings 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
   waits for Dagda 0.9.0.
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
   git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
   (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
-  hit; ceiling 3 is in (416ad65), so it waits for ceiling 4 and will measure then; tell it
-  the sha. Its 4 ms a hit is placed (the client's tunnel and cold calls; on loopback 0.4 ms
+  hit; ceiling 3 is in (416ad65), ceiling 4 is in; tell it
+  the sha, and it will measure. Its 4 ms a hit is placed (the client's tunnel and cold calls; on loopback 0.4 ms
   a hit of fetch, as mine), LDC accepted, no mend. It also asks a test report on its
   0.2.0-rc.1 (first report sent; report faults as they come). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
   MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
@@ -69,9 +48,8 @@
 3. Done (`feature/hit-fetch`): a page of hits is one register read and one object batch.
    Left: each document's register prefix is still listed (0.37 ms each, after one head read);
    keeping the source in the segment would remove the store from a search altogether.
-4. `fields`, `docvalue_fields` and `stored_fields` are refused ("not yet"), so a host cannot
-   ask for a keyword's value without the whole source. The segment holds keyword ordinals and
-   could answer; the library's hit and the shard wire would carry the values.
+4. Done (`feature/hit-fields`): `docvalue_fields` from the segment's columns for the page
+   alone, the store asked nothing. Left: `fields` and `stored_fields` stay "not yet".
 5. Each search refreshes each reader (a register list of manifests) and gathers statistics in
    a first pass over the query before the second; match_all of size 0 over 388 documents takes
    3 ms, which is the floor.

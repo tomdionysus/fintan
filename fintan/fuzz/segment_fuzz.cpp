@@ -192,13 +192,13 @@ void exercise(const Segment& opened) {
   std::vector<bool> deleted(documents);
   for (std::uint32_t document = 0; document < documents; document += 2) deleted[document] = true;
   for (const auto& leaf : leaves) {
-    try_search(opened, {}, query::Request{leaf, {}, 0, 3, {}, {}});
-    try_search(opened, deleted, query::Request{leaf, sort, 0, 3, {}, {}});
+    try_search(opened, {}, query::Request{leaf, {}, 0, 3, {}, {}, {}});
+    try_search(opened, deleted, query::Request{leaf, sort, 0, 3, {}, {}, {}});
   }
   query::Bool any;
   any.should = leaves;
-  try_search(opened, {}, query::Request{{any}, sort, 0, 5, {}, aggregations});
-  try_search(opened, deleted, query::Request{{query::Bool{}}, {}, 0, 5, {}, aggregations});
+  try_search(opened, {}, query::Request{{any}, sort, 0, 5, {}, aggregations, {}});
+  try_search(opened, deleted, query::Request{{query::Bool{}}, {}, 0, 5, {}, aggregations, {}});
 }
 
 void open_and_exercise(std::string bytes) {

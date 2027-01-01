@@ -86,9 +86,9 @@ constexpr std::string_view kNotYet[] = {"match_bool_prefix",
                                         "type"};
 
 // The search body's keys Elasticsearch has that fintand does not take yet.
-constexpr std::string_view kBodyNotYet[] = {"post_filter", "script_fields", "docvalue_fields", "stored_fields", "fields",           "suggest", "collapse",
-                                            "rescore",     "min_score",     "indices_boost",   "pit",           "runtime_mappings", "knn",     "rank",
-                                            "slice",       "stats",         "terminate_after", "ext",           "retriever"};
+constexpr std::string_view kBodyNotYet[] = {"post_filter", "script_fields",   "stored_fields", "fields",           "suggest", "collapse", "rescore",
+                                            "min_score",   "indices_boost",   "pit",           "runtime_mappings", "knn",     "rank",     "slice",
+                                            "stats",       "terminate_after", "ext",           "retriever"};
 
 bool among(std::string_view name, std::initializer_list<std::string_view> names) { return std::find(names.begin(), names.end(), name) != names.end(); }
 
@@ -1723,6 +1723,45 @@ std::vector<HighlightField> highlights_of(const json::value& value, const query:
   return out;
 }
 
+// A body's docvalue_fields: each a field's name, or an object naming one, whose doc values each hit carries, from the
+// index's columns as Elasticsearch's come from its doc values: a keyword's normalised, ascending and distinct. A keyword,
+// boolean, number or date field only; a name not mapped gives nothing, as in Elasticsearch. (The body's "fields" is
+// another thing, values as the source holds them, and is not taken yet.)
+void add_fields(const json::value& value, std::string_view key, const Mapping& mapping, Search& out) {
+  if (!value.is_array()) throw parsing("[" + std::string(key) + "] must be an array of fields");
+  for (const auto& entry : value.as_array()) {
+    std::string name;
+    if (entry.is_string()) {
+      name = std::string(entry.as_string());
+    } else if (entry.is_object()) {
+      for (const auto& [option, given] : entry.as_object()) {
+        if (option != "field") throw unsupported("[" + std::string(key) + "] takes only a field's name from fintand yet, not [" + std::string(option) + "]");
+        name = string_of(given, "field");
+      }
+      if (name.empty()) throw parsing("[" + std::string(key) + "] needs a field");
+    } else {
+      throw parsing("[" + std::string(key) + "] must be an array of fields");
+    }
+    if (name.find('*') != std::string::npos)
+      throw unsupported("[" + std::string(key) + "] takes a field's whole name from fintand yet, not a pattern: " + name);
+    if (std::find(out.request.fields.begin(), out.request.fields.end(), name) != out.request.fields.end()) continue;
+    const auto* mapped = field_in(mapping, name);
+    if (mapped != nullptr) {
+      const auto type = field_of(*mapped).type;
+      if (type == schema::FieldType::kText)
+        throw unsupported(
+            "Text fields are not optimised for operations that require per-document field data like aggregations and sorting, so these "
+            "operations are disabled by default. Please use a keyword field instead. Alternatively, set fielddata=true on [" +
+            name + "] in order to load field data by uninverting the inverted index. Note that this can use significant memory.");
+      if (type == schema::FieldType::kWildcard)
+        throw unsupported("[" + std::string(key) + "] gives a keyword, boolean, number or date field's doc values from fintand yet, and [" + name + "] is " +
+                          mapped->type);
+    }
+    out.request.fields.push_back(name);
+    out.field_types.push_back(mapped != nullptr ? mapped->type : "");
+  }
+}
+
 }  // namespace
 
 query::Query parse_query(const dannan::json::value& query, const Mapping& mapping) { return QueryReader(mapping).read(query); }
@@ -1757,6 +1796,8 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping, std
       if (aggregations_given) throw parsing("Found two aggregation definitions: aggs and aggregations");
       aggregations_given = true;
       for (const auto& [name, definition] : object_of(value, key)) add_aggregation(name, definition, mapping, out);
+    } else if (key == "docvalue_fields") {
+      add_fields(value, key, mapping, out);
     } else if (key == "_source") {
       out.source = source_filter(value);
     } else if (key == "version") {
@@ -1927,6 +1968,13 @@ json::object highlight_json(const json::value& source, const std::vector<Highlig
 json::value sort_json(const query::SortValue& value) {
   if (const auto* number = std::get_if<double>(&value)) return number_json(*number);
   if (const auto* term = std::get_if<std::string>(&value)) return json::value(*term);
+  return nullptr;
+}
+
+// A value of a hit's fields, as Elasticsearch gives it: a date's as its text, a boolean's as true or false.
+json::value field_json(const query::SortValue& value, const std::string& field_type) {
+  if (const auto* term = std::get_if<std::string>(&value)) return field_type == "boolean" ? json::value(*term == "true") : json::value(*term);
+  if (const auto* number = std::get_if<double>(&value)) return is_date(field_type) ? json::value(date_text(*number)) : number_json(*number);
   return nullptr;
 }
 
@@ -2102,6 +2150,21 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
         if (search.source.enabled) entry["_source"] = filtered ? json::value(filter_source(source->as_object(), search.source)) : std::move(*source);
       }
     }
+    if (!hit.fields.empty()) {
+      const auto& asked = parts[part].search;
+      json::object fields;
+      for (std::size_t n = 0; n < hit.fields.size() && n < asked.request.fields.size(); ++n) {
+        if (hit.fields[n].empty()) continue;
+        json::array values;
+        for (const auto& value : hit.fields[n]) values.push_back(field_json(value, asked.field_types[n]));
+        fields[asked.request.fields[n]] = std::move(values);
+      }
+      if (!fields.empty()) {
+        json::value shown(std::move(fields));
+        bytes += json::to_bytes(shown).size();
+        entry["fields"] = std::move(shown);
+      }
+    }
     if (search.sorted) {
       json::array sort;
       for (const auto& value : hit.sort) sort.push_back(sort_json(value));
@@ -2112,7 +2175,7 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
     if (options.hold) options.hold(index, bytes);
     hits.push_back(std::move(entry));
   }
-  json::object out{{"took", options.took},
+  json::object out{{"took", options.took ? options.took() : 0},
                    {"timed_out", false},
                    {"_shards", search_shards(options.shards, options.failures)},
                    {"hits", json::object{{"total", options.total_as_int ? count_json(found.total)

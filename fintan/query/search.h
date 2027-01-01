@@ -89,12 +89,18 @@ struct Request {
   std::size_t size = 10;
   std::optional<Cursor> search_after;
   std::vector<Aggregation> aggregations;
+  // Fields whose values each hit carries, from the index's columns (Elasticsearch's docvalue_fields): a keyword, number
+  // or time field. Read for the hits given, never for every match.
+  std::vector<std::string> fields = {};
 };
 
 struct Hit {
   std::string id;
   double score = 0;
   std::vector<SortValue> sort;  // the hit's value for each sort key, for a cursor
+  // For each of the request's fields, in its order, the document's values: a keyword's distinct terms ascending, a
+  // number's or time's values ascending (time in milliseconds); empty when it has none.
+  std::vector<std::vector<SortValue>> fields = {};
 };
 
 // A bucket's key is a number (a histogram's lower bound, a number or time term) or a keyword's term.

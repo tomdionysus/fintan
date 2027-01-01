@@ -28,7 +28,7 @@ namespace {
 
 using segment::FormatError;
 
-constexpr std::uint8_t kVersion = 2;  // 2: case_insensitive on term, prefix, wildcard and regexp
+constexpr std::uint8_t kVersion = 3;  // 2: case_insensitive on term, prefix, wildcard and regexp; 3: a hit's fields
 // The deepest queries nest; a deeper one is refused before it can exhaust the stack.
 constexpr std::size_t kMaxNesting = 256;
 
@@ -59,8 +59,8 @@ void parts(auto& each, Is<query::HistogramAggregation> auto& v) { each(v.field, 
 void parts(auto& each, Is<query::DateHistogramAggregation> auto& v) { each(v.field, v.interval_milliseconds); }
 void parts(auto& each, Is<query::StatsAggregation> auto& v) { each(v.field); }
 void parts(auto& each, Is<query::Aggregation> auto& v) { each(v.name, v.kind); }
-void parts(auto& each, Is<query::Request> auto& v) { each(v.query, v.sort, v.from, v.size, v.search_after, v.aggregations); }
-void parts(auto& each, Is<query::Hit> auto& v) { each(v.id, v.score, v.sort); }
+void parts(auto& each, Is<query::Request> auto& v) { each(v.query, v.sort, v.from, v.size, v.search_after, v.aggregations, v.fields); }
+void parts(auto& each, Is<query::Hit> auto& v) { each(v.id, v.score, v.sort, v.fields); }
 void parts(auto& each, Is<query::Stats> auto& v) { each(v.count, v.min, v.max, v.sum, v.avg); }
 
 void parts(auto& each, Is<segment::FieldStatistics> auto& v) { each(v.documents, v.total_length); }

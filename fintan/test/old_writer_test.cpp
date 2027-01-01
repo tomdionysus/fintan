@@ -131,7 +131,7 @@ std::vector<query::Request> requests() {
   };
   std::vector<query::Request> out;
   for (const auto& one : queries) {
-    out.push_back(query::Request{one, {}, 0, 10, {}, {}});
+    out.push_back(query::Request{one, {}, 0, 10, {}, {}, {}});
     out.push_back(query::Request{one,
                                  {{"code", false, true}, {"size", true, false}},
                                  0,
@@ -140,7 +140,8 @@ std::vector<query::Request> requests() {
                                  {{"tags", query::TermsAggregation{"tag", 10}},
                                   {"sizes", query::StatsAggregation{"size"}},
                                   {"histogram", query::HistogramAggregation{"size", 4}},
-                                  {"hours", query::DateHistogramAggregation{"when", 3600000}}}});
+                                  {"hours", query::DateHistogramAggregation{"when", 3600000}}},
+                                 {}});
   }
   return out;
 }
@@ -192,9 +193,9 @@ TEST(OldWriter, ItsSegmentsAnswerAsTheSameDocumentsWrittenToday) {
   for (const auto& request : requests()) EXPECT_EQ(described(segment::search(merged, {}, request)), described(segment::search(live_today, {}, request)));
 
   // And a few answers outright, so the comparison is not of two wrong readers.
-  EXPECT_EQ(described(segment::search(old, {}, query::Request{of(query::Term{"tag", "x"}), {}, 0, 10, {}, {}})).substr(0, 8), "total 2:");
-  EXPECT_EQ(segment::search(old, {}, query::Request{of(query::Range{"size", query::Bound{0, true}, std::nullopt}), {}, 0, 10, {}, {}}).total, 3u);
-  EXPECT_EQ(segment::search(old, {}, query::Request{of(query::Phrase{"body", "red fox"}), {}, 0, 10, {}, {}}).hits.at(0).id, "a");
+  EXPECT_EQ(described(segment::search(old, {}, query::Request{of(query::Term{"tag", "x"}), {}, 0, 10, {}, {}, {}})).substr(0, 8), "total 2:");
+  EXPECT_EQ(segment::search(old, {}, query::Request{of(query::Range{"size", query::Bound{0, true}, std::nullopt}), {}, 0, 10, {}, {}, {}}).total, 3u);
+  EXPECT_EQ(segment::search(old, {}, query::Request{of(query::Phrase{"body", "red fox"}), {}, 0, 10, {}, {}, {}}).hits.at(0).id, "a");
 }
 
 }  // namespace

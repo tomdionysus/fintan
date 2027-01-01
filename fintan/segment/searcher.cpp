@@ -867,6 +867,42 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
   return merge(std::move(shares), request);
 }
 
+namespace {
+
+// Each hit's values of the fields named, from the part that holds it live: the window only, each found by its id.
+void fill_fields(const std::vector<Part>& parts, const std::vector<std::string>& names, std::vector<query::Hit>& hits, Work* work) {
+  for (const auto& part : parts)
+    for (const auto& name : names)
+      if (const auto field = part.segment.field_number(name)) {
+        const auto type = part.segment.fields()[*field].type;
+        if (type == FieldType::kText || type == FieldType::kWildcard)
+          throw std::invalid_argument("field " + name + " has no values to give: it is not a keyword, number or time");
+      }
+  for (auto& hit : hits) {
+    if (work) ++work->fields_read;
+    hit.fields.assign(names.size(), {});
+    for (const auto& part : parts) {
+      const auto document = part.segment.find(hit.id);
+      if (!document || (!part.deleted.empty() && part.deleted[*document])) continue;
+      for (std::size_t n = 0; n < names.size(); ++n) {
+        const auto field = part.segment.field_number(names[n]);
+        if (!field) continue;
+        auto& out = hit.fields[n];
+        switch (part.segment.fields()[*field].type) {
+          case FieldType::kKeyword:
+            for (const auto ordinal : part.segment.ordinals(*field, *document)) out.emplace_back(part.segment.term(*field, ordinal));
+            break;
+          default:
+            for (const auto value : part.segment.values(*field, *document)) out.emplace_back(value);
+        }
+      }
+      break;
+    }
+  }
+}
+
+}  // namespace
+
 Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request, Work* work) {
   check_deleted(parts);
   const Order order(request);
@@ -893,7 +929,7 @@ Share share(const std::vector<Part>& parts, const Statistics& statistics, const 
     runs.emplace_back(parts[p].segment, parts[p].deleted, given, work);
     matched.push_back(runs.back().evaluate(request.query));
     for (const auto& [document, score] : matched.back())
-      out.hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score)});
+      out.hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score), {}});
   }
   out.total = out.hits.size();
   for (const auto& aggregation : request.aggregations) {
@@ -907,6 +943,7 @@ Share share(const std::vector<Part>& parts, const Statistics& statistics, const 
     std::erase_if(out.hits, [&](const query::Hit& hit) { return order.compare(hit.sort, hit.id, cursor.values, cursor.id) <= 0; });
   }
   order.first(out.hits, request.from + request.size);
+  if (!request.fields.empty()) fill_fields(parts, request.fields, out.hits, work);
   return out;
 }
 

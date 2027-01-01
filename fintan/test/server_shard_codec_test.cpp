@@ -47,6 +47,7 @@ query::Request every_request() {
                       {"h", query::HistogramAggregation{"n", 0.25}},
                       {"d", query::DateHistogramAggregation{"at", 3600000}},
                       {"s", query::StatsAggregation{"n"}}};
+  out.fields = {"path", "blob"};
   return out;
 }
 
@@ -74,9 +75,11 @@ void round(const T& value, Decode decode) {
   auto longer = bytes;
   longer.push_back(0);
   EXPECT_FALSE(decode(std::span(longer)));
-  auto other = bytes;
-  other[0] = 1;
-  EXPECT_FALSE(decode(std::span(other))) << "the version before case_insensitive";
+  for (const unsigned before : {1u, 2u}) {
+    auto other = bytes;
+    other[0] = static_cast<std::uint8_t>(before);
+    EXPECT_FALSE(decode(std::span(other))) << "the version " << before << ", before a hit's fields";
+  }
   // No byte changed makes it throw or run away.
   for (std::size_t at = 0; at < bytes.size(); ++at) {
     for (const unsigned to : {0u, 1u, 127u, 128u, 255u}) {
@@ -122,6 +125,7 @@ TEST(ServerShardCodec, CarriesWhatIsAsked) {
   EXPECT_EQ(asked->request.search_after->values, share.request.search_after->values);
   ASSERT_EQ(asked->request.aggregations.size(), 4u);
   EXPECT_EQ(std::get<query::DateHistogramAggregation>(asked->request.aggregations[2].kind).interval_milliseconds, 3600000);
+  EXPECT_EQ(asked->request.fields, share.request.fields);
 }
 
 TEST(ServerShardCodec, CarriesWhatIsAnswered) {
@@ -139,7 +143,10 @@ TEST(ServerShardCodec, CarriesWhatIsAnswered) {
   counts.histogram = {{-2, 1}, {0.5, 4}};
   counts.stats = {.count = 2, .min = -1, .max = 0.1, .sum = -0.9, .avg = 0};
   server::ShareAnswer shared;
-  shared.value = index::Shared{.share = {.total = 9, .hits = {{"a", std::nextafter(1.5, 2), {0.1, std::monostate{}}}}, .counts = {counts}}, .missing = {2}};
+  shared.value = index::Shared{.share = {.total = 9,
+                                         .hits = {{"a", std::nextafter(1.5, 2), {0.1, std::monostate{}}, {{std::string("src/a.cpp")}, {}, {-0.5, 2.0}}}},
+                                         .counts = {counts}},
+                               .missing = {2}};
   round(shared, server::decode_share_answer);
   const auto sent = server::encode(shared);
   const auto share = server::decode_share_answer(sent);
@@ -147,6 +154,7 @@ TEST(ServerShardCodec, CarriesWhatIsAnswered) {
   EXPECT_EQ(share->value->share.total, 9u);
   ASSERT_EQ(share->value->share.hits.size(), 1u);
   EXPECT_EQ(share->value->share.hits[0].score, std::nextafter(1.5, 2));
+  EXPECT_EQ(share->value->share.hits[0].fields, shared.value->share.hits[0].fields);
   ASSERT_EQ(share->value->share.counts.size(), 1u);
   EXPECT_EQ(share->value->share.counts[0].terms, counts.terms);
   EXPECT_EQ(share->value->share.counts[0].histogram, counts.histogram);

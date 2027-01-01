@@ -679,6 +679,62 @@ TEST(ServerApi, ALongBulkLetsOtherRequestsInBetweenItsTurns) {
   EXPECT_EQ(call(a.api, Verb::get, "/c/_doc/1")->status, Status::not_found);
 }
 
+namespace {
+
+// One index of three documents, refreshed: path a keyword, as the code-search host maps it.
+void three_paths(Node& a) {
+  ASSERT_TRUE(call(a.api, Verb::put, "/p", R"({"mappings": {"properties": {"path": {"type": "keyword"}, "body": {"type": "text"}}}})"));
+  EXPECT_FALSE(call(a.api, Verb::post, "/p/_bulk?refresh=wait_for",
+                    "{\"index\": {\"_id\": \"1\"}}\n{\"path\": \"src/a.cpp\", \"body\": \"fox\"}\n"
+                    "{\"index\": {\"_id\": \"2\"}}\n{\"path\": \"src/b.cpp\", \"body\": \"fox\"}\n"
+                    "{\"index\": {\"_id\": \"3\"}}\n{\"path\": \"README.md\", \"body\": \"dog\"}\n"));
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+}
+
+}  // namespace
+
+// A search's took holds its fetch, as Elasticsearch's holds its fetch phase: the clock stepped while the store reads the
+// page's sources is in it.
+TEST(ServerApi, ASearchsTookHoldsItsFetch) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = 1, .refresh_wait_ms = 5000});
+  three_paths(a);
+  documents.on_get([&] { a.time.at += std::chrono::milliseconds(30); });
+  const auto found = call(a.api, Verb::post, "/p/_search", R"({"query": {"match": {"body": "fox"}}})");
+  ASSERT_TRUE(found && found->body);
+  ASSERT_EQ(found->status, Status::ok);
+  EXPECT_EQ(found->body->at("hits").at("hits").as_array().size(), 2u);
+  EXPECT_EQ(number(*found->body, "took"), 30);
+}
+
+// docvalue_fields with _source false answer from the index alone: no read of the store, and each hit's path under
+// "fields", as Elasticsearch gives them.
+TEST(ServerApi, DocValueFieldsAskNothingOfTheStore) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = 1, .refresh_wait_ms = 5000});
+  three_paths(a);
+  // Each search's trips to the document store, the plain one first: fields must add none to them.
+  const auto trips_of = [&](std::string_view body) {
+    const auto before = documents.trips();
+    EXPECT_EQ(call(a.api, Verb::post, "/p/_search", std::string(body))->status, Status::ok);
+    const auto after = documents.trips();
+    return FakeCluster::Trips{.gets = after.gets - before.gets, .lists = after.lists - before.lists};
+  };
+  const auto plain = trips_of(R"({"query": {"match": {"body": "fox"}}, "sort": [{"path": "asc"}], "_source": false})");
+  EXPECT_EQ(plain.gets, 0u);
+  EXPECT_EQ(trips_of(R"({"query": {"match": {"body": "fox"}}, "sort": [{"path": "asc"}], "_source": false, "docvalue_fields": ["path"]})"), plain);
+  const auto found = call(a.api, Verb::post, "/p/_search",
+                          R"({"query": {"match": {"body": "fox"}}, "sort": [{"path": "asc"}], "_source": false, "docvalue_fields": ["path"]})");
+  ASSERT_TRUE(found && found->body);
+  ASSERT_EQ(found->status, Status::ok);
+  EXPECT_EQ(found->body->at("hits").at("hits"), parsed(R"([
+    {"_index": "p", "_id": "1", "_score": null, "fields": {"path": ["src/a.cpp"]}, "sort": ["src/a.cpp", "1"]},
+    {"_index": "p", "_id": "2", "_score": null, "fields": {"path": ["src/b.cpp"]}, "sort": ["src/b.cpp", "2"]}])"));
+}
+
 // A bulk's took is the steady time from its start to its answer, in whole milliseconds, rounded down.
 TEST(ServerApi, ABulksTookIsItsTime) {
   FakeCluster documents, space;

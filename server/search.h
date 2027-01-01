@@ -78,6 +78,7 @@ struct Search {
   query::Request request;
   std::vector<std::string> sort_types;   // each sort key's field's Elasticsearch type; empty for the score or an unmapped field
   std::vector<AggregationShape> shapes;  // one for each of request.aggregations, in its order
+  std::vector<std::string> field_types;  // each of request.fields' Elasticsearch type; empty for an unmapped field
   SourceFilter source;
   std::vector<HighlightField> highlights;  // the fields each hit highlights
   bool sorted = false;                     // a sort was given: each hit gives its sort values, then its id, for search_after
@@ -129,7 +130,9 @@ struct ReplyOptions {
   // Called for each hit given, with its index and the bytes of its source, as stored, and of its highlight: may throw,
   // and the reply is not made. None holds nothing.
   std::function<void(const std::string& index, std::uint64_t bytes)> hold = {};
-  std::int64_t took = 0;  // the search's time, in whole milliseconds
+  // The search's time so far in whole milliseconds, asked once its hits are fetched, so that "took" holds the fetch as
+  // Elasticsearch's does; none gives 0.
+  std::function<std::int64_t()> took = {};
 };
 
 // "_shards": how many shards there are, how many answered, and the failures, when there are any.

@@ -1899,7 +1899,7 @@ void Api::search(const Access& access, const Target& target, const json::value& 
                            .typed_keys = options.typed_keys,
                            .total_as_int = options.total_as_int,
                            .hold = hold_hit,
-                           .took = took(start)});
+                           .took = [this, start] { return took(start); }});
           let_go(_searches_held, mine);
           return answer(Status::ok, std::move(reply));
         } catch (...) {

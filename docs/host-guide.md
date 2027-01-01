@@ -238,6 +238,7 @@ query::Request request{
     .size = 20,
     .search_after = std::nullopt,
     .aggregations = {},
+    .fields = {},     // keyword, number, date or boolean fields each hit carries
 };
 const auto results = indexes.search("mailbox-42", request);  // none: no such index
 ```
@@ -257,6 +258,10 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
   at most 10,000) or a cursor (`search_after`: the last hit's sort values and id), and
   aggregations (terms, histogram, date histogram, stats; each at most 65,536 buckets)
   over every matching document. Every order ends with the id, so a cursor is exact.
+- `fields` names the columns whose values each hit carries (`query::Hit::fields`, one list a
+  name, a keyword's distinct terms ascending, empty where the document has none), read from
+  the segment for the page's hits alone (`segment::Work::fields_read`). A text or wildcard
+  field is refused. The server's `docvalue_fields` is this.
 - A request the index cannot answer (a field of the wrong type, a pattern past its bounds,
   a window too far) throws `std::invalid_argument`, the caller's mistake.
 - A search reads this node's view of the standing manifests, refreshed at each search, so

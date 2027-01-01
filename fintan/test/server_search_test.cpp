@@ -476,6 +476,40 @@ TEST(ServerSearch, FetchesNoHitThatAsksNothingOfTheStore) {
             parsed(R"([{"_index": "idx", "_id": "a", "_score": 2.0}, {"_index": "idx", "_id": "b", "_score": 1.0}])"));
 }
 
+// docvalue_fields, as Elasticsearch gives them: each hit's doc values under "fields", a date's as its text, a boolean's
+// as true or false, a field the hit lacks left out. With _source false the store is asked nothing: the values are the
+// index's, as the code-search host reads path and blob.
+TEST(ServerSearch, GivesDocValueFieldsFromTheIndexWithoutTheStore) {
+  const auto search =
+      parse_search(parsed(R"({"_source": false, "docvalue_fields": ["tag", {"field": "count"}, "at", "flag", "price", "tag", "unmapped"]})"), mapping());
+  EXPECT_EQ(search.request.fields, (std::vector<std::string>{"tag", "count", "at", "flag", "price", "unmapped"}));  // each once, in order
+  query::Results results;
+  results.total = 1;
+  results.hits = {query::Hit{
+      .id = "a", .score = 1, .sort = {1.0}, .fields = {{std::string("blue"), std::string("red")}, {7.0}, {1704067200000.0}, {std::string("true")}, {}, {}}}};
+  std::size_t fetched = 0;
+  const auto fetch = page_of([&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
+    ++fetched;
+    return std::nullopt;
+  });
+  const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = search, .results = results}};
+  const auto reply = fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 10), fetch, {}, {});
+  EXPECT_EQ(fetched, 0u);
+  EXPECT_EQ(json::value(reply.at("hits").as_object().at("hits")), parsed(R"([{"_index": "idx", "_id": "a", "_score": 1.0,
+    "fields": {"tag": ["blue", "red"], "count": [7], "at": ["2024-01-01T00:00:00.000Z"], "flag": [true]}}])"));
+
+  // A text field has no doc values, as in Elasticsearch; a wildcard field's, a pattern, a format and the body's "fields"
+  // (values as the source holds them) are not taken yet.
+  const auto refused = [](std::string_view body) { return refusal([&] { parse_search(parsed(body), mapping()); }); };
+  EXPECT_EQ(refused(R"({"docvalue_fields": ["title"]})"), "illegal_argument_exception");
+  EXPECT_EQ(refused(R"({"docvalue_fields": ["path"]})"), "illegal_argument_exception");
+  EXPECT_EQ(refused(R"({"docvalue_fields": ["ta*"]})"), "illegal_argument_exception");
+  EXPECT_EQ(refused(R"({"docvalue_fields": [{"field": "at", "format": "epoch_millis"}]})"), "illegal_argument_exception");
+  EXPECT_EQ(refused(R"({"docvalue_fields": "tag"})"), "parsing_exception");
+  EXPECT_EQ(refused(R"({"fields": ["tag"]})"), "illegal_argument_exception");
+  EXPECT_EQ(refused(R"({"docvalue_fields": ["title.keyword"]})"), "none");
+}
+
 TEST(ServerSearch, FiltersTheSourceByDottedPatterns) {
   const auto source = parsed(R"({"a": 1, "ab": 2, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}, "b": [1, 2]})").as_object();
   const auto filtered = [&](std::string_view body) { return json::value(fintan::server::filter_source(source, parse_search(parsed(body), mapping()).source)); };

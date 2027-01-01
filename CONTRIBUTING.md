@@ -58,7 +58,7 @@ retry or recovery cites them.
 - `LLMS.yaml` moves with the code: a commit that changes what the project offers, depends on,
   publishes or has built (an interface, a dependency or its version, a standard, a document it
   names, its status) updates the map in the same commit, and the map passes the LLMS.yaml
-  checker (`/Users/tom/devroot/LLMS.yaml/checker/check.py`, from `build/llms-venv`).
+  checker (`checker/check.py` in the LLMS.yaml repository, run from `build/llms-venv`).
 
 ## Building and testing
 

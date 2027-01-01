@@ -16,7 +16,7 @@ generated request the searcher refuses is counted and timed as the others. The i
 store costs nothing, so these are the library's own costs: analysis, segment writing,
 merging and search. The figures on Dagda's three-node fixture are still to come.
 
-## 2026-12-14, the first run (e721235), corvus-venus (4 cores, nice 19), seed 1
+## 2026-12-14, the first run (e721235), builde (4 cores, nice 19), seed 1
 
 | Shape | Changes | Indexing | Ticks | Segments | Bytes | Queries | p50 | p99 | Max |
 |---|---|---|---|---|---|---|---|---|---|

@@ -115,7 +115,7 @@ any gate on cost.
   10k characters, an alternation branch with no trigram, a literal `|`); an acceptance run
   against `git grep` on four trees once a one-node fintand is on a branch; a stress tree.
 
-**2026-12-26: conforming to Dannan's cluster design, draft 4g** (`/Users/tom/devroot/dannan/build/cluster-design-draft4g-2026-12-26.md`,
+**2026-12-26: conforming to Dannan's cluster design, draft 4g** (Dannan's `build/cluster-design-draft4g-2026-12-26.md`, untracked there,
 changes in `draft4g-changes.md`). Everything else waits behind it. Questions go to LDC
 (`uds:/tmp/cc-socks/61681.sock`; a send that times out usually arrives), who puts them to Tom.
 Tom, directly: commit, merge to develop and push without asking; after each merge send LDC the

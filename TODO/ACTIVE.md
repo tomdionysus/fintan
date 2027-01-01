@@ -5,17 +5,20 @@
 **2027-01-01, 02:30Z.** In one screen:
 - **Done: the durability mend, step 1** (`feature/objects-persisted`, merged to develop;
   COMPLETED). Every object at `persisted`; whole suite 498 of 498 on mars. Leave
-  `feature/write-level` (3d5bb9f is wrong): never merge it.
+  `feature/write-level` (3d5bb9f is wrong): never merge it. Its one level test, which
+  asserted `replicated` (store_dagda_test.cpp, 28 lines), was never on develop and dies
+  with that branch; develop's StoreDagda tests hold `persisted` in its place.
 - **Then, in order:** 2. docs/cluster.md on `feature/cluster-4f` (34f9898, pushed) says
   objects at `replicated`: correct to `persisted`. 3. A manifest naming a segment the
   store does not return: found (2027-01-01) that `fetch` in fintan/index/shard.cpp throws
   `FormatError` for the writer, the reader and a merge, and `Indexes::tick` marks the index
-  unreadable, with no retry and no rebuild. At `persisted` a fresh segment's one holder being
-  down looks the same (Dagda 0.8.6: a dead member is never asked, so the read ends
-  `not_found`). Tom: ask Dagda first; Dagda's answer is in Decisions. Next: put the choice
-  to Tom (recommend: a named object missing is unavailable, retried each tick; after a bound
-  the writer rebuilds the shard from its change log, the evidence saying "holders unheard";
-  on 0.9.0 `settle_absence` proves a loss), then build it. 4. Reshape the one-node-down case (the stash "one-node-down
+  unreadable, with no retry and no rebuild. Tom ruled (Decisions): retry, then rebuild.
+  Build it: a named object missing is unavailable, retried each tick with backoff, searches
+  on that shard answering unavailable meanwhile; past a bound the writer rebuilds the shard
+  from its change log, the evidence saying the holders stayed unheard; on 0.9.0 a loss
+  `settle_absence` proves rebuilds at once. A test per path; tell Tom before anything rests
+  on it. 4. Reshape the one-node-down case (owed to LDC: stated to the level's promise, missing
+  while its node is down, present again when it returns) (the stash "one-node-down
   case"): while n2 is down the two left answer from what they hold, never an error; writes
   go on once a left node takes the index, by stepping the lease term and Dannan's failure
   detection (`ClusterNodeOptions::network_wall`; LDC: force it, never wait); n2 back,
@@ -283,6 +286,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **A segment a manifest names and the store does not return: retry, then rebuild (Tom,
+  2027-01-01).** Unavailable, retried each tick with backoff; past a bound (a few lease
+  terms) the writer rebuilds the shard from its change log, its evidence saying the holders
+  stayed unheard; on 0.9.0 a loss `settle_absence` proves rebuilds at once. Reason: at
+  0.8.6 an offline sole holder reads as `not_found`, the same as a loss (Dagda), and a short
+  outage must not cost a rebuild, nor a node gone for good leave the shard down.
 
 - **A missing segment: ask Dagda before choosing (Tom, 2027-01-01).** Dagda's answer:
   at 0.8.6 a read whose only holder is offline ends `not_found`, like an object lost for

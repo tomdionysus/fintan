@@ -2,37 +2,37 @@
 
 ## Resume here
 
-**2027-01-01, 19:45Z.** In one screen:
+**2027-01-01, 20:50Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
   measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
   slicing-by-8. cef190a mends three lines of private names (documents only).
-- **In hand: release 0.1.0 (Tom; LDC's order).** Hosted CI cannot run (billing; both
+- **In hand: release 0.1.0 (Tom's yes; LDC's order).** Hosted CI cannot run (billing; both
   workflows stay disabled); Tom chose cluster gates and arm64 debs now. Origin only.
-  - `feature/debian` (origin, 582d82d): debian/ and its pins, the GCC -Werror mend (97a079a,
-    3f816fc dates as ES writes them, b761e4e GCC gates every merge), the changelog line for
-    the date fix (LDC). LDC accepted b761e4e subject to its gates.
-  - LDC's gate rule: ASan+UBSan, TSan and the release gate once each in full. A deb-trial mend
-    only under debian/, docs or tools leaves the sanitizer results standing (send the file
-    list); a compiled file changed runs all three again. Name the date cases
-    (`ServerSearch.WritesEveryDateAsElasticsearchDoes`) as UBSan's cover of both bounds.
-  - Running: ASan and TSan at 096567e (source as b761e4e) on builda, `/root/fintan-asan`,
-    `/root/fintan-tsan`, logs `gate-0.1.0-{asan,tsan}.log` (TSan restarted once: apt's lock
-    held by ASan's Boost check; no result lost).
-  - The deb trial (buildd, `/root/fintan-deb/deb-trial.log`) failed in `debian/rules clean`:
-    make counted the `\(` in the version lookup's sed as an open paren. Mend uncommitted
-    (debian/rules only: `.` for the paren); run the trial again.
+  - `feature/debian` (origin, 6580338): debian/ and its pins, the GCC -Werror mend (97a079a,
+    3f816fc dates as ES writes them, b761e4e GCC gates every merge), the changelog line,
+    156c5ad (make's paren count) and 6580338 (shlibs `-V`, fintand.1, lintian stops the
+    trial). LDC accepted each; from 096567e only debian/, tools, CHANGELOG and the plan
+    changed, so the sanitizer runs at 096567e stand for the tag.
+  - Done: deb trial 3 at 6580338 green (buildd `/root/fintan-deb/deb-trial.log`: 519 of 519,
+    seven packages, lintian clean, installed, `fintand 0.1.0 (dannan 0.14.2)`), and the
+    installed check with Dannan 0.15.0 as apt's candidate (`installed-check.log`: shlibs
+    `>=`, Depends resolve to 0.14.2 and 0.8.6, --help 0, bad option 2, man page). LDC: it
+    covers the install trial; do not run it again. Trial files stay out of staging
+    (`+git` sorts above 0.1.0).
+  - Running: `ci.sh release` at 6580338 (buildd, `/root/fintan-release/gate-0.1.0-release.log`;
+    the log it replaced was the red run at 9bca01a); ASan and TSan at 096567e (builda,
+    `/root/fintan-{asan,tsan}/gate-0.1.0-{asan,tsan}.log`).
   - Next, in order:
-    1. The deb trial green (builds, suite, lintian clean); commit each mend.
-    2. `ci.sh release` in full at the final commit (buildd, `/root/fintan-release`).
-    3. Merge feature/debian to develop, main forward to it, push. Build the packages from
-       that exact commit on a Pi; install them where apt's candidate is Dannan 0.15.0 and
-       check the packages' Depends resolve to the pins (LDC 6); start fintand on a fresh key
-       of its own, index and search one document; remove them (no live service anywhere).
-    4. Tag `0.1.0`, annotated, on main; push. Stage the arm64 debs with sha256s in
-       `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload are Tom's; never run its
-       release.sh or publish.sh). LLMS.yaml `distribution` only once served.
-    5. Send LDC the tag's commit, the gates with log paths and the package check; tell Argus
-       the tag and sha; record in COMPLETED.
+    1. The three gates green. Name `ServerSearch.WritesEveryDateAsElasticsearchDoes` as
+       UBSan's cover of a long's bounds.
+    2. Merge feature/debian to develop, main forward to it, push.
+    3. Tag `0.1.0`, annotated, on main; push; tell LDC at once.
+    4. Build the packages at REF=0.1.0 (trixie container, buildd). On those very files:
+       lintian, the install, and the exit statuses (LDC): SIGTERM on a fresh key and state
+       gives 0, a start whose port is taken gives 1. A difference mends page or program first.
+    5. Stage them with sha256s in `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload
+       are Tom's; never its release.sh or publish.sh); tell LDC; tell Argus the tag and sha;
+       record in COMPLETED. LLMS.yaml `distribution` only once served.
 - **Next: the format 3 design amendment is written** (`TODO/2027-01-01-format-3.md`, uncommitted)
   with A1-A10, B11, B12, LDC's fixture and the ES 8.17.0 rows. Only its A4 sizes are left
   (the `SIZES` placeholder): apply the measure worktree's `report_sizes` (scratchpad/measure,
@@ -311,6 +311,9 @@ Owed to siblings (their trees, not edited from here):
   or lowered warning mends one: the code changes. A warning that may be right is looked at as
   a fault first (format_date's was: years past 9999 and before 0000, and the cast of an
   aggregation's double, differed from Elasticsearch).
+- 2027-01-01 (LDC, trial 3): only a trial whose script stops at lintian's failure counts,
+  so trial 3 alone stands for the packages. The staged files are a new build at the tag, and
+  lintian, the install, the exit statuses and the checksums are taken on those files.
 - 2027-01-01 (LDC, accepting b761e4e): a mend the deb trial needs that touches only debian/,
   docs or tools leaves the sanitizer results standing for the tag; one that changes a compiled
   file runs ASan, TSan and the release gate again at the new commit. So the deb trial runs

@@ -13,7 +13,7 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/architecture.mk
 
 LIBRARY := $(shell sed -n 's/^Package: \(libfintan[0-9].*\)/\1/p' debian/control)
-LIBRARY_VERSION := $(shell sed -nE 's/^project\(fintan VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+LIBRARY_VERSION := $(shell sed -nE 's/^project.fintan VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
 
 ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 TESTS = OFF

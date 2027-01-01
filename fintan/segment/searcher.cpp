@@ -89,6 +89,13 @@ std::optional<std::size_t> number_of(const Segment& segment, const FieldKey& fie
 
 bool live(const Part& part, std::uint32_t document) { return part.deleted.empty() || !part.deleted[document]; }
 
+// Whether two byte strings are the same, ASCII letters in either case when folding; neither is copied.
+bool same(std::string_view a, std::string_view b, bool fold) {
+  if (!fold) return a == b;
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
+}
+
 // A value as a keyword field indexes it; a text field's, as it is.
 std::string folded(const schema::Field& field, std::string_view value) {
   if (field.type != FieldType::kKeyword || !field.fold_keyword) return std::string(value);
@@ -223,7 +230,8 @@ class Given {
 // One search's view of one segment: its live documents, its fields by name, and the shard's statistics.
 class Run {
  public:
-  Run(const Segment& segment, const std::vector<bool>& deleted, const Given& statistics) : _segment(segment), _deleted(deleted), _statistics(statistics) {}
+  Run(const Segment& segment, const std::vector<bool>& deleted, const Given& statistics, Work* work)
+      : _segment(segment), _deleted(deleted), _statistics(statistics), _work(work) {}
 
   bool live(std::uint32_t document) const { return _deleted.empty() || !_deleted[document]; }
 
@@ -248,13 +256,14 @@ class Run {
   Scores score_phrase(std::size_t field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const;
   Scores matching_terms(std::size_t field, std::string_view prefix, const std::function<bool(std::string_view)>& matches) const;
   Scores every(const std::function<bool(std::uint32_t)>& matches) const;
-  Scores checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches) const;
+  Scores checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches, bool proven = false) const;
   std::vector<std::uint32_t> candidates(std::size_t field, const query::TrigramQuery& plan) const;
   double saturation(std::size_t field, double frequency, std::uint32_t document, double average_length) const;
 
   const Segment& _segment;
   const std::vector<bool>& _deleted;
   const Given& _statistics;
+  Work* _work;
 };
 
 Scores Run::every(const std::function<bool(std::uint32_t)>& matches) const {
@@ -290,14 +299,19 @@ std::vector<std::uint32_t> Run::candidates(std::size_t field, const query::Trigr
   return out;
 }
 
-// A wildcard field's matches: the plan's candidates whose stored values, any of them, match. Each scores 1.
-Scores Run::checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches) const {
+// A wildcard field's matches: the plan's candidates whose stored values, any of them, match; when the plan proves the
+// match, the candidates themselves, and no value is read. Each scores 1.
+Scores Run::checked(std::size_t field, const query::TrigramQuery& plan, const std::function<bool(std::string_view)>& matches, bool proven) const {
   Scores scores;
-  const std::string& name = at(field).name;
   for (const std::uint32_t d : candidates(field, plan)) {
     if (!live(d)) continue;
-    for (const auto& [held, value] : _segment.stored(d)) {
-      if (held == name && matches(std::get<std::string>(value))) {
+    if (proven) {
+      scores.push_back({d, 1});
+      continue;
+    }
+    if (_work) _work->documents_checked += 1;
+    for (const auto& [held, value] : _segment.stored_of(d)) {
+      if (held == field && matches(std::get<std::string>(value))) {
         scores.push_back({d, 1});
         break;
       }
@@ -477,7 +491,6 @@ Scores Run::evaluate(const query::Query& query) const {
     return field(name, {FieldType::kText, FieldType::kKeyword, FieldType::kWildcard},
                  std::string("a ") + kind + " query takes a text, keyword or wildcard field, and ", " is none of them");
   };
-  const auto fold = [](std::string_view value, bool fold) { return fold ? query::fold_ascii(value) : std::string(value); };
   return std::visit(
       [&](const auto& node) -> Scores {
         using Node = std::decay_t<decltype(node)>;
@@ -487,8 +500,7 @@ Scores Run::evaluate(const query::Query& query) const {
           const auto f = any_field(node.field, "term");
           if (!f) return {};
           if (at(*f).type == FieldType::kWildcard)
-            return checked(*f, query::plan_term(node.value),
-                           [&](std::string_view value) { return fold(value, node.case_insensitive) == fold(node.value, node.case_insensitive); });
+            return checked(*f, query::plan_term(node.value), [&](std::string_view value) { return same(value, node.value, node.case_insensitive); });
           if (node.case_insensitive) {
             const std::string want = query::fold_ascii(folded(at(*f), node.value));
             return matching_terms(*f, "", [&](std::string_view term) { return query::fold_ascii(term) == want; });
@@ -538,8 +550,9 @@ Scores Run::evaluate(const query::Query& query) const {
           const auto f = any_field(node.field, "prefix");
           if (!f) return {};
           if (at(*f).type == FieldType::kWildcard) {
-            const std::string prefix = fold(node.value, node.case_insensitive);
-            return checked(*f, query::plan_prefix(node.value), [&](std::string_view value) { return fold(value, node.case_insensitive).starts_with(prefix); });
+            return checked(*f, query::plan_prefix(node.value), [&](std::string_view value) {
+              return value.size() >= node.value.size() && same(value.substr(0, node.value.size()), node.value, node.case_insensitive);
+            });
           }
           const std::string prefix = folded(at(*f), node.value);
           if (node.case_insensitive) {
@@ -551,9 +564,10 @@ Scores Run::evaluate(const query::Query& query) const {
           const auto f = any_field(node.field, "wildcard");
           if (!f) return {};
           const std::string pattern = at(*f).type == FieldType::kWildcard ? node.pattern : folded(at(*f), node.pattern);
-          query::wildcard_matches(pattern, "");  // refuses an overlong pattern even when no term is held
-          const auto matches = [&](std::string_view term) { return query::wildcard_matches(pattern, term, node.case_insensitive); };
-          if (at(*f).type == FieldType::kWildcard) return checked(*f, query::plan_wildcard(pattern), matches);
+          const query::WildcardPattern wildcard(pattern, node.case_insensitive);  // refuses an overlong pattern even when no term is held
+          const auto matches = [&](std::string_view term) { return wildcard.matches(term); };
+          if (at(*f).type == FieldType::kWildcard)
+            return checked(*f, query::plan_wildcard(pattern), matches, query::proven_by_trigrams(pattern, node.case_insensitive));
           return matching_terms(*f, "", matches);
         } else if constexpr (std::is_same_v<Node, query::Regexp>) {
           const auto f = any_field(node.field, "regexp");
@@ -843,17 +857,17 @@ Statistics gather(const std::vector<Part>& parts, const query::Query& query) {
   return out;
 }
 
-query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request) {
-  return search(std::vector<Part>{{segment, deleted}}, request);
+query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request, Work* work) {
+  return search(std::vector<Part>{{segment, deleted}}, request, work);
 }
 
-query::Results search(const std::vector<Part>& parts, const query::Request& request) {
+query::Results search(const std::vector<Part>& parts, const query::Request& request, Work* work) {
   std::vector<Share> shares;
-  shares.push_back(share(parts, gather(parts, request.query), request));
+  shares.push_back(share(parts, gather(parts, request.query), request, work));
   return merge(std::move(shares), request);
 }
 
-Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request) {
+Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request, Work* work) {
   check_deleted(parts);
   const Order order(request);
   const auto& keys = order.keys();
@@ -876,7 +890,7 @@ Share share(const std::vector<Part>& parts, const Statistics& statistics, const 
   std::vector<Scores> matched;
   Share out;
   for (std::size_t p = 0; p < parts.size(); ++p) {
-    runs.emplace_back(parts[p].segment, parts[p].deleted, given);
+    runs.emplace_back(parts[p].segment, parts[p].deleted, given, work);
     matched.push_back(runs.back().evaluate(request.query));
     for (const auto& [document, score] : matched.back())
       out.hits.push_back({parts[p].segment.id(document), score, runs.back().sort_values(keys, fields[p], document, score)});

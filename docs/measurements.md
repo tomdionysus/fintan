@@ -3,10 +3,12 @@
 Measured, not asserted (design 7): figures to compare one change with the next, not gates.
 `tools/fintan_measure [seed]` (built with `FINTAN_BUILD_TESTING` and the server) wires the
 index service over the in-memory store and a source of generated corpora (the differential
-gates' generator, `fintan/test/generator.h`), and measures two shapes:
+gates' generator, `fintan/test/generator.h`), and measures three shapes:
 
 - mail-shaped: 1,000 indexes, a corpus of 50 asked for each, one shard each;
-- one large index: a corpus of 50,000 asked for, four shards.
+- one large index: a corpus of 50,000 asked for, four shards;
+- code-shaped (`fintan_measure [seed] code` alone): 400 source files of about 36 KB in a
+  wildcard field, each search beside the plain scan of every file that it must beat.
 
 It ticks a second of the host's clock apart until every shard has committed its whole
 stream, then runs generated requests (scored, with aggregations) round the indexes. A
@@ -81,3 +83,47 @@ second whatever their size. That bounds a mail host with many mailboxes changing
 index already awake keeps its lease for `IndexesBounds::idle_ms` (60 s by default) and
 pays only the segment and the manifest. Whether to wake indexes concurrently, or to
 lengthen the default, waits for the server (ACTIVE, Decisions).
+
+## 2027-01-01, the wildcard check and the hit fetch, code-shaped, corvus-mars, seed 1
+
+corvus-mars (4 Cortex-A76 cores, shared, nice 19), Release. Before is develop b784050's
+library with the same tool; after is the fix on `feature/search-cost`. 400 files, 14.4 MB
+of content, one shard, one segment. Each figure is the median of five runs; no hits are
+asked for unless said. A leaf is a case-insensitive `*abc*` unless said, and "a leaf for
+each trigram" is how the code-search host asks for a run of text: one such leaf per
+trigram, all required. The scan is `std::string::find` over every file in memory, the
+least a search must beat.
+
+| Search | Files | Before | After |
+|---|---|---|---|
+| scan of every file, common phrase | 400 | 0.27 ms | 0.30 ms |
+| scan of every file, rare phrase | 8 | 1.6 ms | 1.8 ms |
+| scan of every file, absent phrase | 0 | 16 ms | 26 ms |
+| match_all | 400 | 0.08 ms | 0.08 ms |
+| one leaf `*std*` | 400 | 459 ms | 0.089 ms |
+| one leaf `*std*`, 10 hits | 400 | 414 ms | 0.093 ms |
+| one leaf `*quo*` | 8 | 8.2 ms | 0.008 ms |
+| one leaf `*std*`, this case (checked) | 400 | 409 ms | 0.17 ms |
+| a leaf for each trigram, common phrase (22 leaves) | 400 | 9,253 ms | 0.56 ms |
+| a leaf for each trigram, rare phrase (25 leaves) | 8 | 608 ms | 0.11 ms |
+| a leaf for each trigram, absent phrase (11 leaves) | 400 | 4,600 ms | 0.31 ms |
+| common phrase between stars, either case | 400 | 1,090 ms | 2.3 ms |
+| common phrase between stars, this case | 400 | 1,084 ms | 0.82 ms |
+| rare phrase between stars | 8 | 26 ms | 0.12 ms |
+| absent phrase between stars, either case | 0 | 731 ms | 22 ms |
+| absent phrase between stars, this case | 0 | 723 ms | 17 ms |
+
+The scans varied between the runs (the machine was shared): the absent phrase's scan read
+every byte both times, 16 and 26 ms. Indexing was 2.2 s before and 2.6 s after, the
+same code, so that too is the machine.
+
+What changed: a leaf the trigrams prove (stars around three ASCII bytes, either case, or
+stars alone) reads no value; any other wildcard reads each candidate's value in place,
+not copied, and a pattern of ASCII runs and stars is matched on the bytes, with no
+decoding and no table over every character. The host's absent phrase shows what is left:
+every file holds each of its trigrams, so the leaves prove 400 candidates that the host
+must then confirm, and the long wildcard reads every file, as a scan does. Positional
+trigrams or skip data would narrow that (design 10, the audit's ceilings in ACTIVE).
+The server's hit fetch is not in these figures: a search with `_source: false` and
+nothing else of the store now fetches nothing (`ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`).
+

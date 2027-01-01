@@ -167,4 +167,25 @@ TrigramQuery plan_wildcard(std::string_view pattern) {
   return both(std::move(plan), contains(run));
 }
 
+bool proven_by_trigrams(std::string_view pattern, bool case_insensitive) {
+  std::size_t at = 0;
+  const auto stars = [&] {
+    const std::size_t from = at;
+    while (at < pattern.size() && pattern[at] == '*') ++at;
+    return at - from;
+  };
+  if (stars() == 0) return false;
+  if (at == pattern.size()) return true;
+  std::string run;
+  for (; at < pattern.size() && pattern[at] != '*'; ++at) {
+    char c = pattern[at];
+    if (c == '?') return false;
+    if (c == '\\' && at + 1 < pattern.size()) c = pattern[++at];
+    if (static_cast<unsigned char>(c) >= 0x80) return false;
+    run += c;
+  }
+  if (run.size() != 3 || stars() == 0 || at != pattern.size()) return false;
+  return case_insensitive || std::none_of(run.begin(), run.end(), [](char c) { return fold_byte(c) >= 'a' && fold_byte(c) <= 'z'; });
+}
+
 }  // namespace fintan::query

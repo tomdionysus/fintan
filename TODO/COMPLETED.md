@@ -2,6 +2,27 @@
 
 The record, newest first.
 
+## 2027-01-01: the search cost fix: the wildcard check and the hit fetch
+
+- `segment::Work` (documents_checked), an optional `Work*` through `search`, `share` and
+  `Run`: a search's cost held by a test with no clock. `Segment::stored_of`: a document's
+  stored values in place, not copied. `query::proven_by_trigrams`: stars alone, or stars
+  around one run of three ASCII bytes, letters in either case, read no value (the host's
+  `*abc*` leaf). `query::WildcardPattern`: the pattern read once; ASCII runs and stars
+  matched on the bytes (ends anchored, not overlapping; runs leftmost in order), any other
+  on code points as before. Term and Prefix on a wildcard field compare without copying.
+  `search_reply` fetches a hit only when the reply shows something of the store (source,
+  highlight, version, sequence number); otherwise a hit is what the index holds.
+- Tests: `SegmentWildcard.ReadsNoValueWhenTheTrigramsProveTheMatch`,
+  `ServerSearch.FetchesNoHitThatAsksNothingOfTheStore` (both red by assertion on the
+  plumbing alone), `TermMatch.AWildcardOfPlainRunsIsAnchoredAtItsEnds` (one break: the
+  overlap guard dropped), `Trigram.ALeafOfThreeBytesBetweenStarsIsProvenByItsTrigram` (one
+  break: every pattern proven). Whole suite 496 of 496 (mars).
+- `tools/fintan_measure [seed] code`: the code-shaped shape. Before and after on mars
+  (docs/measurements.md): one `*std*` leaf 459 ms to 0.089 ms; a leaf for each of 22
+  trigrams 9.3 s to 0.56 ms; a long wildcard whose trigrams every file holds 731 ms to
+  22 ms, about a scan.
+
 ## 2026-12-31: a local node's token (Tom's ruling)
 
 - `auth.local_token: true`: `<cluster.state>/local-token`, made at the first start from the

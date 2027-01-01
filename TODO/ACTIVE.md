@@ -2,6 +2,17 @@
 
 ## Resume here
 
+**2027-01-01, 02:00Z: the search cost fix is DONE and merged** (COMPLETED; figures in
+docs/measurements.md: one `*std*` leaf 459 ms to 0.089 ms, 22 leaves 9.3 s to 0.56 ms).
+Suite 496 of 496 on mars; no claim held. Told: LDC (sha, counts), Argus (the code-search
+host: sha and the usage note; Tom: "Inform Argus when you have a useful, performant
+search"), which reruns its acceptance against git grep end to end. Left open for Tom: the
+decision on hits gone from the store, and the order of the audit's ceilings (asked at the
+merge). What is left slow: a long wildcard whose trigrams every file holds reads every
+file, about as a scan (22 ms for 400 files of 36 KB); the host's leaves then prove 400
+candidates it must confirm. Next: the durability mends, "Next" steps 1, 2, 4, 5, 6 below.
+The "second clear" block below is history: its State and its steps 1 to 4 are done.
+
 **2027-01-01, second clear (Tom: "Write the plan only and prep for clear").** In one screen:
 - **In hand, FIRST: the search cost fix**, branch `feature/search-cost`. The fix is WRITTEN in
   the working tree, UNCOMMITTED, and has NEVER been compiled or run. Do not stash, reset or

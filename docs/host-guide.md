@@ -239,7 +239,11 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
   and regexp take `case_insensitive` (ASCII letters either case; a regexp's ranges are not
   folded, as Lucene 9's), and score 1 with it. A wildcard field (`schema::FieldType::kWildcard`,
   always stored) answers those four and exists, by trigrams then its stored values, with
-  score 1; it is not sorted on or aggregated.
+  score 1; it is not sorted on or aggregated. What it costs: a wildcard of stars round
+  exactly three ASCII bytes, with `case_insensitive` or with no letter in the three, is
+  answered from the postings alone; any other leaf reads the value of each document its
+  trigrams admit, so a longer literal narrows more and a literal under three bytes reads
+  every value. `segment::Work` (`fintan/segment/searcher.h`) counts the values read.
 - The request and results (`fintan/query/search.h`): sort keys, a window (`from + size`
   at most 10,000) or a cursor (`search_after`: the last hit's sort values and id), and
   aggregations (terms, histogram, date histogram, stats; each at most 65,536 buckets)

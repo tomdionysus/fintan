@@ -21,11 +21,16 @@
 
 namespace fintan::segment {
 
+// What a search did beyond reading postings, counted so that a test can hold its cost without a clock.
+struct Work {
+  std::size_t documents_checked = 0;  // wildcard candidates whose stored values were read to confirm them
+};
+
 // The request over one segment, its deleted documents left out: the reference index's answer for the same documents
 // (fintan/reference/reference_index.h), with its bounds and its errors. BM25 takes its statistics from the segment,
 // deleted documents included, as Lucene does. `deleted` is empty (none deleted) or holds one flag per document number;
 // any other size throws std::invalid_argument.
-query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request);
+query::Results search(const Segment& segment, const std::vector<bool>& deleted, const query::Request& request, Work* work = nullptr);
 
 // One segment of a shard as a search over many takes it, with its deleted flags as above.
 struct Part {
@@ -36,7 +41,7 @@ struct Part {
 // The request over a shard's segments: the reference index's answer for their live documents together, as above.
 // BM25 takes its statistics from every part, summed, deleted documents included. A live document is in at most one part
 // (the caller's to keep: a document put again is deleted from the segment that held it).
-query::Results search(const std::vector<Part>& parts, const query::Request& request);
+query::Results search(const std::vector<Part>& parts, const query::Request& request, Work* work = nullptr);
 
 // The same search in steps, for an index whose shards are searched apart, on several nodes (design 9.4): gather each
 // group of shards' statistics, add them, take each group's share of the answer by the sums, and merge the shares. The
@@ -84,7 +89,7 @@ struct Share {
 
 // The parts' share of the request's answer, scored by the statistics given: theirs and the index's other parts',
 // summed. Throws as search does, and std::invalid_argument for statistics that lack what the query takes from these parts.
-Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request);
+Share share(const std::vector<Part>& parts, const Statistics& statistics, const query::Request& request, Work* work = nullptr);
 
 // The answer from the shares of every part, each part in one of them. Throws as search does, and std::invalid_argument
 // for a share that does not fit the request.

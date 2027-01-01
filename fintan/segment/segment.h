@@ -136,6 +136,8 @@ class Segment {
 
   // A document's stored values, in the order it gave them.
   std::vector<std::pair<std::string, schema::Value>> stored(std::uint32_t document) const;
+  // The same by field number, as the segment holds them: nothing is copied.
+  const std::vector<std::pair<std::size_t, schema::Value>>& stored_of(std::uint32_t document) const { return _stored.at(document); }
 
   // A text or keyword field's terms. Each throws std::invalid_argument for another field's number or one out of
   // range. A term's ordinal is its place in the field's byte order, from 0.

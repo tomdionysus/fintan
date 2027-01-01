@@ -67,7 +67,9 @@ inline void expect_same(const Answer& want, const Answer& got, bool scores, cons
   for (std::size_t i = 0; i < a.hits.size(); ++i) {
     EXPECT_EQ(a.hits[i].id, b.hits[i].id) << context << " hit " << i;
     ASSERT_EQ(a.hits[i].sort.size(), b.hits[i].sort.size()) << context;
-    if (scores) EXPECT_TRUE(close(a.hits[i].score, b.hits[i].score)) << context << " hit " << i << ": " << a.hits[i].score << " / " << b.hits[i].score;
+    if (scores) {
+      EXPECT_TRUE(close(a.hits[i].score, b.hits[i].score)) << context << " hit " << i << ": " << a.hits[i].score << " / " << b.hits[i].score;
+    }
     for (std::size_t k = 0; k < a.hits[i].sort.size(); ++k) {
       const auto* x = std::get_if<double>(&a.hits[i].sort[k]);
       const auto* y = std::get_if<double>(&b.hits[i].sort[k]);

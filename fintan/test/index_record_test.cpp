@@ -50,7 +50,9 @@ TEST(IndexRecord, MakesEvenRanges) {
   EXPECT_EQ(four.shards.back().last, kLast);
   for (std::size_t i = 0; i < 4; ++i) {
     EXPECT_EQ(four.shards[i].shard, i);
-    if (i > 0) EXPECT_EQ(four.shards[i].first, four.shards[i - 1].last + 1);
+    if (i > 0) {
+      EXPECT_EQ(four.shards[i].first, four.shards[i - 1].last + 1);
+    }
     EXPECT_NEAR(static_cast<double>(four.shards[i].last - four.shards[i].first), static_cast<double>(kLast / 4), 4.0);
   }
   EXPECT_EQ(make_record(schema(), kMaxShards).shards.size(), kMaxShards);

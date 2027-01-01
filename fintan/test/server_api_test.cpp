@@ -1060,7 +1060,9 @@ TEST(ServerApi, EveryRouteAsksWhatItsCallerMayDo) {
       if (!allowed) {
         const auto refused = call_as(access, a.api, route.method, "/mail" + route.path, route.body);
         EXPECT_EQ(refused.status, Status::forbidden) << name;
-        if (route.method != Verb::head) EXPECT_EQ(error_type(refused), "security_exception") << name;
+        if (route.method != Verb::head) {
+          EXPECT_EQ(error_type(refused), "security_exception") << name;
+        }
       }
       EXPECT_EQ(call_as(access, a.api, route.method, "/none" + route.path, route.body).status, Status::forbidden) << name << ", another index";
       if (allowed) {

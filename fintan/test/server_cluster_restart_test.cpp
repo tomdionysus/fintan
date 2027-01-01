@@ -100,12 +100,12 @@ dagda::heads::SpaceId space(dagda::Context& dagda, const std::string& name) {
 
 // One fintand over its host, as the root builds it, in its order; let go of in reverse once its worker has stopped.
 struct Fintand {
-  // `mark` tells this node's UUID from another's, were each made. `absence` is the owners' leases' window, the root's
+  // `marked` tells this node's UUID from another's, were each made. `absence` is the owners' leases' window, the root's
   // unless a case shortens it.
-  Fintand(Host& host, std::string name, std::uint8_t mark, std::chrono::milliseconds absence = std::chrono::seconds(30))
+  Fintand(Host& host, std::string called, std::uint8_t marked, std::chrono::milliseconds absence = std::chrono::seconds(30))
       : worker(host.worker),
-        name(std::move(name)),
-        mark(mark),
+        name(std::move(called)),
+        mark(marked),
         dagda(host.node.api()),
         background(host.node.context().workers()),
         objects(dagda, kDeadline, kExtent, host.node.context().time().executor()),
@@ -246,8 +246,8 @@ using Ids = std::vector<std::string>;
 // Every node's process, started together and stopped together, the workers first so no job outlives its fintand.
 struct Processes {
   Processes(dagda::test::Cluster& cluster, const std::vector<dagda::test::ClusterNode*>& nodes, std::uint8_t run,
-            std::chrono::milliseconds absence = std::chrono::seconds(30))
-      : absence(absence) {
+            std::chrono::milliseconds window = std::chrono::seconds(30))
+      : absence(window) {
     for (auto* node : nodes) hosts.push_back(std::make_unique<Host>(*node));
     EXPECT_TRUE(cluster.converged());
     for (std::size_t at = 0; at < hosts.size(); ++at)
@@ -454,7 +454,9 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
     const auto status = first.call(Verb::get, std::string("/code/_doc/") + id).status;
     EXPECT_TRUE(status == Status::ok || status == Status::not_found) << id;
     there[id] = status == Status::ok;
-    if (made[id]) EXPECT_TRUE(there[id]) << id << " was answered created";
+    if (made[id]) {
+      EXPECT_TRUE(there[id]) << id << " was answered created";
+    }
   }
   const auto answers_the_same = [&](Fintand& fintand) {
     Ids cats, all{"a", "c", "d"};
@@ -464,7 +466,9 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
       if (!there[id]) continue;
       cats.push_back(id);
       all.push_back(id);
-      if (got.status == Status::ok) EXPECT_EQ(got.body->at("_source").at("content"), boost::json::value(id[0] == 'e' ? "cat one" : "cat two")) << fintand.name;
+      if (got.status == Status::ok) {
+        EXPECT_EQ(got.body->at("_source").at("content"), boost::json::value(id[0] == 'e' ? "cat one" : "cat two")) << fintand.name;
+      }
     }
     std::sort(all.begin(), all.end());
     EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*cat*"}})"), cats) << fintand.name;
@@ -488,7 +492,7 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
 }
 
 INSTANTIATE_TEST_SUITE_P(Nodes, ServerClusterRestart, testing::Values(std::size_t{3}, std::size_t{1}),
-                         [](const testing::TestParamInfo<std::size_t>& info) { return std::to_string(info.param) + "Nodes"; });
+                         [](const testing::TestParamInfo<std::size_t>& each) { return std::to_string(each.param) + "Nodes"; });
 
 }  // namespace
 }  // namespace fintan::test

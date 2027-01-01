@@ -2,45 +2,80 @@
 
 ## Resume here
 
-**2027-01-01, 17:40Z.** In one screen:
-- **Done today, all in COMPLETED:** every object at `persisted`; the missing-segment
-  retry and rebuild with LDC's points; the one-node-down case; ceiling 3, the batched
-  `_source` fetch (416ad65); LDC's mend, a page's reads stop at the first failure (f213d27,
-  accepted 509/509). Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **Done: ceiling 4 and `took`** (`feature/hit-fields`, merged, in COMPLETED). Argus's
-  request, `_source: false` with `docvalue_fields: ["path","blob"]`, takes 2.0 ms for 171
-  hits, against 69 ms fetched, and asks nothing of the store. Send the sha and counts to
-  Argus and LDC.
-- **Measured, with LDC to decide: the first call after a start** (Argus: took 161-221 ms,
-  then 2-4). `MeasureDagda.DISABLED_FirstSearch`: 73-114 ms first, then 0.5-2 ms. The reader
-  opens once (`ShardReader::refresh`): the whole 5.85 MB segment got (17-37 ms) and decoded by
-  `Segment::open` (about 55-75 ms, the remainder, not timed alone). Sent to LDC; no change
-  until it answers.
-- **Then (LDC, finding on 15a784f): whole numbers past 2^53.** A long is kept as a double
-  (server/mapping.h:28), so docvalue_fields, sort values, terms buckets and a term query give
-  or compare a rounded value (9007199254740993 as 9007199254740992), where Elasticsearch is
-  exact. Check it with one test; if it holds, send LDC the design (exact 64-bit whole numbers
-  in the column, today's segments still readable) before code; until then a known difference
-  in the docs.
-- **Next, in order:** ceilings 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
-  `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
-- **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
-  waits for Dagda 0.9.0.
-- **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
-  git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
-  (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
-  hit; ceiling 3 is in (416ad65), ceiling 4 is in; tell it
-  the sha, and it will measure. Its 4 ms a hit is placed (the client's tunnel and cold calls; on loopback 0.4 ms
-  a hit of fetch, as mine), LDC accepted, no mend. It also asks a test report on its
-  0.2.0-rc.1 (first report sent; report faults as they come). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
-  MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
-  a gate, and a commit finishes short when peers are slow).
-- **Lessons (the three concept mistakes, 2026-12-31 to 2027-01-01):** the design's
-  durability levels are the truth, not the code (objects at `persisted`: "It's an index");
-  a register commit held by one node and lost with it is the level, not a defect; a
-  node-down case asks only what the level promises. Search cost: nothing was measured on
-  the host's shape, and no gate checked cost; now `Work` counts and a measured shape gate
-  each search change (design 7).
+**2027-01-01, 18:00Z.** In one screen:
+- **Done today, all in COMPLETED:**
+  - every object at `persisted`; the missing-segment retry and rebuild; the one-node-down case;
+  - ceiling 3 (416ad65); LDC's get_many stop (f213d27);
+  - ceiling 4, `docvalue_fields` from the index, and `took` holding the fetch (15a784f,
+    516/516, accepted). Its wording is corrected to "each shard's window" (49d7da8, accepted).
+  - The first search that meets a segment is measured (4c1576e, accepted): the segment is got
+    whole (17-37 ms for 5.85 MB) and decoded (about 55-75 ms), against 0.5-2 ms after. The
+    mend is ceiling 2.
+  - Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
+- **Done on `feature/open-and-longs` (merged with this):**
+  - LDC's finding 1 holds. `ServerApi.DISABLED_ALongPast2To53IsExact` is red: ...993 reads as
+    ...992, and a term query matches both. It is disabled until format 3, and is a known
+    difference in the README.
+  - `Segment::open` is linear, 5.9 ms a MB at 5.85 MB and 57.9 MB. 67% of it is the
+    byte-at-a-time CRC-32C, 27% the dictionary's postings check, and 5-6% the stored values.
+    It is in docs/measurements.md. The timing hook is kept off develop (LDC), on 752a9ab,
+    branch `measure/segment-open`.
+- **Next: the one format 3 design, to LDC before any code** (LDC's rulings, 2027-01-01).
+  Drafted in `TODO/2027-01-01-format-3.md` and sent; its six questions await LDC. It must
+  cover:
+  - One design covering exact 64-bit
+  longs, skip data for ceiling 1, and a checksum per block (a ranged read cannot check the
+  whole segment), with formats 1 and 2 still read. It goes to LDC before any code. Steps
+  may be built on a branch, but no format 3 reaches develop until its layout is settled.
+  - Ceiling 2's (b), the lazy `Segment::open`: the design says what replaces segment.h's
+    "the whole of the bytes is checked before anything is answered" (what is checked at
+    open, what at first touch). A malformed block fails the search with FormatError, never
+    with a wrong or short answer, and never reads out of bounds. Stored values are no longer
+    held twice. Gated on a count of blocks decoded, not on a time.
+  - (a) after (b): a segment is opened before a search needs it, whether it came from a
+    start, a flush or a merge. It is cache warming, so it never delays a query, an
+    acknowledgement or a health answer. The design says what a search does while a new
+    segment opens, and `refresh=wait_for` stays true.
+  - (c) a ranged get: Dagda's develop (6f9139cd) has none. The need was sent to LDC, who
+    has put it to Dagda. LDC places it in Dagda 0.10.0's large-object design (Tom); the
+    "0.9.0" in Dagda's LLMS.yaml is stale. So ceiling 2 is finished and gated on whole
+    fetched bytes. Format 3 is laid out so that ranged reads need no fourth format.
+  - The design must say what memory holds with each open segment's bytes held once,
+    undecoded, for the code-search host's shape: 18k files (234 MB) and 82k files (1.3 GB),
+    against its target of a few hundred MB resident. It must also say what to do about it
+    before ranged reads exist.
+  - Every path a long takes, each with a test: JSON in, doc values, sort values and
+    `search_after`, `term` and `terms`, range bounds, and merging shards' sorted hits. A bound
+    or term that is not a whole number, or is past 64 bits, follows Elasticsearch. The same
+    for the other whole-number types and for time values (refresh makes them doubles too,
+    segment.cpp:235), saying where each can lose anything.
+  - Old segments hold rounded longs and cannot be made exact from themselves: how an old
+    index becomes exact (a rebuild from the sources, automatic or asked for), and what a
+    search answers while old and new segments are mixed.
+  - A mixed cluster: what an old node does on meeting a format 3 segment, and when the
+    writer may start writing them.
+- **While the design is with LDC:** CRC-32C by slicing-by-8 in portable C++ (LDC's (i)), on
+  its own branch, changing no format byte. Time `crc32c` alone before and after, into
+  docs/measurements.md; if it is far short of 1 GB/s on a Pi, tell LDC, and the CPU
+  instruction is open again. Tests: the check value of "123456789" (0xE3069283); equality
+  with today's byte-at-a-time function, kept in the test as the reference, on random bytes
+  at every length 0-64 and every start alignment; and continuing a crc split at any point.
+- **Then, in order:** ceilings 1, 2 (both under format 3), 5, 6; then draft 4g on
+  `feature/cluster-4f`, unless Tom or LDC says otherwise.
+- **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
+- **Who waits:**
+  - LDC: this merge's sha and counts, then the format 3 design.
+  - Argus: accepted at 4c1576e. Its grep counts match git grep on six patterns. The node's
+    took for its candidate query went from 28-46 ms with `_source` to 2-5 ms with
+    `docvalue_fields`, and its client sends the latter (its 2c089aa). It needs nothing
+    more. Its 0.2.0 names a tagged fintand, and there is none until format 3 (Tom). Tell it
+    when one is tagged. Report rc.1 faults as they come.
+  - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands. `write_copies` stays
+    a target, never a gate.
+- **Lessons:**
+  - The design's durability levels are the truth, not the code.
+  - Cost is measured on the host's shape, and a `Work` count gates each search change.
+  - Elasticsearch semantics first (Tom): a client is met through the ES feature that means it.
 
 **The audit's ceilings, left after the search cost fix (Tom's order: 3, 4, 1, 2, then 5 and 6; 7 gates each):**
 1. Every query node materialises its whole match list (`Scores`), and `share`
@@ -292,6 +327,18 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01 (LDC): CRC-32C by slicing-by-8, not the CPU instruction. The instruction gains
+  about 0.3 ms a MB more, which does not pay for two architectures and a check at run time.
+- 2027-01-01 (LDC): a parameter that only a measurement uses stays off develop, on a named
+  commit that measurements.md gives for reproducing the figures (752a9ab).
+- 2027-01-01 (Tom): no fintand release tag until format 3 is in, so that the first release
+  has no rounding of longs. Argus's 0.2.0 waits for that tag.
+- 2027-01-01 (LDC): exact longs, skip data and per-block checksums are one segment format 3,
+  designed together with formats 1 and 2 still read. Three format changes in turn would mean
+  three migrations and three readers kept for ever.
+- 2027-01-01 (LDC): the first-search cost is mended inside ceiling 2, lazy open first, then
+  opening before a search needs it. Opening early only moves the cost; a lazy open removes
+  what a query does not touch, and a root of several GB would otherwise cost seconds.
 - 2027-01-01, the search body takes `docvalue_fields`, not `fields`, for values from the
   index (Tom: "Fintan MUST be compatible with ElasticSearch clients and match or exceed a
   standard ElasticSearch server"). Reason: Elasticsearch's `fields` gives values as the

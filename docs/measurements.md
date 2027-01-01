@@ -174,7 +174,7 @@ less on three. The work count is `SegmentFields.GivesEachHitItsValuesReadForTheW
 (8 values read for a window of 3 from 5 among 50) and
 `ServerApi.DocValueFieldsAskNothingOfTheStore`.
 
-## 2027-01-01, the first search after a start, corvus-mars
+## 2027-01-01, the first search that meets a segment, corvus-mars
 
 `MeasureDagda.DISABLED_FirstSearch`, Release, one run, three in-process Dagda nodes. The
 index holds 400 code-shaped files (5.3 MB of content, about 13 KB each as the code-search
@@ -190,12 +190,38 @@ runs it six times more.
 | third to sixth | 0.5-1.0 ms | 0.5-0.9 ms | |
 
 The first search is 50 to 80 times the later ones, as the host saw (161-221 ms, then 2-4).
-The difference is what opening the shard's reader does once, in `ShardReader::refresh`:
+This is not only the first search after a start. Any search meets a segment its reader does
+not hold, and opens it inside the search, in `ShardReader::refresh`: after a start, after a
+flush or a merge (a merge's is the largest), or after the reader bound lets the index go.
+Opening the segment costs:
 
 - It reads the segment from the store whole: one 5.85 MB object, 17 to 37 ms.
 - It decodes it (`Segment::open`): the rest, about 55 to 75 ms. This is inferred as the
   remainder, since the search itself is under 1 ms after; it is not timed alone.
 
-A later search finds the segment held and pays only the refresh, a register list and read.
+A search that finds the segment held pays only the refresh, a register list and read.
 Measured only; nothing is changed.
+
+## 2027-01-01, `Segment::open` by stage, corvus-mars
+
+`MeasureDagda.DISABLED_SegmentOpen`, Release, one run at each size. The segments are built
+from the code-shaped files of the first-search measurement, with path and blob as keywords
+and content as a wildcard. Each stage is timed as it ends, through a `passed` function on
+`open` that only this measurement uses. It is therefore kept off develop, on commit 752a9ab
+(branch `measure/segment-open`); run the figures again from there.
+
+| Stage | 400 files, 5.85 MB | 4,000 files, 57.9 MB |
+|---|---|---|
+| checksum (CRC-32C of every byte) | 23.1 ms, 67% | 227.9 ms, 67% |
+| fields, ids, norms, columns | 0.3 ms | 1.5 ms |
+| stored (the wildcard's values, decoded and copied) | 1.8 ms, 5% | 19.2 ms, 6% |
+| dictionary (every term, every posting checked) | 9.3 ms, 27% | 91.8 ms, 27% |
+| whole | 34.4 ms, 5.9 ms a MB | 340.4 ms, 5.9 ms a MB |
+
+- The cost is linear in the segment's bytes. At this rate the code-search host's 1.3 GB root
+  costs about 7.7 s to open and its 234 MB one about 1.4 s.
+- Two thirds of it is the checksum. `crc32c` (fintan/segment/encoding.cpp) goes a byte at a
+  time through a table, about 250 MB/s.
+- Opened alone, a segment costs 34 ms. That is less than the 55-75 ms inferred from the first
+  search on three loaded nodes, so part of the remainder there was elsewhere.
 

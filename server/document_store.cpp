@@ -124,10 +124,12 @@ bool DocumentStore::Terms::valid(std::uint64_t seq, std::uint64_t epoch) const {
   return owner == epoch;
 }
 
-DocumentStore::Terms DocumentStore::terms(std::string_view index) {
+DocumentStore::Terms DocumentStore::terms(std::string_view index) { return terms_of(index, _documents.list(terms_prefix(index))); }
+
+DocumentStore::Terms DocumentStore::terms_of(std::string_view index, const Listed& listed) {
   Terms out;
   const auto prefix = terms_prefix(index);
-  for (const auto& [key, value] : _documents.list(prefix)) {
+  for (const auto& [key, value] : listed) {
     const auto epoch = parse_number(std::string_view(key).substr(prefix.size()));
     const auto first = parse_number(value);
     if (!epoch || !first) unreadable(key, "a term is an epoch and a _seq_no");
@@ -161,9 +163,15 @@ DocumentStore::Owned& DocumentStore::own(std::string_view index) {
 }
 
 std::optional<DocumentStore::Current> DocumentStore::current(std::string_view index, std::string_view hex, const Terms& terms) {
-  const auto prefix = docs_prefix(index) + std::string(hex) + "/";
+  return current_of(index, hex, _documents.list(doc_prefix(index, hex)), terms);
+}
+
+std::string DocumentStore::doc_prefix(std::string_view index, std::string_view hex) { return docs_prefix(index) + std::string(hex) + "/"; }
+
+std::optional<DocumentStore::Current> DocumentStore::current_of(std::string_view index, std::string_view hex, const Listed& listed, const Terms& terms) {
+  const auto prefix = doc_prefix(index, hex);
   std::optional<Current> out;
-  for (const auto& [key, value] : _documents.list(prefix)) {
+  for (const auto& [key, value] : listed) {
     const auto [seq, epoch] = written_at(key, std::string_view(key).substr(prefix.size()));
     if (!terms.valid(seq, epoch) || (out && out->seq > seq)) continue;
     const auto fields = words(key, value, 3);
@@ -276,6 +284,45 @@ std::optional<Stored> DocumentStore::get(std::string_view index, std::string_vie
   auto source = _sources.get(cur->object);
   if (!source) throw store::Unavailable("document store: the store does not return the source of [" + std::string(id) + "]");  // its holders may be away
   return Stored{std::move(*source), cur->seq, cur->epoch, cur->version};
+}
+
+std::vector<std::optional<Stored>> DocumentStore::get_many(const std::vector<std::pair<std::string, std::string>>& wanted) {
+  // Every index's terms and every document's registers from one view, then the sources together.
+  std::map<std::string, std::size_t, std::less<>> indexes;  // index to its terms' place among the prefixes
+  std::vector<std::string> prefixes;
+  for (const auto& [index, id] : wanted) {
+    index::check_index_name(index);
+    check_id(id);
+    if (indexes.try_emplace(index, prefixes.size()).second) prefixes.push_back(terms_prefix(index));
+  }
+  const auto first_doc = prefixes.size();
+  for (const auto& [index, id] : wanted) prefixes.push_back(doc_prefix(index, to_hex(id)));
+  const auto listed = _documents.list_many(prefixes);
+  std::map<std::string, Terms, std::less<>> terms;
+  for (const auto& [index, at] : indexes) terms.emplace(index, terms_of(index, listed[at]));
+
+  std::vector<std::optional<Current>> currents;
+  std::vector<std::string_view> objects;
+  for (std::size_t at = 0; at < wanted.size(); ++at) {
+    const auto& [index, id] = wanted[at];
+    auto cur = current_of(index, to_hex(id), listed[first_doc + at], terms.find(index)->second);
+    if (cur && cur->deleted) cur.reset();
+    currents.push_back(std::move(cur));
+  }
+  for (const auto& cur : currents)
+    if (cur) objects.push_back(cur->object);
+  auto sources = _sources.get_many(objects);
+
+  std::vector<std::optional<Stored>> out(wanted.size());
+  std::size_t next = 0;
+  for (std::size_t at = 0; at < wanted.size(); ++at) {
+    const auto& cur = currents[at];
+    if (!cur) continue;
+    auto& source = sources[next++];
+    if (!source) throw store::Unavailable("document store: the store does not return the source of [" + wanted[at].second + "]");  // its holders may be away
+    out[at] = Stored{std::move(*source), cur->seq, cur->epoch, cur->version};
+  }
+  return out;
 }
 
 std::optional<schema::Document> DocumentStore::document(std::string_view index, std::string_view id, std::uint64_t version, const std::string& object) {

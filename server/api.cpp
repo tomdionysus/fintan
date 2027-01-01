@@ -1892,7 +1892,7 @@ void Api::search(const Access& access, const Target& target, const json::value& 
         };
         try {
           auto reply = search_reply(
-              parts, merge_results(parts, from, size), [&](std::string_view index, std::string_view id) { return _documents.get(index, id); }, _highlighters,
+              parts, merge_results(parts, from, size), [&](const auto& hits) { return _documents.get_many(hits); }, _highlighters,
               ReplyOptions{.shards = got.shards,
                            .failures = std::move(got.failures),
                            .index_in_sort = !one,

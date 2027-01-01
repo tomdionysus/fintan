@@ -2,6 +2,22 @@
 
 The record, newest first.
 
+## 2027-01-01: ceiling 3, the batched `_source` fetch (`feature/hit-fetch`)
+
+- Measured first: a hit's fetch was two register lists (the index's terms, the document's
+  registers), each reading the space's converged head first, and an object get. On three
+  nodes, 171 hits of 36 KB: 3.47 ms a hit, the lists 73% of it.
+- The ports gained `Registers::list_many` (one view for several prefixes) and
+  `Objects::get_many` (serial by default; the Dagda adapter reads 32 at once, as `put_many`
+  writes). `DocumentStore::get_many` reads each index's terms once and each document's prefix
+  from one head read, then the sources together. The search reply's `Fetch` takes the page.
+- After: 0.80 ms a hit in pages of 10, 0.54 ms as one page of 171 (docs/measurements.md).
+- Gates: `ServerDocumentStore.APageOfHitsIsOneListAndOneGet` (one list, one get for a page
+  of seven over two indexes; each answer as `get` gives it) and `ServerSearch.Answers...`
+  (one fetch for the page). Breaks, run once: a get per source in `get_many` (red, 4 gets
+  for 1) and a fetch per hit in `search_reply` (red, 2 for 1); restored. Suite 505 of 505,
+  3 disabled; `tools/ci.sh check` clean; LLMS.yaml passes.
+
 ## 2027-01-01: step 4's follow-ups, for LDC (`feature/node-down-window`)
 
 - The window is stated in design 9.4, "After an owner stops". A node forwards only to an owner

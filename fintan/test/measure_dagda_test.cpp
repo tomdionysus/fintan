@@ -26,6 +26,7 @@
 #include "fintan/store/dagda_store.h"
 #include "fintan/test/fake_background.h"
 #include "fintan/test/generator.h"
+#include "server/document_store.h"
 
 // Measured, not asserted (design 7): the index service over Dagda on three in-process nodes, written on one and searched
 // on another, the same shapes as tools/fintan_measure's at a smaller size. Disabled, as no gate uses its figures; run it
@@ -94,6 +95,9 @@ class Timed final : public store::Objects, public store::Registers, public store
   std::optional<std::string> get(std::string_view id) override {
     return time("objects.get", [&] { return _on.objects.get(id); });
   }
+  std::vector<std::optional<std::string>> get_many(const std::vector<std::string_view>& ids) override {
+    return time("objects.get_many", [&] { return _on.objects.get_many(ids); });
+  }
   std::size_t max_bytes() const override { return _on.objects.max_bytes(); }
   void commit(std::vector<store::RegisterOp> ops) override {
     time("registers.commit", [&] {
@@ -106,6 +110,9 @@ class Timed final : public store::Objects, public store::Registers, public store
   }
   std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) override {
     return time("registers.list", [&] { return _on.registers.list(prefix); });
+  }
+  std::vector<std::vector<std::pair<std::string, std::string>>> list_many(const std::vector<std::string>& prefixes) override {
+    return time("registers.list_many", [&] { return _on.registers.list_many(prefixes); });
   }
   std::size_t watch(std::function<void()> notice) override { return _on.registers.watch(std::move(notice)); }
   void unwatch(std::size_t token) override { _on.registers.unwatch(token); }
@@ -121,6 +128,8 @@ class Timed final : public store::Objects, public store::Registers, public store
       return 0;
     });
   }
+
+  void clear() { _spent.clear(); }
 
   void print() const {
     for (const auto& [name, spent] : _spent)
@@ -248,7 +257,69 @@ void measure(const Shape& shape, std::uint64_t seed) {
   std::printf("  %zu queries on b (%zu refused): p50 %.0f us, p99 %.0f us, max %.0f us\n", shape.queries, refused, at(0.50), at(0.99), latencies.back());
 }
 
+// A search's hit fetch, as the server makes it (design 9: a hit's source is read from the document store, the truth):
+// the code-search host's shape, files of about 36 KB, written on a and fetched on b, each store call timed.
+void measure_hits(std::size_t hits) {
+  dagda::test::Cluster cluster;
+  for (const auto* name : {"a", "b", "c"}) cluster.add(name);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  On a(cluster[0]), b(cluster[1]);
+  const auto decode = [](std::string_view, std::string_view) { return fintan::schema::Document{}; };
+  const auto changed = [](std::string_view) {};
+  fintan::server::DocumentStore writer(a.objects, a.registers, a.leases, decode, changed);
+  Timed timed(b);
+  fintan::server::DocumentStore fetching(timed, timed, timed, decode, changed);
+  fintan::server::DocumentStore waiting(b.objects, b.registers, b.leases, decode, changed);
+
+  std::vector<std::string> ids, sources;
+  for (std::size_t at = 0; at < hits; ++at) {
+    ids.push_back("src/file" + std::to_string(at) + ".c");
+    std::string text = R"({"path": ")" + ids.back() + R"(", "content": ")";
+    while (text.size() < 36000) text += "int function_" + std::to_string(at) + "_" + std::to_string(text.size()) + "(void) { return 0; }\\n";
+    sources.push_back(text + R"("})");
+  }
+  std::vector<fintan::server::Edit> edits;
+  for (std::size_t at = 0; at < hits; ++at) edits.push_back({.id = ids[at], .source = sources[at], .expect = {}});
+  for (const auto& attempt : writer.write("code", edits)) ASSERT_FALSE(attempt.failed);
+  ASSERT_TRUE(dagda::test::wait_until([&] { return waiting.get("code", ids.back()).has_value(); }, kSettle)) << "b never saw the writes";
+
+  const auto report = [&](const char* how, Clock::time_point start, std::size_t bytes) {
+    const double seconds = seconds_since(start);
+    std::printf("hit fetch over Dagda, %s: %zu hits of about 36 KB on b, %zu bytes, %.3f s, %.0f us a hit\n", how, hits, bytes, seconds,
+                seconds * 1e6 / static_cast<double>(hits));
+    timed.print();
+    timed.clear();
+  };
+  auto start = Clock::now();
+  std::size_t bytes = 0;
+  for (const auto& id : ids) {
+    const auto got = fetching.get("code", id);
+    ASSERT_TRUE(got) << id;
+    bytes += got->source.size();
+  }
+  report("one by one", start, bytes);
+
+  // In pages, as a search reply asks: Elasticsearch's default size, then the whole window at once.
+  for (const std::size_t size : {std::size_t{10}, hits}) {
+    start = Clock::now();
+    bytes = 0;
+    for (std::size_t from = 0; from < hits; from += size) {
+      std::vector<std::pair<std::string, std::string>> page;
+      for (std::size_t at = from; at < std::min(hits, from + size); ++at) page.emplace_back("code", ids[at]);
+      for (const auto& got : fetching.get_many(page)) {
+        ASSERT_TRUE(got);
+        bytes += got->source.size();
+      }
+    }
+    const auto how = "in pages of " + std::to_string(size);
+    report(how.c_str(), start, bytes);
+  }
+}
+
 }  // namespace
+
+TEST(MeasureDagda, DISABLED_HitFetch) { measure_hits(171); }
 
 TEST(MeasureDagda, DISABLED_ManySmallIndexes) { measure(Shape{"mail-shaped", 200, 50, 1, 2000}, 1); }
 

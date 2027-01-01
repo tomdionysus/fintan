@@ -114,10 +114,11 @@ struct Found {
   std::vector<AggregationShape> shapes;                // one for each
 };
 
-// A hit's stored document; none when it has gone since the search, and the hit is then left out. A search that asks
-// nothing of the store (no source, no highlight, no version, no sequence number) fetches nothing: its hits are what the
-// index holds, as a near-real-time search gives them.
-using Fetch = std::function<std::optional<Stored>(std::string_view index, std::string_view id)>;
+// The stored documents of a page of hits, each (index, id) in the order asked, at once: one call for the page, not one a
+// hit. A document is none when it has gone since the search, and its hit is then left out. A search that asks nothing of
+// the store (no source, no highlight, no version, no sequence number) fetches nothing: its hits are what the index holds,
+// as a near-real-time search gives them.
+using Fetch = std::function<std::vector<std::optional<Stored>>(const std::vector<std::pair<std::string, std::string>>& hits)>;
 
 struct ReplyOptions {
   std::size_t shards = 1;             // every index's shards

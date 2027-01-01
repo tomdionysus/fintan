@@ -127,3 +127,25 @@ trigrams or skip data would narrow that (design 10, the audit's ceilings in ACTI
 The server's hit fetch is not in these figures: a search with `_source: false` and
 nothing else of the store now fetches nothing (`ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`).
 
+## 2027-01-01, the hit fetch over Dagda, corvus-mars
+
+Three in-process Dagda nodes (`MeasureDagda.DISABLED_HitFetch`), Release, one run. 171
+documents of about 36 KB (6.2 MB) written on a, then fetched on b as a search's hits are,
+each store call timed. One by one is what `DocumentStore::get` does for each hit: two
+register lists (the index's terms and the document's registers, each first reading the
+space's converged head) and an object get. A page is `DocumentStore::get_many`: every
+register read after one head read, then the sources got 32 at once.
+
+| Fetch | A hit | Whole | Register calls | Object calls |
+|---|---|---|---|---|
+| one by one, before (develop 4a7e985) | 3,472 us | 594 ms | 342 lists, 434 ms | 171 gets, 155 ms |
+| one by one, after | 3,126 us | 535 ms | 342 lists, 379 ms | 171 gets, 150 ms |
+| pages of 10 | 804 us | 137 ms | 18 list_many, 101 ms | 18 get_many, 34 ms |
+| one page of 171 | 541 us | 92 ms | 1 list_many, 63 ms | 1 get_many, 28 ms |
+
+The register reads were 73% of the cost, not the object gets: a list costs its head read,
+and each hit had two. A page now reads the head once and the terms once for each index; the
+document prefixes (0.37 ms each) are what is left, and the sources come back in a fifth of
+the time side by side. The work count is `ServerDocumentStore.APageOfHitsIsOneListAndOneGet`
+and `ServerSearch.AnswersInElasticsearchsShape` (one fetch for the page).
+

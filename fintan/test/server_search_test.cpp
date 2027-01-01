@@ -396,6 +396,21 @@ TEST(ServerSearch, ReadsTheAggregationsAndTheSourceFilter) {
   EXPECT_EQ(search_of(R"({"aggs": {"x": {}}})"), "parsing_exception");
 }
 
+namespace {
+
+// A page's fetch made of one hit's: each (index, id) asked of `one` in turn, and `pages` counting the calls for a page.
+template <typename One>
+fintan::server::Fetch page_of(One one, std::size_t* pages = nullptr) {
+  return [one, pages](const std::vector<std::pair<std::string, std::string>>& hits) {
+    if (pages) ++*pages;
+    std::vector<std::optional<fintan::server::Stored>> out;
+    for (const auto& [index, id] : hits) out.push_back(one(index, id));
+    return out;
+  };
+}
+
+}  // namespace
+
 TEST(ServerSearch, AnswersInElasticsearchsShape) {
   const auto search = parse_search(parsed(R"({"sort": [{"count": "desc"}], "_source": {"excludes": ["secret", "user.pass*"]}, "seq_no_primary_term": true,
     "aggs": {"tags": {"terms": {"field": "tag", "size": 1}}, "days": {"date_histogram": {"field": "at", "fixed_interval": "1d"}},
@@ -409,15 +424,19 @@ TEST(ServerSearch, AnswersInElasticsearchsShape) {
                           query::AggregationResult{.name = "flags", .value = std::vector<query::Bucket>{{std::string("true"), 3}}},
                           query::AggregationResult{.name = "prices", .value = query::Stats{.count = 2, .min = 1, .max = 2.5, .sum = 3.5, .avg = 1.75}},
                           query::AggregationResult{.name = "none", .value = query::Stats{}}};
-  const auto fetch = [](std::string_view index, std::string_view id) -> std::optional<fintan::server::Stored> {
-    EXPECT_EQ(index, "idx");
-    if (id != "a") return std::nullopt;
-    return fintan::server::Stored{
-        .source = R"({"title": "t", "secret": 1, "user": {"name": "n", "password": "p"}})", .seq_no = 4, .primary_term = 2, .version = 3};
-  };
+  std::size_t pages = 0;
+  const auto fetch = page_of(
+      [](std::string_view index, std::string_view id) -> std::optional<fintan::server::Stored> {
+        EXPECT_EQ(index, "idx");
+        if (id != "a") return std::nullopt;
+        return fintan::server::Stored{
+            .source = R"({"title": "t", "secret": 1, "user": {"name": "n", "password": "p"}})", .seq_no = 4, .primary_term = 2, .version = 3};
+      },
+      &pages);
   const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = search, .results = results}};
   const auto found = fintan::server::merge_results(parts, 0, 10);
   const auto reply = fintan::server::search_reply(parts, found, fetch, {}, {.shards = 2, .typed_keys = false, .total_as_int = false});
+  EXPECT_EQ(pages, 1u);  // the page's two hits asked of the store at once
   EXPECT_EQ(json::value(reply), parsed(R"({
     "took": 0, "timed_out": false, "_shards": {"total": 2, "successful": 2, "skipped": 0, "failed": 0},
     "hits": {"total": {"value": 3, "relation": "eq"}, "max_score": null, "hits": [
@@ -446,10 +465,10 @@ TEST(ServerSearch, FetchesNoHitThatAsksNothingOfTheStore) {
   results.total = 2;
   results.hits = {query::Hit{.id = "a", .score = 2, .sort = {2.0}}, query::Hit{.id = "b", .score = 1, .sort = {1.0}}};  // a score order's value is the score
   std::size_t fetched = 0;
-  const auto fetch = [&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
+  const auto fetch = page_of([&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
     ++fetched;
     return std::nullopt;
-  };
+  });
   const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = search, .results = results}};
   const auto reply = fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 10), fetch, {}, {});
   EXPECT_EQ(fetched, 0u);
@@ -485,9 +504,9 @@ json::value highlighted(std::string_view body, std::string_view source) {
   query::Results results;
   results.total = 1;
   results.hits = {query::Hit{.id = "a", .score = 1, .sort = {}}};
-  const auto fetch = [&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
+  const auto fetch = page_of([&](std::string_view, std::string_view) -> std::optional<fintan::server::Stored> {
     return fintan::server::Stored{.source = std::string(source), .seq_no = 0, .primary_term = 1, .version = 1};
-  };
+  });
   const std::vector<fintan::server::SearchedIndex> parts{{.index = "idx", .search = parse_search(parsed(body), fields), .results = results}};
   const auto reply =
       fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 10), fetch, {.engines = {{"plain", &plain}}, .fallback = "plain"}, {});

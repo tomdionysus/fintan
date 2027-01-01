@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2061,15 +2062,25 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
   const auto scored =
       !search.sorted || std::any_of(search.request.sort.begin(), search.request.sort.end(), [](const query::SortKey& key) { return key.field.empty(); });
   const auto filtered = !search.source.includes.empty() || !search.source.excludes.empty();
+  // The store is asked only for what the reply shows of it, and once for the page.
+  const auto fetched = [&](std::size_t part) {
+    return search.source.enabled || !parts[part].search.highlights.empty() || search.version || search.seq_no_primary_term;
+  };
+  std::vector<std::pair<std::string, std::string>> wanted;
+  for (const auto& [part, hit] : found.hits)
+    if (fetched(part)) wanted.emplace_back(parts[part].index, hit.id);
+  auto stores = wanted.empty() ? std::vector<std::optional<Stored>>{} : fetch(wanted);
+  if (stores.size() != wanted.size())
+    throw std::logic_error("search_reply: the fetch answered " + std::to_string(stores.size()) + " of " + std::to_string(wanted.size()));
+  std::size_t next = 0;
   json::array hits;
   std::optional<double> best;
   for (const auto& [part, hit] : found.hits) {
     const auto& index = parts[part].index;
     const auto& highlights = parts[part].search.highlights;
-    // The store is asked only for what the reply shows of it: each fetch is a round trip to it.
     std::optional<Stored> stored;
-    if (search.source.enabled || !highlights.empty() || search.version || search.seq_no_primary_term) {
-      stored = fetch(index, hit.id);
+    if (fetched(part)) {
+      stored = std::move(stores[next++]);
       if (!stored) continue;
     }
     json::object entry{{"_index", index}, {"_id", hit.id}};

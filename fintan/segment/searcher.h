@@ -24,6 +24,7 @@ namespace fintan::segment {
 // What a search did beyond reading postings, counted so that a test can hold its cost without a clock.
 struct Work {
   std::size_t documents_checked = 0;  // wildcard candidates whose stored values were read to confirm them
+  std::size_t fields_read = 0;        // hits whose asked fields were read: the window given, never every match
 };
 
 // The request over one segment, its deleted documents left out: the reference index's answer for the same documents

@@ -152,3 +152,25 @@ nodes and 0.42 ms on one, the fetch about 72% of it; writing the 30 KB answer, u
 The work count is `ServerDocumentStore.APageOfHitsIsOneListAndOneGet`
 and `ServerSearch.AnswersInElasticsearchsShape` (one fetch for the page).
 
+## 2027-01-01, ceiling 4, doc values from the index, corvus-mars
+
+The same run's last step (`MeasureDagda.DISABLED_HitFetch`), Release, best of 20. The 171
+documents' path and blob, as keywords, in one segment. Each reply is built by
+`segment::search` and `search_reply`, with a store that counts what it is asked: it was asked
+nothing. This is the code-search host's new request, `_source: false` and
+`docvalue_fields: ["path", "blob"]`, set against the same search without fields and against
+the same values read from the sources.
+
+| Reply, one page of 171 sorted by path | Whole | A hit | Bytes |
+|---|---|---|---|
+| `_source: ["path", "blob"]`, fetched (one node) | 69 ms | 409 us | 30,501 |
+| `_source: ["path", "blob"]`, fetched (three nodes) | 115 ms | 681 us | 30,501 |
+| `_source: false` | 0.97 ms | 5.7 us | 16,076 |
+| `_source: false`, `docvalue_fields: ["path", "blob"]` | 2.02 ms | 11.8 us | 31,014 |
+
+The doc values cost about 6 us a hit over the plain search: two ordinal reads and a term
+each, and the JSON. That is about 34 times less than the fetch on one node and 55 times
+less on three. The work count is `SegmentFields.GivesEachHitItsValuesReadForTheWindowOnly`
+(8 values read for a window of 3 from 5 among 50) and
+`ServerApi.DocValueFieldsAskNothingOfTheStore`.
+

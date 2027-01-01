@@ -86,6 +86,8 @@ class FakeCluster {
     bool operator==(const Trips&) const = default;
   };
   const Trips& trips() const { return _trips; }
+  // Called inside each get and get_many, before it answers: a test's clock stepped while the store reads.
+  void on_get(std::function<void()> hook) { _on_get = std::move(hook); }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }
   // Each object `change` gives new bytes for takes them under its id, as a store holding what another version wrote.
   void rewrite(const std::function<std::optional<std::string>(std::string_view id, const std::string& bytes)>& change) {
@@ -115,6 +117,7 @@ class FakeCluster {
   std::map<std::string, index::WriterLease> _leases;
   std::map<std::string, bool> _released;
   std::map<std::size_t, std::function<void()>> _watches;
+  std::function<void()> _on_get;
   std::size_t _next_watch = 1;
   std::size_t _refusals = 0;
   bool _lose_reply = false;
@@ -146,11 +149,13 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
 
   std::optional<std::string> get(std::string_view id) override {
     ++_cluster._trips.gets;
+    if (_cluster._on_get) _cluster._on_get();
     return got(id);
   }
 
   std::vector<std::optional<std::string>> get_many(const std::vector<std::string_view>& ids) override {
     ++_cluster._trips.gets;
+    if (_cluster._on_get) _cluster._on_get();
     std::vector<std::optional<std::string>> out;
     for (const auto id : ids) out.push_back(got(id));
     return out;

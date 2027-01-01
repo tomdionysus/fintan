@@ -2,6 +2,30 @@
 
 The record, newest first.
 
+## 2027-01-01: ceiling 4, `docvalue_fields` from the index, and `took` holding the fetch (`feature/hit-fields`)
+
+- Tom: Fintan is an Elasticsearch server first. So the body takes `docvalue_fields` (doc
+  values, which is what the index holds), and `fields` stays "not yet".
+  - The library: `query::Request::fields`, `query::Hit::fields` and `Work::fields_read`.
+    `fill_fields` reads the page's hits alone, each from the part holding it live; a text or
+    wildcard field is refused. The shard wire is at version 3, and 1 and 2 are refused.
+  - The server: strings or `{"field": x}`. A pattern, `format` or a wildcard field is "not
+    yet", and a text field gets Elasticsearch's fielddata error. The reply's `"fields"` asks
+    nothing of the store.
+  - `took` is asked after the fetch, as Elasticsearch's holds its fetch phase (Argus's finding).
+- Measured (docs/measurements.md): 171 hits of Argus's shape take 2.02 ms from the index,
+  against 69 ms fetched on one node (115 ms on three).
+- Gates:
+  - `SegmentFields.*` (4): by count, 8 values read for a page of 3 from 50.
+  - `ServerSearch.GivesDocValueFieldsFromTheIndexWithoutTheStore`.
+  - `ServerShardCodec` (fields round trip; versions 1 and 2 refused).
+  - `ServerApi.ASearchsTookHoldsItsFetch` and `ServerApi.DocValueFieldsAskNothingOfTheStore`.
+- Breaks, run once:
+  - Fields filled before the page is cut: red, 50 reads for 8.
+  - `took` measured before the fetch: red, 0 for 30.
+  - Both restored.
+- Suite 516 of 516, 3 disabled; `tools/ci.sh check` clean.
+
 ## 2027-01-01: a page's reads stop at the first failure (LDC on 416ad65, `feature/get-many-stop`)
 
 - `DagdaObjects::get_many` kept starting reads after a failure: a page of N failed after

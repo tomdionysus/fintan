@@ -568,7 +568,7 @@ Results ReferenceIndex::search(const query::Request& request) const {
 
   const Scores matched = evaluate(request.query);
   std::vector<Hit> hits;
-  for (const auto& [id, score] : matched) hits.push_back({id, score, values_of(id, score)});
+  for (const auto& [id, score] : matched) hits.push_back({id, score, values_of(id, score), {}});
   std::sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) { return compare(a.sort, a.id, b.sort, b.id) < 0; });
 
   Results results;

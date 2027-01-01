@@ -2,47 +2,28 @@
 
 ## Resume here
 
-**2027-01-01, 14:45Z.** In one screen:
-- **Done:** 1. every object at `persisted` (75193cc); 2. docs/cluster.md on
-  `feature/cluster-4f` says so (8e3c2b6); 3. a segment the store does not return is asked
-  again, then rebuilt past `missing_ms` (12528ff); 3b below. All in COMPLETED. Leave
-  `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **Done: 3b, LDC's three points on 12528ff** (`feature/missing-backoff`, merged;
-  COMPLETED): the backoff (1 s doubling to 60 s), a missing source `Unavailable` so a
-  rebuild waits for it, and a running merge's missing input on the same rule. Tom told.
-- **Done: 4, the one-node-down case** (develop e846945), and LDC's two follow-ups (develop
-  8018c25: the forwarding window in design 9.4 and docs/cluster.md on 4f; a forwarded
-  write is whole or not made). COMPLETED.
-- **Done since:** the operator's note in docs/cluster.md (4f b30fbe9): a stopped node's last
-  writes may be unreadable until it returns, and lost if it never does. LDC withdrew its
-  "find it while n2 is down" step under Tom's ruling.
-- **Done: 6, ceiling 3, the batched `_source` fetch** (`feature/hit-fetch`): a page of hits
-  is one register `list_many` (one head read) and one object `get_many` (32 at once). 171
-  hits of 36 KB on b: 3.47 ms a hit one by one, 0.80 ms in pages of 10, 0.54 ms as one page
-  (docs/measurements.md). COMPLETED. Tell the code-search host the sha; LDC the sha and counts.
-- **Done: LDC's mend on 416ad65** (`feature/get-many-stop`): a page's reads stop at the first
-  failure (`store::at_once`, shared with `put_many`, which tries every put). COMPLETED.
-- **A finding, in hand with the mend (Argus on 416ad65):** its single-node fintand still
-  pays about 4 ms a hit with `_source: [path, blob]` (89 hits 465-516 ms, 153 ms without),
-  size 1000, sorted by path. My measurement timed only the store calls, on three nodes.
-  `MeasureDagda.DISABLED_HitFetch` now also times the whole `search_reply` (Argus's body,
-  fetch split out) and the reply's write, on one node and on three. Measured: 171 hits of
-  36 KB, one node, the whole reply 0.42 ms a hit (the fetch 72% of it), so neither the
-  store calls nor the parse explain 4 ms. Asked Argus for the reply's `took` and the hits'
-  source bytes, to place the rest: in fintand (HTTP, the worker, the disk store) or outside.
-- **Then ceiling 4:** a hit's `fields` (and `docvalue_fields`) from the segment's stored
-  values for the kept window only (`Segment::find`, `stored_of`), carried on the shard wire,
-  so a host gets `blob` without the document store. The code-search host sends
-  `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads `fields.x[0]`.
-- **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
+**2027-01-01, 17:40Z.** In one screen:
+- **Done today, all in COMPLETED:** every object at `persisted`; the missing-segment
+  retry and rebuild with LDC's points; the one-node-down case; ceiling 3, the batched
+  `_source` fetch (416ad65); LDC's mend, a page's reads stop at the first failure (f213d27,
+  accepted 509/509). Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
+- **Done: ceiling 4 and `took`** (`feature/hit-fields`, merged, in COMPLETED). Argus's
+  request, `_source: false` with `docvalue_fields: ["path","blob"]`, takes 2.0 ms for 171
+  hits, against 69 ms fetched, and asks nothing of the store. Send the sha and counts to
+  Argus and LDC.
+- **In hand: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
+  then 2-4). LDC: measure only, and send where it goes before deciding.
+- **Next, in order:** ceilings 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
   waits for Dagda 0.9.0.
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
   git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
   (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
-  hit, so it waits for the batched fetch (ceiling 3), then keyword values (4), and will
-  measure a larger tree then; tell it the sha. LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
+  hit; ceiling 3 is in (416ad65), ceiling 4 is in; tell it
+  the sha, and it will measure. Its 4 ms a hit is placed (the client's tunnel and cold calls; on loopback 0.4 ms
+  a hit of fetch, as mine), LDC accepted, no mend. It also asks a test report on its
+  0.2.0-rc.1 (first report sent; report faults as they come). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
   MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
   a gate, and a commit finishes short when peers are slow).
 - **Lessons (the three concept mistakes, 2026-12-31 to 2027-01-01):** the design's
@@ -67,9 +48,8 @@
 3. Done (`feature/hit-fetch`): a page of hits is one register read and one object batch.
    Left: each document's register prefix is still listed (0.37 ms each, after one head read);
    keeping the source in the segment would remove the store from a search altogether.
-4. `fields`, `docvalue_fields` and `stored_fields` are refused ("not yet"), so a host cannot
-   ask for a keyword's value without the whole source. The segment holds keyword ordinals and
-   could answer; the library's hit and the shard wire would carry the values.
+4. Done (`feature/hit-fields`): `docvalue_fields` from the segment's columns for the page
+   alone, the store asked nothing. Left: `fields` and `stored_fields` stay "not yet".
 5. Each search refreshes each reader (a register list of manifests) and gathers statistics in
    a first pass over the query before the second; match_all of size 0 over 388 documents takes
    3 ms, which is the floor.
@@ -300,6 +280,24 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01, the search body takes `docvalue_fields`, not `fields`, for values from the
+  index (Tom: "Fintan MUST be compatible with ElasticSearch clients and match or exceed a
+  standard ElasticSearch server"). Reason: Elasticsearch's `fields` gives values as the
+  source holds them (text fields too, source order), so serving it from the columns would
+  answer differently; `fields` waits until it is served from the source as Elasticsearch
+  does.
+- 2027-01-01, `took` is measured after the fetch (Argus's finding, LDC's red by an injected
+  clock). Reason: Elasticsearch's took holds the query and fetch phases.
+- 2027-01-01, `put_many` runs without the stop that `get_many` has (LDC agreed). Reason:
+  each put is its own edit's answer, so one failing fails only its edit; the others must
+  still be tried.
+- 2027-01-01, ceiling 4 serves `fields` from the index's columns for the kept window, and
+  refuses a text or wildcard field. Reason: the keyword columns already hold `path` and
+  `blob`, so the hit needs no store read; Elasticsearch refuses `docvalue_fields` on a
+  field without doc values likewise.
+- 2027-01-01, the 4 ms a hit on the code-search host is placed by measurement before any
+  mend (LDC). Reason: that node is the real user, and the in-process whole reply is 0.42 ms
+  a hit, so a mend now would be a guess.
 - 2027-01-01, the one-node-down case moves n2's leases by short windows, not stepped clocks
   (Tom, asked). Reason: the node's steady clock also drives its heartbeats, and Dagda's
   fixture warns that a stepped clock makes live peers look dead; a take-over by the test

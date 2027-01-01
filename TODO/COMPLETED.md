@@ -2,6 +2,16 @@
 
 The record, newest first.
 
+## 2027-01-01: CRC-32C by slicing-by-8, no machine names, release 0.1.0 prepared (9bca01a)
+
+- `crc32c` by slicing-by-8, format unchanged: 1006 MB/s against 224 on buildd (Pi 5). The
+  tests compare it with a bit-by-bit reference and the old one-table function at every length
+  0-64 and start 0-7, and split it anywhere. Break (tables 6 and 7 swapped): the three Crc32c
+  tests red. Gate: 518/518, 6 disabled, buildd:/root/fintan-work/gate-crc-slicing.log. LDC
+  accepted 34ebaa7 and left the CPU instruction closed.
+- Build machines are builda to builde in tracked files; private paths out (cef190a).
+- CHANGELOG.md's first entry; README, docs/formats.md and the map say 0.1.0 is released.
+
 ## 2027-01-01: the long past 2^53 as a known difference, open timed by stage, the format 3 draft (07c6e92)
 
 - `ServerApi.DISABLED_ALongPast2To53IsExact` confirms LDC's finding: ...993 reads as ...992

@@ -9,6 +9,8 @@
 
 #include <array>
 #include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace fintan::segment {
@@ -17,23 +19,40 @@ namespace {
 // The reflected Castagnoli polynomial.
 constexpr std::uint32_t kCastagnoli = 0x82F63B78u;
 
-constexpr std::array<std::uint32_t, 256> crc_table() {
-  std::array<std::uint32_t, 256> table{};
+// Slicing by eight: table 0 is the byte-at-a-time table, and table k is a byte's remainder followed by k zero bytes,
+// so eight bytes are folded in with eight lookups instead of eight dependent steps.
+using CrcTables = std::array<std::array<std::uint32_t, 256>, 8>;
+
+constexpr CrcTables crc_tables() {
+  CrcTables tables{};
   for (std::uint32_t i = 0; i < 256; ++i) {
     std::uint32_t crc = i;
     for (int bit = 0; bit < 8; ++bit) crc = (crc & 1) ? (crc >> 1) ^ kCastagnoli : crc >> 1;
-    table[i] = crc;
+    tables[0][i] = crc;
   }
-  return table;
+  for (std::size_t k = 1; k < 8; ++k)
+    for (std::size_t i = 0; i < 256; ++i) tables[k][i] = (tables[k - 1][i] >> 8) ^ tables[0][tables[k - 1][i] & 0xff];
+  return tables;
 }
 
-constexpr std::array<std::uint32_t, 256> kCrcTable = crc_table();
+constexpr CrcTables kCrcTables = crc_tables();
+
+std::uint32_t byte_at(const char* at, int i) { return static_cast<std::uint8_t>(at[i]); }
 
 }  // namespace
 
 std::uint32_t crc32c(std::string_view bytes, std::uint32_t crc) {
+  const auto& t = kCrcTables;
   crc = ~crc;
-  for (const char byte : bytes) crc = kCrcTable[(crc ^ static_cast<std::uint8_t>(byte)) & 0xff] ^ (crc >> 8);
+  const char* at = bytes.data();
+  std::size_t left = bytes.size();
+  for (; left >= 8; left -= 8, at += 8) {
+    // The bytes are read one at a time, so the order is the format's on any machine and no read is unaligned.
+    const std::uint32_t low = crc ^ (byte_at(at, 0) | byte_at(at, 1) << 8 | byte_at(at, 2) << 16 | byte_at(at, 3) << 24);
+    crc = t[7][low & 0xff] ^ t[6][(low >> 8) & 0xff] ^ t[5][(low >> 16) & 0xff] ^ t[4][low >> 24] ^ t[3][byte_at(at, 4)] ^ t[2][byte_at(at, 5)] ^
+          t[1][byte_at(at, 6)] ^ t[0][byte_at(at, 7)];
+  }
+  for (; left > 0; --left, ++at) crc = t[0][(crc ^ byte_at(at, 0)) & 0xff] ^ (crc >> 8);
   return ~crc;
 }
 

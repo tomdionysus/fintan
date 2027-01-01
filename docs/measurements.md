@@ -224,3 +224,19 @@ and content as a wildcard. Each stage is timed as it ends, through a `passed` fu
   time through a table, about 250 MB/s.
 - Opened alone, a segment costs 34 ms. That is less than the 55-75 ms inferred from the first
   search on three loaded nodes, so part of the remainder there was elsewhere.
+
+
+## 2027-01-01, CRC-32C by slicing-by-8, buildd
+
+`MeasureCrc32c.DISABLED_Throughput` (fintan/test/segment_encoding_test.cpp), Release, 64 MiB
+of random bytes, best of five runs of each. buildd is a Raspberry Pi 5, four Cortex-A76 cores,
+shared, at nice 19. The format is unchanged: both give the same checksum.
+
+| `crc32c` | Throughput | Per MB |
+|---|---|---|
+| a byte at a time through one table (before) | 224 MB/s | 4.47 ms |
+| slicing-by-8, eight tables, bytes read one at a time | 1006 MB/s | 0.99 ms |
+
+- 4.5 times the speed. At the stage shares above, `Segment::open` falls from about 5.9 to
+  about 2.8 ms a MB, with the dictionary now the larger part.
+- At 1 GB/s on this machine, the CPU's own CRC-32C instruction is not needed yet.

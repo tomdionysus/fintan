@@ -170,9 +170,10 @@ dagda::NodeOptions store_options(const config::Settings& settings, const dannan:
   if (!path) throw config::ConfigError("storage.data.path is required: segments and sources live in the store's DATA directory");
   if (!limit) throw config::ConfigError("storage.data.limit is required with storage.data.path");
   out.pool.backends.push_back({*path, static_cast<std::uint64_t>(*limit), static_cast<std::uint64_t>(reserve.value_or(0))});
-  // Each object is placed on `copies` nodes. write_copies is a retention target, not a write quorum: retain_data claims each
-  // object on up to that many of the nodes holding it, which keeps it from collection there, and each object claimed on fewer
-  // counts in claim.data_barrier.under_claimed. A write never waits on it; it answers by its Durability alone. A control claim
+  // Each object is placed on `copies` nodes. write_copies is a retention target, not a write quorum: a commit's claim barrier
+  // (retain_data) claims each object on up to that many of the nodes holding it, first placing it again on ranked nodes that
+  // lack it when fewer hold it. A write is acknowledged by its durability level, not by write_copies (Dagda, 0.8.6); Fintan
+  // puts every object at persisted (fintan/store/dagda_store.cpp), so the copies beyond the first are owed and paid afterwards. A control claim
   // and a register space's merges, foundings and policy commits are sought on the same majority (Dagda's ruling, 2026-12-31).
   // Every member must run the same count: the exchange advertises it.
   const auto copies = copies_of(settings);

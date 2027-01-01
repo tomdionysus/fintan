@@ -3,33 +3,29 @@
 ## Resume here
 
 **2027-01-01, 02:30Z.** In one screen:
-- **In hand: the durability mend, step 1**, branch `feature/objects-persisted` (off develop
-  8d8ab2c; it replaces `feature/write-level`, whose 3d5bb9f is wrong and whose plan commits
-  develop supersedes: leave it, never merge it). WRITTEN in the working tree, UNCOMMITTED,
-  NOT BUILT: `DagdaObjects` names `persisted` for put and put_many (one adapter serves
-  segments and sources; Tom: both at `persisted`, Decisions); tests
-  `StoreDagda.APutIsTakenOnTheOneDiskLeft` (R=3, two stopped, put and put_many taken) and
-  `StoreDagda.APutNoDiskCanTakeIsUnavailable` (the one member up has `hosts_extents = false`);
-  settings comment on `write_copies`; design 2 names each kind's level (section 4 already
-  said `persisted` on develop). Next: claim 2 cores on mars; rsync, touch, build, run the
-  two; one break, `replicated`, run once: the first red (put refused); restore, the whole
-  suite; COMPLETED entry; commit, merge `--no-ff`, push; LDC the sha and counts. Watch: if
-  the no-disk put waits on the stopped members to its hour deadline, the test hangs; then
-  ask Dagda how `persisted` learns no disk is left.
+- **Done: the durability mend, step 1** (`feature/objects-persisted`, merged to develop;
+  COMPLETED). Every object at `persisted`; whole suite 498 of 498 on mars. Leave
+  `feature/write-level` (3d5bb9f is wrong): never merge it.
 - **Then, in order:** 2. docs/cluster.md on `feature/cluster-4f` (34f9898, pushed) says
-  objects at `replicated`: correct to `persisted`. 3. Check, do not assume: a manifest can
-  spread before the segments it names have further copies; if the writer's node is lost for
-  good a successor finds a manifest naming a segment nobody holds; a derived index must
-  rebuild that shard from the change log, not fail. Find out what Fintan does, tell Tom
-  before anything rests on it. 4. Reshape the one-node-down case (the stash "one-node-down
+  objects at `replicated`: correct to `persisted`. 3. A manifest naming a segment the
+  store does not return: found (2027-01-01) that `fetch` in fintan/index/shard.cpp throws
+  `FormatError` for the writer, the reader and a merge, and `Indexes::tick` marks the index
+  unreadable, with no retry and no rebuild. At `persisted` a fresh segment's one holder being
+  down looks the same (Dagda 0.8.6: a dead member is never asked, so the read ends
+  `not_found`). Tom: ask Dagda first; Dagda's answer is in Decisions. Next: put the choice
+  to Tom (recommend: a named object missing is unavailable, retried each tick; after a bound
+  the writer rebuilds the shard from its change log, the evidence saying "holders unheard";
+  on 0.9.0 `settle_absence` proves a loss), then build it. 4. Reshape the one-node-down case (the stash "one-node-down
   case"): while n2 is down the two left answer from what they hold, never an error; writes
   go on once a left node takes the index, by stepping the lease term and Dannan's failure
   detection (`ClusterNodeOptions::network_wall`; LDC: force it, never wait); n2 back,
   everything it acknowledged is seen on all three; the reason in the commit. 5. Draft 4g on
   `feature/cluster-4f` (below). 6. The audit's ceilings in Tom's order (below).
-- **Who waits:** [the code-query tool] (the code-search host) reruns its acceptance against
-  git grep on develop 88a29bc, end to end through fintand; its figures may reorder the
-  ceilings. LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
+- **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
+  git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
+  (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
+  hit, so it waits for the batched fetch (ceiling 3), then keyword values (4), and will
+  measure a larger tree then; tell it the sha. LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
   MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
   a gate, and a commit finishes short when peers are slow).
 - **Lessons (the three concept mistakes, 2026-12-31 to 2027-01-01):** the design's
@@ -287,6 +283,15 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **A missing segment: ask Dagda before choosing (Tom, 2027-01-01).** Dagda's answer:
+  at 0.8.6 a read whose only holder is offline ends `not_found`, like an object lost for
+  good; 0.9.0 (contract 10) adds `ReadOptions::settle_absence`, giving `absent` (the nodes
+  that said no in two rounds), `settled` and `claimed`; a loss is proven only when `settled`
+  and `absent` covers every agreed member. Dagda recommends, as Fintan's choice: a segment a
+  manifest names and not found is a reason to retry first; retry on a bound with backoff,
+  then rebuild from the change log and say the holders stayed unheard. The owed copies of a
+  `persisted` write are paid when members return, with nothing asked of Fintan.
 
 - **Every object is at `persisted`, document sources too (Tom, 2027-01-01).** One objects
   adapter serves segments and sources; asked whether sources should be `replicated` or

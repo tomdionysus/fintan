@@ -30,7 +30,8 @@
 
 namespace fintan::store {
 
-// Objects in the node's domain, written at Dagda's default acknowledgement level (replicated).
+// Objects in the node's domain, written at `persisted`, named: on the disk that took them
+// before a put returns; Dagda pays the copies owed afterwards.
 class DagdaObjects final : public Objects {
  public:
   // `max_bytes`: the node's extent size (dagda::store::DistributedStoreOptions::extent_size), the largest object.

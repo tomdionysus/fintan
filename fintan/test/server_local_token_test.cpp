@@ -138,7 +138,7 @@ TEST(LocalToken, AFileHoldingAnythingButOneTokenStopsTheStart) {
 TEST(LocalToken, OnlyThisMachinesOwnAddressesAreLoopback) {
   namespace ip = boost::asio::ip;
   for (const auto* own : {"127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"}) EXPECT_TRUE(is_loopback(ip::make_address(own))) << own;
-  for (const auto* other : {"10.44.1.247", "0.0.0.0", "::", "::ffff:10.0.0.1", "fe80::1", "128.0.0.1"})
+  for (const auto* other : {"10.9.8.7", "0.0.0.0", "::", "::ffff:10.0.0.1", "fe80::1", "128.0.0.1"})
     EXPECT_FALSE(is_loopback(ip::make_address(other))) << other;
 }
 

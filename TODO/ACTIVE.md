@@ -2,80 +2,64 @@
 
 ## Resume here
 
-**2027-01-01, 18:00Z.** In one screen:
-- **Done today, all in COMPLETED:**
-  - every object at `persisted`; the missing-segment retry and rebuild; the one-node-down case;
-  - ceiling 3 (416ad65); LDC's get_many stop (f213d27);
-  - ceiling 4, `docvalue_fields` from the index, and `took` holding the fetch (15a784f,
-    516/516, accepted). Its wording is corrected to "each shard's window" (49d7da8, accepted).
-  - The first search that meets a segment is measured (4c1576e, accepted): the segment is got
-    whole (17-37 ms for 5.85 MB) and decoded (about 55-75 ms), against 0.5-2 ms after. The
-    mend is ceiling 2.
-  - Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **Done on `feature/open-and-longs` (merged with this):**
-  - LDC's finding 1 holds. `ServerApi.DISABLED_ALongPast2To53IsExact` is red: ...993 reads as
-    ...992, and a term query matches both. It is disabled until format 3, and is a known
-    difference in the README.
-  - `Segment::open` is linear, 5.9 ms a MB at 5.85 MB and 57.9 MB. 67% of it is the
-    byte-at-a-time CRC-32C, 27% the dictionary's postings check, and 5-6% the stored values.
-    It is in docs/measurements.md. The timing hook is kept off develop (LDC), on 752a9ab,
-    branch `measure/segment-open`.
-- **Next: the one format 3 design, to LDC before any code** (LDC's rulings, 2027-01-01).
-  Drafted in `TODO/2027-01-01-format-3.md` and sent; its six questions await LDC. It must
-  cover:
-  - One design covering exact 64-bit
-  longs, skip data for ceiling 1, and a checksum per block (a ranged read cannot check the
-  whole segment), with formats 1 and 2 still read. It goes to LDC before any code. Steps
-  may be built on a branch, but no format 3 reaches develop until its layout is settled.
-  - Ceiling 2's (b), the lazy `Segment::open`: the design says what replaces segment.h's
-    "the whole of the bytes is checked before anything is answered" (what is checked at
-    open, what at first touch). A malformed block fails the search with FormatError, never
-    with a wrong or short answer, and never reads out of bounds. Stored values are no longer
-    held twice. Gated on a count of blocks decoded, not on a time.
-  - (a) after (b): a segment is opened before a search needs it, whether it came from a
-    start, a flush or a merge. It is cache warming, so it never delays a query, an
-    acknowledgement or a health answer. The design says what a search does while a new
-    segment opens, and `refresh=wait_for` stays true.
-  - (c) a ranged get: Dagda's develop (6f9139cd) has none. The need was sent to LDC, who
-    has put it to Dagda. LDC places it in Dagda 0.10.0's large-object design (Tom); the
-    "0.9.0" in Dagda's LLMS.yaml is stale. So ceiling 2 is finished and gated on whole
-    fetched bytes. Format 3 is laid out so that ranged reads need no fourth format.
-  - The design must say what memory holds with each open segment's bytes held once,
-    undecoded, for the code-search host's shape: 18k files (234 MB) and 82k files (1.3 GB),
-    against its target of a few hundred MB resident. It must also say what to do about it
-    before ranged reads exist.
-  - Every path a long takes, each with a test: JSON in, doc values, sort values and
-    `search_after`, `term` and `terms`, range bounds, and merging shards' sorted hits. A bound
-    or term that is not a whole number, or is past 64 bits, follows Elasticsearch. The same
-    for the other whole-number types and for time values (refresh makes them doubles too,
-    segment.cpp:235), saying where each can lose anything.
-  - Old segments hold rounded longs and cannot be made exact from themselves: how an old
-    index becomes exact (a rebuild from the sources, automatic or asked for), and what a
-    search answers while old and new segments are mixed.
-  - A mixed cluster: what an old node does on meeting a format 3 segment, and when the
-    writer may start writing them.
-- **While the design is with LDC:** CRC-32C by slicing-by-8 in portable C++ (LDC's (i)), on
-  its own branch, changing no format byte. Time `crc32c` alone before and after, into
-  docs/measurements.md; if it is far short of 1 GB/s on a Pi, tell LDC, and the CPU
-  instruction is open again. Tests: the check value of "123456789" (0xE3069283); equality
-  with today's byte-at-a-time function, kept in the test as the reference, on random bytes
-  at every length 0-64 and every start alignment; and continuing a crc split at any point.
-- **Then, in order:** ceilings 1, 2 (both under format 3), 5, 6; then draft 4g on
-  `feature/cluster-4f`, unless Tom or LDC says otherwise.
+**2027-01-01, 18:10Z.** In one screen:
+- **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
+  measurement, and 07c6e92, the long past 2^53 kept as a known difference (516/516, 5
+  disabled).
+- **In hand: release 0.1.0 (Tom, now).** `feature/crc-slicing` (CRC-32C by slicing-by-8,
+  1006 MB/s against 224 on buildd, no format change; machine names out of tracked files) is
+  merged to develop after its suite, with `CHANGELOG.md`, README, `docs/formats.md` and the
+  map saying released. Then `main` is made from develop, tagged `0.1.0` (annotated), and main
+  and the tag are pushed; GitHub CI runs the sanitizers on the push to main. Then tell Argus
+  the tag and its sha, and LDC the CRC merge, gates and log path.
+- **Next: amend the format 3 design (`TODO/2027-01-01-format-3.md`) with LDC's rulings A1-A10
+  and B11-B12, as one commit, and send LDC its id with what changed.** The shape is accepted.
+  - A1: sparse columns and norms: an encoding byte, all, dense or sparse.
+  - A2: u64 or a base per block past 4 GiB; give every width's limit; a merge stops growing a
+    segment, never wraps.
+  - A3: skip data enough for ceiling 1's top-k (block score bounds); then what ceilings 5 and
+    6 and range need of the segment, or "nothing". Fixed-width entries; a decoded block
+    checked against its entry.
+  - A4: format 3's size against format 2's on the two roots, before code; measured after.
+  - A5: little-endian; no aligned reads needed.
+  - A6: a page failing its checksum: drop and fetch once more, then rebuild as a lost
+    segment. Marks belong to the bytes held, are safe across searches, and are checked again
+    after a fetch.
+  - A7: 64 KiB pages, yes, with the size read from the footer within bounds. The open and
+    first-touch checks, yes.
+  - A8: memory (a) now, (c) with ranged reads. The host decides on (b) from the figures after
+    step 4.
+  - A9 (LDC's ruling, which it tells Tom): old indexes rebuilt automatically, one at a time
+    per cluster, yielding to writes. The old shard serves until the commit, and the same live
+    ids at the same cursor are shown before the switch. Survives a restart and a node
+    leaving. It includes date_nanos held in ms.
+  - A10: the codec speaks 3 and reads 3 and 4 until the gate is on, tested with an old node in
+    both directions. A new cluster starts with the gate on; an upgraded one has the operator
+    turn it on, which asks the members and refuses naming the too-old or silent ones. One
+    way.
+  - B11: refusals (300 in a byte) at the API only. A replayed document indexes as it was
+    accepted, with a red test: a lost segment rebuilt whole. Say what ignore_malformed and
+    coerce: false do.
+  - B12: float and half_float rounded at read for old segments too, red first with an old
+    segment.
+  - The rows marked "ES to confirm" are confirmed from the source or docs of one named 8.x
+    version, written in the design. Behaviour only, no code copied.
+- **Then:** step 1 (no format: the float rounding, the refusals at the API, term and range on
+  fractions), which may reach develop first; then steps 2-5 together, as format 3, green as
+  one; then ceilings 5 and 6, and draft 4g on `feature/cluster-4f`.
 - **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
 - **Who waits:**
-  - LDC: this merge's sha and counts, then the format 3 design.
-  - Argus: accepted at 4c1576e. Its grep counts match git grep on six patterns. The node's
-    took for its candidate query went from 28-46 ms with `_source` to 2-5 ms with
-    `docvalue_fields`, and its client sends the latter (its 2c089aa). It needs nothing
-    more. Its 0.2.0 names a tagged fintand, and there is none until format 3 (Tom). Tell it
-    when one is tagged. Report rc.1 faults as they come.
-  - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands. `write_copies` stays
-    a target, never a gate.
+  - LDC: the CRC figures and merge, the amended design's id, and the path of each gate's
+    log. It has not seen 07c6e92's; only its summary lines were kept.
+  - Argus: its 0.2.0 waits for the 0.1.0 tag; tell it the tag and sha once pushed. Report
+    rc.1 faults as they come.
+  - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands.
 - **Lessons:**
   - The design's durability levels are the truth, not the code.
   - Cost is measured on the host's shape, and a `Work` count gates each search change.
   - Elasticsearch semantics first (Tom): a client is met through the ES feature that means it.
+  - Old data must keep working and stay safe (Tom): what was accepted is indexed as it was.
+  - Keep each gate's whole log in a file, and send its path.
 
 **The audit's ceilings, left after the search cost fix (Tom's order: 3, 4, 1, 2, then 5 and 6; 7 gates each):**
 1. Every query node materialises its whole match list (`Scores`), and `share`
@@ -147,7 +131,7 @@ The plan, in order:
    since 19:20Z, told LDC). `server/cluster.h` (Standing, ClusterState, `blocked_reply`), fake
    `fintan/test/fake_standing.h`, the root's interim `FoundedByStarting`; Api answers 503
    `not_founded` when not founded and holding no stores. Red seen, green ServerCluster 3 of 3,
-   suite 455 of 455 (mars).
+   suite 455 of 455 (buildd).
 3. Ports with fakes, then their first red tests: Decided (change, strict read, lease with number,
    term and `lease_wait_left`), NumberBlock, the four-answer object read. Headers: Dagda
    b0d1aeaf7, Dannan 5c406365 (store.h ed3c64ce; NodeId is dannan::identity::NodeId, 16 bytes,
@@ -198,7 +182,7 @@ Next, in order, each part red then green:
      2. The server part is done (COMPLETED, parts 2a to 2d): the API searches a large index
         over the nodes. Three real `fintand` searched one index alike (3, below).
      3. In progress: the interop gate, by hand. First run, 2026-12-15 on `019b5ab`: three
-        `fintand` on one machine's loopback (Jupiter, `/root/fintan-work/interop`: `up.sh`,
+        `fintand` on one machine's loopback (builda, `/root/fintan-work/interop`: `up.sh`,
         `gate.py`, `bulk.py`; copies in the scratchpad's `interop/`), the official Python
         client 8.19.3, `search.scatter_documents` 100. 30 of 37 steps passed then, among them seven
         kinds of search on a 1,000-document index, the same answer from all three nodes. To
@@ -225,7 +209,7 @@ Next, in order, each part red then green:
         The gate now passes 34 of 37 steps, all but those of (c). Other official clients: not
         run.
 2. Authentication is done (COMPLETED, parts 1 to 7). Not tried: a real Lugh, and the real
-   `fintand` with the Lugh plugin. To build the plugin on corvus-jupiter, where `lugh-dev`
+   `fintand` with the Lugh plugin. To build the plugin on builda, where `lugh-dev`
    0.8.0 is unpacked and not installed: `-DFINTAN_BUILD_AUTH_LUGH=ON
    -DCMAKE_PREFIX_PATH=/root/fintan-work/lugh-deb/root/usr`. Dannan 0.14.2, the pin, is older
    than `../dannan`: read its headers in `/usr/include` on the cluster.
@@ -327,6 +311,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01 (Tom): release 0.1.0 now, and format 3 after it. This reverses "wait for format
+  3": format 3 is two to three weeks, Argus needs a release, and the rounding past 2^53 is a
+  listed known difference that Argus never meets. From 0.1.0 on, formats 1 and 2 are released
+  formats, so format 3's release must read them and rebuild (A9).
+- 2027-01-01 (LDC): format 3 is accepted in shape, with A1-A10 to be written into the design
+  before its layout is coded. Old indexes are rebuilt automatically (A9, LDC's to tell Tom),
+  because no Elasticsearch client can ask for it and the answers differ until it runs. A
+  value accepted once is never refused on replay (B11, Tom's rule: old data must work and be
+  safe).
+- 2027-01-01 (LDC): no build machine names in tracked files; builda to builde, in order of
+  address.
 - 2027-01-01 (LDC): CRC-32C by slicing-by-8, not the CPU instruction. The instruction gains
   about 0.3 ms a MB more, which does not pay for two architectures and a check at run time.
 - 2027-01-01 (LDC): a parameter that only a measurement uses stays off develop, on a named

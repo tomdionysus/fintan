@@ -16,18 +16,16 @@
 - **Done since:** the operator's note in docs/cluster.md (4f b30fbe9): a stopped node's last
   writes may be unreadable until it returns, and lost if it never does. LDC withdrew its
   "find it while n2 is down" step under Tom's ruling.
-- **In hand: 6, ceiling 3, the batched `_source` fetch** (uncommitted, on develop; branch it
-  as `feature/hit-fetch`). First measure, then change. `MeasureDagda.DISABLED_HitFetch` in
-  measure_dagda_test.cpp (written, not yet run): 171 files of about 36 KB, written on a,
-  fetched on b through `DocumentStore::get`, every store call timed. It says which of the
-  per-hit costs dominates: `terms` (a register list, read again for every hit), `current`
-  (a register list), and the source's object get (Dagda reads the best holder first).
-  Register calls measured 0.2 to 0.3 ms each (docs/measurements.md), so the object get
-  likely dominates. Then: `DocumentStore::get_many` reads `terms` once and the sources side
-  by side (the search reply's fetch calls it once a page), and `Objects::get_many`, serial
-  by default like `put_many`, with the Dagda adapter's gets concurrent. Gates: a work-count
-  test (register lists and object gets for one search), the measurement again, then the
-  suite. Tell the code-search host the sha.
+- **In hand: 6, ceiling 3, the batched `_source` fetch** (`feature/hit-fetch`, uncommitted).
+  Measured first (`MeasureDagda.DISABLED_HitFetch`, 3 nodes on mars, 171 hits of ~36 KB
+  fetched on b one by one): 3.47 ms a hit; register lists 342 x 1.27 ms = 73%, object gets
+  171 x 0.91 ms = 26%. Each list first reads the converged head. Written, not yet built:
+  `Registers::list_many` (one head read, then each prefix), `Objects::get_many` (serial by
+  default; Dagda adapter 32 at once), `DocumentStore::get_many` (every index's terms once,
+  each document's prefix, then the sources together). Next: the search reply's fetch takes
+  a page at once (the `Fetch` in server/search.h), a work-count test (one search: one view,
+  one batch), the measurement again with get_many, docs/measurements.md, the suite, LLMS.yaml.
+  Tell the code-search host the sha; LDC the sha and counts.
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)

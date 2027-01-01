@@ -31,8 +31,11 @@ case "$REF" in
     [0-9]*.[0-9]*.[0-9]*) export FINTAN_RELEASE="$REF" ;;
 esac
 DEB_BUILD_OPTIONS="parallel=${JOBS:-2}" nice -n 19 tools/build-deb.sh
-lintian --fail-on error,warning build-deb/*.changes && echo "lintian clean"
-apt-get install -y -qq ./build-deb/*.deb >/dev/null && echo "installed"
+# Each step on its own line: set -e does not stop at a failure left of &&.
+lintian --fail-on error,warning build-deb/*.changes
+echo "lintian clean"
+apt-get install -y -qq ./build-deb/*.deb >/dev/null
+echo "installed"
 fintand --version
 mkdir -p /work/out
 cp build-deb/* /work/out/

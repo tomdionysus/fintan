@@ -13,7 +13,6 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/architecture.mk
 
 LIBRARY := $(shell sed -n 's/^Package: \(libfintan[0-9].*\)/\1/p' debian/control)
-LIBRARY_VERSION := $(shell sed -nE 's/^project.fintan VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
 
 ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 TESTS = OFF
@@ -37,9 +36,10 @@ ifeq ($(TESTS),ON)
 	cd debian/build && ./fintan_tests
 endif
 
-# The SONAME is the whole version, so a host needs exactly this release.
+# The SONAME is the whole version, and the package is named for it, so the name alone
+# holds a host to this release; -V asks for at least the package's own version.
 override_dh_makeshlibs:
-	dh_makeshlibs -V '$(LIBRARY) (= $(LIBRARY_VERSION))'
+	dh_makeshlibs -V
 
 # One path to each call: given several, dh_install takes the last as the
 # destination. The glob is quoted for dh_install to expand under debian/tmp.

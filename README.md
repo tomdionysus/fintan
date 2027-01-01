@@ -21,10 +21,10 @@ Fintan is a full-text index in two parts:
 
 Developed with substantial use of AI-assisted implementation. GPL-3.0; see [`LICENSE`](LICENSE).
 
-**Status:** version 0.1.0, unreleased. The library indexes and searches; `fintand` serves the
-document, bulk and search APIs, a search over one index or several, a large index's shards
-searched over the cluster's nodes, cluster health and the common `_cat` endpoints, and the rest
-is planned.
+**Status:** version 0.1.0, the first release ([`CHANGELOG.md`](CHANGELOG.md)). The library
+indexes and searches; `fintand` serves the document, bulk and search APIs, a search over one
+index or several, a large index's shards searched over the cluster's nodes, cluster health and
+the common `_cat` endpoints, and the rest is planned.
 
 **Known differences from Elasticsearch**, to be removed:
 - A `long` is held as a double, so a whole number past 2^53 is rounded. In doc values, sort

@@ -274,13 +274,13 @@ std::optional<Stored> DocumentStore::get(std::string_view index, std::string_vie
   const auto cur = current(index, to_hex(id), terms(index));
   if (!cur || cur->deleted) return std::nullopt;
   auto source = _sources.get(cur->object);
-  if (!source) throw std::runtime_error("document store: the source of [" + std::string(id) + "] is missing");
+  if (!source) throw store::Unavailable("document store: the store does not return the source of [" + std::string(id) + "]");  // its holders may be away
   return Stored{std::move(*source), cur->seq, cur->epoch, cur->version};
 }
 
 std::optional<schema::Document> DocumentStore::document(std::string_view index, std::string_view id, std::uint64_t version, const std::string& object) {
   const auto source = _sources.get(object);
-  if (!source) throw std::runtime_error("document store: the source of [" + std::string(id) + "] is missing");
+  if (!source) throw store::Unavailable("document store: the store does not return the source of [" + std::string(id) + "]");  // its holders may be away
   auto out = _decode(index, *source);
   out.id = std::string(id);
   out.version = version;

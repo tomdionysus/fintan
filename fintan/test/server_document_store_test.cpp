@@ -330,6 +330,19 @@ TEST(ServerDocumentStore, FromTheStartItWalksTheDocumentsThenTheLog) {
   EXPECT_EQ(cursor, "7");
 }
 
+// A source the store does not return is unavailable, not an error: at persisted its holders may be away. A walk from the
+// first change, as a rebuild pulls, refuses rather than answer the documents without it.
+TEST(ServerDocumentStore, ASourceTheStoreDoesNotReturnIsUnavailable) {
+  FakeCluster cluster;
+  Node a(cluster, "a");
+  a.store.put("mail", "m1", "one");
+  cluster.hide_objects();
+  EXPECT_THROW(a.store.changes_since("mail", "", 10), fintan::store::Unavailable);
+  EXPECT_THROW(a.store.get("mail", "m1"), fintan::store::Unavailable);
+  cluster.bring_back_objects();
+  EXPECT_EQ(a.store.changes_since("mail", "", 10).changes.size(), 1u);
+}
+
 TEST(ServerDocumentStore, AnyIdBytes) {
   FakeCluster cluster;
   Node a(cluster, "a");

@@ -2,24 +2,23 @@
 
 ## Resume here
 
-**2027-01-01, 02:30Z.** In one screen:
-- **Done: the durability mend, step 1** (`feature/objects-persisted`, merged to develop;
-  COMPLETED). Every object at `persisted`; whole suite 498 of 498 on mars. Leave
-  `feature/write-level` (3d5bb9f is wrong): never merge it. Its one level test, which
-  asserted `replicated` (store_dagda_test.cpp, 28 lines), was never on develop and dies
-  with that branch; develop's StoreDagda tests hold `persisted` in its place.
-- **Then, in order:** 2. Done: docs/cluster.md on `feature/cluster-4f` says `persisted`, and
-  how a missing segment is met (8e3c2b6, pushed). 3. Done: a segment the store does not
-  return is retried, then rebuilt past `missing_ms` (`feature/missing-segment`, merged;
-  COMPLETED). Tom to be told before anything rests on it. Left, said so: a live writer's
-  merge meeting a missing input stays unavailable (its own node lost them), and the 0.9.0
-  `settle_absence` proof waits for Dagda 0.9.0. 4. Reshape the one-node-down case (owed to LDC: stated to the level's promise, missing
-  while its node is down, present again when it returns) (the stash "one-node-down
-  case"): while n2 is down the two left answer from what they hold, never an error; writes
-  go on once a left node takes the index, by stepping the lease term and Dannan's failure
-  detection (`ClusterNodeOptions::network_wall`; LDC: force it, never wait); n2 back,
-  everything it acknowledged is seen on all three; the reason in the commit. 5. Draft 4g on
-  `feature/cluster-4f` (below). 6. The audit's ceilings in Tom's order (below).
+**2027-01-01, 14:00Z.** In one screen:
+- **Done:** 1. every object at `persisted` (75193cc); 2. docs/cluster.md on
+  `feature/cluster-4f` says so (8e3c2b6); 3. a segment the store does not return is asked
+  again, then rebuilt past `missing_ms` (12528ff); 3b below. All in COMPLETED. Leave
+  `feature/write-level` (3d5bb9f is wrong): never merge it.
+- **Done: 3b, LDC's three points on 12528ff** (`feature/missing-backoff`, merged;
+  COMPLETED): the backoff (1 s doubling to 60 s), a missing source `Unavailable` so a
+  rebuild waits for it, and a running merge's missing input on the same rule. Tom told.
+- **Then, in order:** 4. Reshape the one-node-down case (the stash "one-node-down case"),
+  stated to the level's promise: missing while its node is down, present again when it
+  returns. While n2 is down the two left answer from what they hold, never an error;
+  writes go on once a left node takes the index, by stepping the lease term and Dannan's
+  failure detection (`ClusterNodeOptions::network_wall`; LDC: force it, never wait); n2
+  back, everything it acknowledged is seen on all three; the reason in the commit.
+  5. Draft 4g on `feature/cluster-4f` (below). 6. The audit's ceilings in Tom's order (below).
+- **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
+  waits for Dagda 0.9.0.
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
   git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
   (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
@@ -282,6 +281,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2027-01-01, the missing-segment backoff (LDC on 12528ff): 1 s doubling to 60 s, within the
+  5-minute `missing_ms`. Reason: Tom's ruling said "retried with backoff"; the tick alone is
+  a flat rate, and 60 s still answers a returning node well inside the bound. A merge's
+  missing input takes the same path (the shard is let go and opened again), so there is one
+  rule, not two. A source the store does not return is `Unavailable`, as a segment is: at
+  `persisted` its holders may be away, and a rebuild must wait, not pass the document.
 
 - **The missing-segment bound is 5 minutes, and the backoff is the tick (2027-01-01).**
   `missing_ms` 300000: a few lease terms, so a node restarting or partitioned briefly costs

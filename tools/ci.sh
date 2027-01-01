@@ -19,7 +19,9 @@
 #                         targets, to build-ci/coverage.info
 #
 # CC and CXX choose the compiler of release, asan and coverage; JOBS the parallelism. The gates of record run on the
-# build cluster under a claim, at nice 19 (CLAUDE.md).
+# build cluster under a claim, at nice 19 (CLAUDE.md). `release` is GCC, as Debian's packages are built, and it is a
+# gate of every merge to develop, not of a release only: from 2026-12-14 to 2027-01-01 no gate built with GCC, and 19
+# -Werror faults gathered unseen (the coordinator's ruling, 2027-01-01).
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|stack|release|asan|tsan|coverage}

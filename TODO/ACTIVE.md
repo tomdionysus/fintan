@@ -310,6 +310,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01 (LDC, on the 0.1.0 gate's red): `ci.sh release`, GCC with -Werror over
+  everything, tests included, gates every merge to develop, not only a release. No gate had
+  used GCC since hosted CI's last run (2026-12-14), and 19 faults gathered. No -Wno, pragma
+  or lowered warning mends one: the code changes. A warning that may be right is looked at as
+  a fault first (format_date's was: years past 9999 and before 0000, and the cast of an
+  aggregation's double, differed from Elasticsearch).
+- 2027-01-01 (LDC): the sanitizer runs at a2a855a stop once the mend commit exists; ASan and
+  TSan run once in full at the mend, in the same trees, and only those gate the tag.
 - 2027-01-01 (Tom, then LDC): with hosted CI unable to run (billing), 0.1.0 is gated on the
   cluster (check, release, ASan with UBSan, TSan, each logged) and ships arm64 debs now;
   amd64 follows from the same tag when Actions is back. As Tom ruled for Heimdall on

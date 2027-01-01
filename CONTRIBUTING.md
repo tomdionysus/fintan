@@ -81,8 +81,11 @@ dependency checks and the index tests on Dagda's fixtures. `tools/ci.sh` holds t
 tags with the step's compiler and sanitizer, so a sanitizer build instruments the whole stack.
 `release` also installs the library and builds and runs a host of the installed package
 (`test/package/`). The gates of record run on the build cluster under a claim, at nice 19;
-GitHub CI is the public build's check.
+GitHub CI is the public build's check, when it runs.
 
+Every merge to develop is gated by `release`: GCC, warnings as errors, everything built, tests
+included, and the whole suite, as Debian's packages are built. A gate of Clang alone is not
+enough: from 2026-12-14 to 2027-01-01 no gate used GCC, and 19 faults gathered unseen.
 Sanitizers and the full matrix run once per release, not after each fix. Tests run once; a test
 that fails at random is a bug to find, never noise. Tests write only inside the build tree
 (Dannan's `TempDir`). Time is stepped, never slept. Write tests from the standards and the

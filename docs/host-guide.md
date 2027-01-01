@@ -201,11 +201,15 @@ const auto report = indexes.tick(now_ms);  // from the host's timer
   whose store or source did not answer, are tried again at the next tick; `unreadable`
   ones, whose record is not of its format, are passed until the host says they changed
   again; `refused` documents carry the index, the id and why. A shard whose manifest names
-  an object the store does not return is `unavailable` and asked again at each tick, since
-  its holders may only be away; searches of it throw `store::Unavailable`. Once
-  `missing_ms` (5 min) has passed since it was first found so, its writer opens it afresh
-  and pulls from the source's first change, and the shard is in `rebuilt`: the host may
-  log that its holders stayed unheard.
+  an object the store does not return, opening its writer or in a running writer's merge,
+  is `unavailable`, since its holders may only be away; searches of it throw
+  `store::Unavailable`. It is asked again `missing_retry_ms` (1 s) after, the wait doubling
+  to `missing_retry_max_ms` (60 s). Once `missing_ms` (5 min) has passed since it was
+  first found so, its writer opens it afresh and pulls from the empty cursor, and the
+  shard is in `rebuilt`: the host may log that its holders stayed unheard. A rebuild is
+  only as whole as the source's walk: from the empty cursor your source must answer every
+  document the index should hold, whatever it has trimmed from its log, and throw
+  `store::Unavailable` for one it holds but cannot read now, never pass it over.
 - **Lost leases.** A writer whose lease another node took, or whose index was dropped or
   made again, is let go without committing; its pending changes are the next writer's to
   pull again from the standing cursor.

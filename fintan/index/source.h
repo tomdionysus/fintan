@@ -20,7 +20,9 @@
 // cursor only the host reads. The mail host's source is an account's changes past a MODSEQ; fintand's, the documents it
 // stores. A writer commits the cursor that follows the last change it flushed, so the writer after it, on any node,
 // pulls from there. From the empty cursor the source answers every document the index should hold, which is how an
-// index is built and rebuilt: a host whose log is compacted walks its documents, then its log's tail.
+// index is built and rebuilt: a host whose log is compacted or trimmed walks its documents, then its log's tail, so a
+// rebuild never rests on the log. A document the source holds but cannot read now is store::Unavailable, never passed
+// over: a rebuild that went on without it would commit a shard missing it.
 
 namespace fintan::index {
 

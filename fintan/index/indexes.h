@@ -66,9 +66,12 @@ struct IndexesBounds {
   std::size_t batch = 1000;                 // the most changes one pull asks for; at least 1
   std::size_t pulls = 10;                   // the most pulls one index takes in one tick, so one index cannot hold a tick; at least 1
   std::uint64_t split_documents = 1000000;  // a shard holding this many live documents splits in two; 0 never splits
-  // How long a shard whose manifest names an object the store does not return is asked again, at each tick, before its
-  // writer rebuilds it afresh from the source's first change: its holders may be away, not the object gone.
+  // How long a shard whose manifest names an object the store does not return is asked again before its writer rebuilds
+  // it afresh from the source's first change: its holders may be away, not the object gone. It is asked again first
+  // missing_retry_ms after it was found so, the wait doubling at each answer alike up to missing_retry_max_ms.
   std::int64_t missing_ms = 300000;
+  std::int64_t missing_retry_ms = 1000;
+  std::int64_t missing_retry_max_ms = 60000;
 };
 
 // A document the index's schema refuses: the writer passes it, and the tick says so.
@@ -80,7 +83,8 @@ struct Refused {
 
 // What a tick could not do. An index whose store or source did not answer is tried again at the next tick; one whose
 // record is not of its format is passed until the host says it changed again. A shard whose manifest names an object the
-// store did not return is unavailable until missing_ms has passed since it was first found so, then rebuilt: its holders
+// store did not return, found opening its writer or by a running writer's merge, is unavailable, asked again on the
+// missing_retry_ms backoff, until missing_ms has passed since it was first found so; then it is rebuilt: its holders
 // stayed unheard, which is not proof the object is gone.
 struct TickReport {
   std::vector<std::string> unavailable;
@@ -281,8 +285,14 @@ class Indexes {
   std::map<std::string, Open, std::less<>> _open;
   std::list<std::string> _recent;  // the open indexes' names, most recently searched first
   std::map<WriterKey, Writing> _writing;
-  std::vector<std::string> _changed;           // indexes the host has changed that this node is not writing, in order told
-  std::map<WriterKey, std::int64_t> _missing;  // since when each shard's manifest has named an object the store did not return
+  std::vector<std::string> _changed;  // indexes the host has changed that this node is not writing, in order told
+  struct Missing {
+    std::int64_t since_ms = 0;  // when the shard's manifest was first found naming an object the store did not return
+    std::int64_t next_ms = 0;   // when it is asked again
+    std::int64_t wait_ms = 0;   // the wait before that
+  };
+  void missed(const WriterKey& key, std::int64_t now_ms);
+  std::map<WriterKey, Missing> _missing;
 };
 
 }  // namespace fintan::index

@@ -235,13 +235,27 @@ void Indexes::changed(std::string_view name) {
   if (std::find(_changed.begin(), _changed.end(), name) == _changed.end()) _changed.emplace_back(name);
 }
 
+void Indexes::missed(const WriterKey& key, std::int64_t now_ms) {
+  const auto [at, first] = _missing.try_emplace(key, Missing{now_ms, 0, _bounds.missing_retry_ms});
+  if (!first) at->second.wait_ms = std::min(at->second.wait_ms * 2, _bounds.missing_retry_max_ms);
+  at->second.next_ms = now_ms + at->second.wait_ms;
+}
+
 void Indexes::open_writers(const std::string& name, std::int64_t now_ms, TickReport& report) {
   const auto bytes = record(name);
-  if (!bytes) return;
+  if (!bytes) {
+    std::erase_if(_missing, [&](const auto& at) { return at.first.first == name; });
+    return;
+  }
+  bool backing_off = false;
   const auto decoded = decode_record(*bytes);
   for (const auto& range : decoded.shards) {
     WriterKey key{name, range.shard};
     if (_writing.contains(key)) continue;
+    if (const auto waiting = _missing.find(key); waiting != _missing.end() && now_ms < waiting->second.next_ms) {
+      backing_off = true;  // not asked again before its wait is out
+      continue;
+    }
     const auto lease_at = lease_name(name, range.shard);
     const auto lease = _leases.acquire(lease_at).mine;
     if (!lease) continue;  // another node writes the shard
@@ -253,9 +267,9 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms, TickRep
       std::optional<ShardWriter> opened;
       try {
         opened.emplace(open(Opening::standing));
-      } catch (const MissingObject&) {  // its holders may be away: asked again at each tick, rebuilt once missing_ms has passed
-        const auto since = _missing.try_emplace(key, now_ms).first->second;
-        if (now_ms - since < _bounds.missing_ms) throw;
+      } catch (const MissingObject&) {  // its holders may be away: asked again on the backoff, rebuilt once missing_ms has passed
+        missed(key, now_ms);
+        if (now_ms - _missing.at(key).since_ms < _bounds.missing_ms) throw;
         opened.emplace(open(Opening::afresh));
         report.rebuilt.push_back(ShardName{name, range.shard});
       }
@@ -271,6 +285,7 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms, TickRep
       throw;
     }
   }
+  if (backing_off) throw store::Unavailable("index " + name + ": a shard's manifest names objects the store does not return; asked again after its wait");
 }
 
 void Indexes::let_go(const WriterKey& key, Writing& writing) {
@@ -536,7 +551,13 @@ TickReport Indexes::tick(std::int64_t now_ms) {
       keep = tick_writer(at->first, at->second, now_ms, report);
     } catch (const LostLease&) {
       if (at->second.splitting) abandon_split(at->first.first, at->second);
-      keep = false;  // another writer holds the index: its lease is not this node's to release
+      keep = false;                   // another writer holds the index: its lease is not this node's to release
+    } catch (const MissingObject&) {  // a merge's input: opened again as any shard whose objects are missing, then rebuilt
+      report.unavailable.push_back(at->first.first);
+      missed(at->first, now_ms);
+      _changed.push_back(at->first.first);
+      let_go(at->first, at->second);
+      keep = false;
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(at->first.first);
     } catch (const segment::FormatError&) {  // its record changed to bytes not of its format

@@ -2,6 +2,21 @@
 
 The record, newest first.
 
+## 2027-01-01: the missing-segment backoff, source and merge (3b, LDC on 12528ff)
+
+`feature/missing-backoff`. A shard whose manifest names an object the store does not return
+is asked again `missing_retry_ms` (1 s) after it was found so, the wait doubling to
+`missing_retry_max_ms` (60 s); within its wait it is not asked and its index stays in line,
+unavailable (12528ff asked at a flat rate, and only when the host said the index changed).
+A running writer's merge that meets a missing input lets the shard go, to be opened again
+by the same rule and rebuilt past `missing_ms`. fintand's document store answers
+`store::Unavailable`, not `runtime_error`, for a source it does not get back, so a rebuild
+(a walk of the live documents from the empty cursor, never the log alone) waits for it
+rather than failing the tick or passing the document; the port's comment says so. Three
+tests, each red under its one break: AShardWhoseSegmentsAreAwayIsAskedOnABackoff,
+AMergeWhoseInputIsAwayIsAskedAgainThenRebuilt, ASourceTheStoreDoesNotReturnIsUnavailable.
+Index and store suites 80 of 80; whole suite 503 of 503, 2 disabled (mars).
+
 ## 2027-01-01: a segment the store does not return: retry, then rebuild (Tom's ruling)
 
 - `index::MissingObject`, a `store::Unavailable`: shard.cpp's `fetch` throws it for an

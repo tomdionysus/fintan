@@ -940,7 +940,7 @@ TEST(IndexesWriting, AShardWhoseSegmentsAreAwayIsAskedAgain) {
   }
 
   cluster.bring_back_objects();
-  const auto report = on_b.tick(2000 + bound);  // asked again without the host saying it changed
+  const auto report = on_b.tick(2000 + bound + IndexesBounds{}.missing_retry_max_ms);  // asked again unprompted, its wait out
   EXPECT_TRUE(report.unavailable.empty());
   EXPECT_TRUE(report.rebuilt.empty());
   EXPECT_EQ(on_b.writers(), 1u);
@@ -981,6 +981,78 @@ TEST(IndexesWriting, AShardWhoseSegmentsStayAwayIsRebuilt) {
   on_b.tick(4000 + bound);
   EXPECT_EQ(sole(on_b.committed("mail")), "3");
   EXPECT_EQ(on_b.search("mail", everything())->total, 3u);
+}
+
+// A shard whose segments are away is asked again first missing_retry_ms after it was found so, the wait doubling at each
+// answer alike up to missing_retry_max_ms; within its wait it is not asked, and stays unavailable.
+TEST(IndexesWriting, AShardWhoseSegmentsAreAwayIsAskedOnABackoff) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  IndexesBounds bounds;
+  bounds.missing_retry_ms = 1000;
+  bounds.missing_retry_max_ms = 3000;
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source, bounds);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  source.put("mail", "a");
+  on_a.changed("mail");
+  on_a.tick(0);
+  on_a.tick(1000);
+  ASSERT_EQ(sole(on_a.committed("mail")), "1");
+
+  cluster.take_over("fintan/mail/0", "n2");
+  cluster.hide_objects();
+  on_b.changed("mail");
+  for (const std::int64_t now : std::vector<std::int64_t>{2000, 3000, 5000}) {  // waits of 1000, 2000, then 3000 (not 4000)
+    EXPECT_EQ(on_b.tick(now).unavailable, (std::vector<std::string>{"mail"})) << now;
+  }
+  cluster.bring_back_objects();
+  EXPECT_EQ(on_b.tick(7999).unavailable, (std::vector<std::string>{"mail"}));  // within its wait: not asked
+  EXPECT_EQ(on_b.writers(), 0u);
+  EXPECT_TRUE(on_b.tick(8000).unavailable.empty());
+  EXPECT_EQ(on_b.writers(), 1u);
+  EXPECT_EQ(on_b.search("mail", everything())->total, 1u);
+}
+
+// A running writer's merge that meets an input the store does not return lets the shard go, to be opened again as any
+// shard whose objects are missing: unavailable on the backoff, then rebuilt once missing_ms has passed.
+TEST(IndexesWriting, AMergeWhoseInputIsAwayIsAskedAgainThenRebuilt) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode node(cluster, "n1");
+  auto bounds = within_bounds(256);
+  bounds.merge.segments_per_tier = 2;
+  fintan::test::HeldBackground background;
+  Indexes indexes(node, node, node, background, source, bounds);
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  source.put("mail", "a");
+  indexes.changed("mail");
+  indexes.tick(0);
+  indexes.tick(1000);
+  source.put("mail", "b");
+  indexes.changed("mail");
+  indexes.tick(2000);
+  indexes.tick(3000);  // the second flush, and the merge it owes started
+  ASSERT_EQ(background.held(), 1u);
+
+  cluster.hide_objects();
+  EXPECT_EQ(background.run_all(), 1u);  // the merge reads its inputs, and the store returns none
+  auto report = indexes.tick(4000);
+  EXPECT_EQ(report.unavailable, (std::vector<std::string>{"mail"}));
+  EXPECT_TRUE(report.rebuilt.empty());
+  EXPECT_EQ(indexes.writers(), 0u);
+  report = indexes.tick(5000);
+  EXPECT_EQ(report.unavailable, (std::vector<std::string>{"mail"}));
+  EXPECT_TRUE(report.rebuilt.empty());
+
+  report = indexes.tick(4000 + bounds.missing_ms);
+  ASSERT_EQ(report.rebuilt.size(), 1u);
+  EXPECT_EQ(report.rebuilt[0].index, "mail");
+  EXPECT_EQ(indexes.writers(), 1u);
+  indexes.tick(5000 + bounds.missing_ms);
+  EXPECT_EQ(indexes.search("mail", everything())->total, 2u);
 }
 
 // An index's status: each shard's standing manifest and this node's writer, summed; the host's cursor past a shard's is

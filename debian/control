@@ -1,0 +1,81 @@
+Source: fintan
+Section: libs
+Priority: optional
+Maintainer: tomdionysus <tomdionysus@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake,
+ ninja-build,
+ libdannan-dev (= 0.14.2),
+ libdagda-dev (= 0.8.6),
+ dannan-boost1.92-dev (>= 1.92.0-1),
+ lugh-dev (>= 0.8.0),
+ libssl-dev,
+ libgtest-dev <!nocheck>,
+ libgmock-dev <!nocheck>,
+Standards-Version: 4.7.0
+Homepage: https://github.com/tomdionysus/fintan
+Vcs-Git: https://github.com/tomdionysus/fintan.git
+Vcs-Browser: https://github.com/tomdionysus/fintan
+Rules-Requires-Root: no
+
+Package: libfintan0.1.0
+Architecture: any
+Multi-Arch: same
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Description: distributed full-text index on Dagda
+ Fintan is a full-text index that a system on Dannan and Dagda links to index
+ and search its own documents on its own cluster: immutable segments kept as
+ Dagda objects, a writer per shard under a lease, and readers that follow each
+ committed manifest.
+ .
+ This package holds the shared library. Until a release promises an ABI, each
+ release is its own package.
+
+Package: libfintan-dev
+Architecture: any
+Multi-Arch: same
+Section: libdevel
+Depends:
+ libfintan0.1.0 (= ${binary:Version}),
+ libdannan-dev (= 0.14.2),
+ libdagda-dev (= 0.8.6),
+ ${misc:Depends},
+Description: distributed full-text index on Dagda (development files)
+ Fintan is a full-text index that a system on Dannan and Dagda links to index
+ and search its own documents on its own cluster.
+ .
+ This package holds the headers and the CMake package configuration:
+ find_package(fintan 0.1.0 CONFIG), then link fintan::fintan, which brings
+ Dagda and Dannan. It also holds fintand's authenticator plugin header, the C
+ ABI a sign-in plugin is built against.
+
+Package: fintand
+Architecture: any
+Section: net
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Suggests:
+ fintand-auth-lugh,
+Description: Elasticsearch-compatible search server on Dagda
+ fintand serves the Elasticsearch 8 REST API (documents, _bulk, _search with
+ the common Query DSL, and aggregations) from a cluster of its own, on the
+ Fintan library. With no sign-in plugin it listens on loopback only; off
+ loopback it serves TLS 1.3 only.
+
+Package: fintand-auth-lugh
+Architecture: any
+Section: net
+Depends:
+ fintand (= ${binary:Version}),
+ ${shlibs:Depends},
+ ${misc:Depends},
+Description: Elasticsearch-compatible search server on Dagda (Lugh sign-in)
+ fintand serves the Elasticsearch 8 REST API from a cluster of its own.
+ .
+ This package holds its Lugh authenticator plugin: bearer tokens checked
+ against Lugh's keys, and HTTP basic by a bind over LDAPS. fintand loads it
+ from auth.plugin.path.

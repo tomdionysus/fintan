@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-01, 14:20Z.** In one screen:
+**2027-01-01, 14:45Z.** In one screen:
 - **Done:** 1. every object at `persisted` (75193cc); 2. docs/cluster.md on
   `feature/cluster-4f` says so (8e3c2b6); 3. a segment the store does not return is asked
   again, then rebuilt past `missing_ms` (12528ff); 3b below. All in COMPLETED. Leave
@@ -13,10 +13,23 @@
 - **Done: 4, the one-node-down case** (develop e846945), and LDC's two follow-ups (develop
   8018c25: the forwarding window in design 9.4 and docs/cluster.md on 4f; a forwarded
   write is whole or not made). COMPLETED.
-- **Next, in order (LDC, 2027-01-01: the ceilings next):**
-  6. The audit's ceilings in Tom's order, 3 first (the batched `_source` fetch; tell the
-     code-search host the sha), then 4, 1, 2, 5, 6. 5. Draft 4g on `feature/cluster-4f`
-     (below) after them, unless Tom or LDC says otherwise.
+- **Done since:** the operator's note in docs/cluster.md (4f b30fbe9): a stopped node's last
+  writes may be unreadable until it returns, and lost if it never does. LDC withdrew its
+  "find it while n2 is down" step under Tom's ruling.
+- **In hand: 6, ceiling 3, the batched `_source` fetch** (uncommitted, on develop; branch it
+  as `feature/hit-fetch`). First measure, then change. `MeasureDagda.DISABLED_HitFetch` in
+  measure_dagda_test.cpp (written, not yet run): 171 files of about 36 KB, written on a,
+  fetched on b through `DocumentStore::get`, every store call timed. It says which of the
+  per-hit costs dominates: `terms` (a register list, read again for every hit), `current`
+  (a register list), and the source's object get (Dagda reads the best holder first).
+  Register calls measured 0.2 to 0.3 ms each (docs/measurements.md), so the object get
+  likely dominates. Then: `DocumentStore::get_many` reads `terms` once and the sources side
+  by side (the search reply's fetch calls it once a page), and `Objects::get_many`, serial
+  by default like `put_many`, with the Dagda adapter's gets concurrent. Gates: a work-count
+  test (register lists and object gets for one search), the measurement again, then the
+  suite. Tell the code-search host the sha.
+- **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
+  `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
   waits for Dagda 0.9.0.
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match

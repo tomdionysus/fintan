@@ -272,7 +272,9 @@ void measure_hits(std::size_t hits, std::size_t nodes) {
   }
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  On a(cluster[0]), b(cluster[count - 1]);
+  On a(cluster[0]);
+  std::optional<On> other;  // one node is both the writer and the reader
+  On& b = count > 1 ? other.emplace(cluster[count - 1]) : a;
   const auto decode = [](std::string_view, std::string_view) { return fintan::schema::Document{}; };
   const auto changed = [](std::string_view) {};
   fintan::server::DocumentStore writer(a.objects, a.registers, a.leases, decode, changed);

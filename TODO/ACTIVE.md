@@ -20,19 +20,16 @@
   is one register `list_many` (one head read) and one object `get_many` (32 at once). 171
   hits of 36 KB on b: 3.47 ms a hit one by one, 0.80 ms in pages of 10, 0.54 ms as one page
   (docs/measurements.md). COMPLETED. Tell the code-search host the sha; LDC the sha and counts.
-- **In hand: LDC's mend on 416ad65** (`feature/get-many-stop`, uncommitted): `get_many` kept
-  starting reads after a failure, so a page of N failed after ceil(N/32) deadlines, not one.
-  Now `store::at_once` (fintan/store/at_once.h), shared by `get_many` and `put_many`, starts
-  nothing after a failure with `stop`, drains what is under way, and gives the failure first
-  by position; `put_many` runs without `stop`, as each put is its own edit's answer. Count
-  tests `StoreAtOnce.*` (4). Break run (the stop dropped): red, 71 started for 32; restored.
-  Left: the suite, commit, merge, push, LDC told (sha, counts, the put_many line).
+- **Done: LDC's mend on 416ad65** (`feature/get-many-stop`): a page's reads stop at the first
+  failure (`store::at_once`, shared with `put_many`, which tries every put). COMPLETED.
 - **A finding, in hand with the mend (Argus on 416ad65):** its single-node fintand still
   pays about 4 ms a hit with `_source: [path, blob]` (89 hits 465-516 ms, 153 ms without),
   size 1000, sorted by path. My measurement timed only the store calls, on three nodes.
   `MeasureDagda.DISABLED_HitFetch` now also times the whole `search_reply` (Argus's body,
-  fetch split out) and the reply's write, on one node and on three. Suspect: the reply
-  parses each whole source to keep two fields. Measure first; answer Argus with the cause.
+  fetch split out) and the reply's write, on one node and on three. Measured: 171 hits of
+  36 KB, one node, the whole reply 0.42 ms a hit (the fetch 72% of it), so neither the
+  store calls nor the parse explain 4 ms. Asked Argus for the reply's `took` and the hits'
+  source bytes, to place the rest: in fintand (HTTP, the worker, the disk store) or outside.
 - **Then ceiling 4:** a hit's `fields` (and `docvalue_fields`) from the segment's stored
   values for the kept window only (`Segment::find`, `stored_of`), carried on the shard wire,
   so a host gets `blob` without the document store. The code-search host sends

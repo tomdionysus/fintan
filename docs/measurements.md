@@ -146,6 +146,9 @@ register read after one head read, then the sources got 32 at once.
 The register reads were 73% of the cost, not the object gets: a list costs its head read,
 and each hit had two. A page now reads the head once and the terms once for each index; the
 document prefixes (0.37 ms each) are what is left, and the sources come back in a fifth of
-the time side by side. The work count is `ServerDocumentStore.APageOfHitsIsOneListAndOneGet`
+the time side by side. The whole reply as the code-search host asks it (one page of 171 sorted by path,
+`_source: ["path", "blob"]`, each source parsed and filtered) took 0.46 ms a hit on three
+nodes and 0.42 ms on one, the fetch about 72% of it; writing the 30 KB answer, under 1 ms.
+The work count is `ServerDocumentStore.APageOfHitsIsOneListAndOneGet`
 and `ServerSearch.AnswersInElasticsearchsShape` (one fetch for the page).
 

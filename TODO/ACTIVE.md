@@ -7,43 +7,33 @@
   retry and rebuild with LDC's points; the one-node-down case; ceiling 3, the batched
   `_source` fetch (416ad65); LDC's mend, a page's reads stop at the first failure (f213d27,
   accepted 509/509). Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **A finding, in hand with the mend (Argus on 416ad65):** its single-node fintand still
-  pays about 4 ms a hit with `_source: [path, blob]` (89 hits 465-516 ms, 153 ms without),
-  size 1000, sorted by path. My measurement timed only the store calls, on three nodes.
-  `MeasureDagda.DISABLED_HitFetch` now also times the whole `search_reply` (Argus's body,
-  fetch split out) and the reply's write, on one node and on three. Measured: 171 hits of
-  36 KB, one node, the whole reply 0.42 ms a hit (the fetch 72% of it), so neither the
-  store calls nor the parse explain 4 ms. Asked Argus for the reply's `took` and the hits'
-  source bytes, to place the rest: in fintand (HTTP, the worker, the disk store) or outside.
-  Like with like so far: both Release, the same body, one page each. Argus's files are
-  13 KB on average (largest 116 KB), so size is not it; its 4 ms was timed at the client over
-  an ssh tunnel, with no `took`. Argus reruns on f213d27 printing `took`, with and without
-  `_source`. LDC wants where the time goes, as measured, before any mend for it.
-- **In hand: ceiling 4** (`feature/hit-fields`, off develop f213d27). The code-search host
-  sends `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads
-  `fields.x[0]`. Design, nothing written yet:
-  - `query::Request::fields` (names, in order) and `query::Hit::fields`
-    (`std::vector<std::vector<SortValue>>`, one list for each name asked, a keyword's
-    strings, a number's or time's values as doubles; none for a field the document lacks).
-  - Filled in `segment::share` after `order.first`, for the kept window only: each kept hit
-    found in its part (`Segment::find`, the part's deleted flags), its values from the
-    columns (`ordinals` and `term` for a keyword, `values`, `times`). A text or wildcard field
-    is refused, as Elasticsearch's `docvalue_fields` refuses one without doc values.
-  - The shard wire: add `fields` to `parts(query::Hit)` in server/shard_codec.cpp, and see
-    whether the codec has a version (a node on the old wire must fail plainly, not misread).
-  - server/search.cpp: take `fields` and `docvalue_fields` (strings; patterns and `format`
-    refused "not yet"), out of kBodyNotYet; reply `"fields": {"path": ["..."]}` for each hit,
-    dates as format_date strings, booleans as true or false, a field the hit lacks left out.
-    `fields` alone asks nothing of the store (the `fetched` test in `search_reply`).
-  - Gates: a work-count test (fields with `_source: false` fetches nothing, and the segment
-    reads values for the window only), the differential or reference where it applies, the
-    shard codec round trip, the measurement on the host's shape, the suite; then the sha to
-    Argus and LDC.
-  - Written, uncommitted, not yet built: `Request::fields`, `Hit::fields`, `Work::fields_read`,
-    and `fill_fields` in segment/searcher.cpp (refuses a text or wildcard field before any
-    hit, then reads each kept hit's values from the part holding it live). Next: the wire,
-    the server's body and reply, the tests, one build.
-
+- **In hand: ceiling 4 and `took`** (`feature/hit-fields`, off develop f213d27; all
+  written, formatted, uncommitted; a build and the named tests running on mars, claim held
+  until 17:05Z). Tom: Fintan is an Elasticsearch server first, so the body takes
+  `docvalue_fields` (doc values, what the index holds), and `fields` (values as the source
+  holds them) stays "not yet". Done in the tree:
+  - `query::Request::fields`, `query::Hit::fields` (defaulted), `Work::fields_read`;
+    `fill_fields` in segment/searcher.cpp after `order.first`, the window only, from the
+    part holding the hit live; text or wildcard refused before any hit.
+  - The shard wire at version 3 (Request and Hit fields); 1 and 2 refused.
+  - server/search.cpp `add_fields`: strings or `{"field": x}`, each once in order; a pattern,
+    `format` or wildcard field "not yet"; a text field Elasticsearch's fielddata error; an
+    unmapped name gives nothing. Reply `"fields"` per hit via `field_json` (date text,
+    boolean true/false), its bytes counted in `hold`; it asks nothing of the store.
+  - `took`: `ReplyOptions::took` is now a function asked after the fetch (api.cpp passes
+    `took(start)`), as Elasticsearch's holds the fetch phase.
+  - Tests: SegmentFields.* (4: the window only by count, 8 of 50; distinct ascending; the
+    live part; refusals), ServerSearch.GivesDocValueFieldsFromTheIndexWithoutTheStore,
+    ServerShardCodec (fields round trip, versions 1 and 2 refused), ServerApi.
+    ASearchsTookHoldsItsFetch (the fake store's new `on_get` steps the clock 30 ms),
+    ServerApi.DocValueFieldsAskNothingOfTheStore (trips unchanged). Positional `Request{}`
+    in the fuzz and old_writer tests gained the member.
+  - Next: green the named tests; one break each for the window count and took (run once);
+    the suite; measure Argus's shape (docvalue_fields, no fetch) in
+    `MeasureDagda.DISABLED_HitFetch`; ci.sh, LLMS.yaml; COMPLETED; merge, push; the sha to
+    Argus (it sends `{"_source": false, "docvalue_fields": ["path","blob"]}`) and to LDC.
+- **Then: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
+  then 2-4). LDC: measure only, and send where it goes before deciding.
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
@@ -51,9 +41,10 @@
 - **Who waits:** [the code-query tool] reran on develop 88a29bc (2027-01-01): counts match
   git grep; narrowed grep 70-300 ms, of which the per-hit `_source` fetch is about 95%
   (2.6-3.2 ms a hit; 171 hits 553 ms with `_source`, 16 ms without). It needs `blob` per
-  hit; ceiling 3 is in (416ad65), so it waits for keyword values (4) and will measure a
-  larger tree then; tell it the sha. It owes `took` with and without `_source` on f213d27
-  (the 4 ms finding above). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
+  hit; ceiling 3 is in (416ad65), so it waits for ceiling 4 and will measure then; tell it
+  the sha. Its 4 ms a hit is placed (the client's tunnel and cold calls; on loopback 0.4 ms
+  a hit of fetch, as mine), LDC accepted, no mend. It also asks a test report on its
+  0.2.0-rc.1 (first report sent; report faults as they come). LDC waits for each merge's sha and counts. Dagda tells me when 0.9.0's
   MutationEvidence DATA shortfall lands (contract 10; `write_copies` stays a target, never
   a gate, and a commit finishes short when peers are slow).
 - **Lessons (the three concept mistakes, 2026-12-31 to 2027-01-01):** the design's
@@ -311,6 +302,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01, the search body takes `docvalue_fields`, not `fields`, for values from the
+  index (Tom: "Fintan MUST be compatible with ElasticSearch clients and match or exceed a
+  standard ElasticSearch server"). Reason: Elasticsearch's `fields` gives values as the
+  source holds them (text fields too, source order), so serving it from the columns would
+  answer differently; `fields` waits until it is served from the source as Elasticsearch
+  does.
+- 2027-01-01, `took` is measured after the fetch (Argus's finding, LDC's red by an injected
+  clock). Reason: Elasticsearch's took holds the query and fetch phases.
 - 2027-01-01, `put_many` runs without the stop that `get_many` has (LDC agreed). Reason:
   each put is its own edit's answer, so one failing fails only its edit; the others must
   still be tried.

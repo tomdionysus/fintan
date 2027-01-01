@@ -10,12 +10,8 @@
 - **Done: 3b, LDC's three points on 12528ff** (`feature/missing-backoff`, merged;
   COMPLETED): the backoff (1 s doubling to 60 s), a missing source `Unavailable` so a
   rebuild waits for it, and a running merge's missing input on the same rule. Tom told.
-- **Then, in order:** 4. Reshape the one-node-down case (the stash "one-node-down case"),
-  stated to the level's promise: missing while its node is down, present again when it
-  returns. While n2 is down the two left answer from what they hold, never an error;
-  writes go on once a left node takes the index, by stepping the lease term and Dannan's
-  failure detection (`ClusterNodeOptions::network_wall`; LDC: force it, never wait); n2
-  back, everything it acknowledged is seen on all three; the reason in the commit.
+- **Done: 4, the one-node-down case** (`feature/node-down`, merged; COMPLETED).
+- **Next, in order:**
   5. Draft 4g on `feature/cluster-4f` (below). 6. The audit's ceilings in Tom's order (below).
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
   waits for Dagda 0.9.0.
@@ -281,6 +277,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2027-01-01, the one-node-down case moves n2's leases by short windows, not stepped clocks
+  (Tom, asked). Reason: the node's steady clock also drives its heartbeats, and Dagda's
+  fixture warns that a stepped clock makes live peers look dead; a take-over by the test
+  would not be fintand's own path. The wait is a condition with a deadline whose working
+  is stated, never a sleep, and the case asserts outcomes only (LDC: no flaky tests).
 
 - 2027-01-01, the missing-segment backoff (LDC on 12528ff): 1 s doubling to 60 s, within the
   5-minute `missing_ms`. Reason: Tom's ruling said "retried with backoff"; the tick alone is

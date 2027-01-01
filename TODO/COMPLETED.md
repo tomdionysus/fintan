@@ -2,6 +2,25 @@
 
 The record, newest first.
 
+## 2027-01-01: step 4, the one-node-down case (`feature/node-down`)
+
+ServerClusterOneDown.TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSame, R=3. n2 makes
+/code and writes a, b and c; every copy is paid; then n2 stops. The two nodes left answer
+search and get at once, never an error. The wait is a condition with a 30 s bound; its
+working is in the comment (dead_after 0.5 s, plus absence 0.5 s, plus a majority commit, is
+about 1.5 s, times 20). It ends when both left nodes see n2's owner lease taken. Writes then
+come from each of the two. n2 returns and all three answer the same; n2's old lease no longer
+stands, and the copies owed to it are paid. The windows are short by Tom's ruling: the
+fixture's `Fintand` and `Processes` take the lease absence; `down_last` and `back` were added.
+The test asserts outcomes only.
+
+- The first run was red, and that was read as a finding, not rerun. n0 had taken the lease,
+  but n1 still saw n2's record, so it forwarded a write to n2 and got 503 ("may have been
+  made"). That is an answer the level allows, so the wait now covers both left nodes' views.
+- The break: an absence window of 10 minutes in `DagdaLeases::acquire` turned the test red
+  at the wait (31.9 s). The source was restored afterwards.
+- Gates: 504 of 504 on corvus-mars, 2 disabled; `tools/ci.sh check` clean; LLMS.yaml passes.
+
 ## 2027-01-01: the missing-segment backoff, source and merge (3b, LDC on 12528ff)
 
 `feature/missing-backoff`. A shard whose manifest names an object the store does not return

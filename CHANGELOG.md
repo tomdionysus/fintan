@@ -29,6 +29,9 @@ Dannan 0.14.2 and Dagda 0.8.6.
   `libfintan-dev`, `fintand` and `fintand-auth-lugh`, built from this tag with their tests
   run in the build. arm64 comes with the release; amd64 follows, built from the same tag,
   once hosted builds run again.
+- Dates are written as Elasticsearch writes them over a long's whole range: a plus sign past
+  year 9999, a minus sign and four digits before year 0000, and an aggregation's value on a
+  date field cut toward zero, not rounded.
 
 **Known differences from Elasticsearch**, to be removed (README):
 - A whole number past 2^53 in a `long` is rounded in doc values, sort values and term queries;

@@ -174,3 +174,28 @@ less on three. The work count is `SegmentFields.GivesEachHitItsValuesReadForTheW
 (8 values read for a window of 3 from 5 among 50) and
 `ServerApi.DocValueFieldsAskNothingOfTheStore`.
 
+## 2027-01-01, the first search after a start, corvus-mars
+
+`MeasureDagda.DISABLED_FirstSearch`, Release, one run, three in-process Dagda nodes. The
+index holds 400 code-shaped files (5.3 MB of content, about 13 KB each as the code-search
+host's are) as one shard of one segment, 5.85 MB indexed. It is written on a. On b, a fresh
+`Indexes`, as a started server has, runs the host's narrowed grep six times: a wildcard on
+the content, sorted by path, with `docvalue_fields` path and blob. Then a second fresh one
+runs it six times more.
+
+| Search | Start 1 | Start 2 | Store calls |
+|---|---|---|---|
+| first | 73.3 ms | 114.1 ms | 1 object get (17 ms; 37 ms), 1 list, 1 read (1.2 ms) |
+| second | 1.4 ms | 2.0 ms | 1 list, 1 read (1.1 ms; 1.7 ms): the refresh |
+| third to sixth | 0.5-1.0 ms | 0.5-0.9 ms | |
+
+The first search is 50 to 80 times the later ones, as the host saw (161-221 ms, then 2-4).
+The difference is what opening the shard's reader does once, in `ShardReader::refresh`:
+
+- It reads the segment from the store whole: one 5.85 MB object, 17 to 37 ms.
+- It decodes it (`Segment::open`): the rest, about 55 to 75 ms. This is inferred as the
+  remainder, since the search itself is under 1 ms after; it is not timed alone.
+
+A later search finds the segment held and pays only the refresh, a register list and read.
+Measured only; nothing is changed.
+

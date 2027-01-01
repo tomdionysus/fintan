@@ -11,8 +11,11 @@
   request, `_source: false` with `docvalue_fields: ["path","blob"]`, takes 2.0 ms for 171
   hits, against 69 ms fetched, and asks nothing of the store. Send the sha and counts to
   Argus and LDC.
-- **In hand: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
-  then 2-4). LDC: measure only, and send where it goes before deciding.
+- **Measured, with LDC to decide: the first call after a start** (Argus: took 161-221 ms,
+  then 2-4). `MeasureDagda.DISABLED_FirstSearch`: 73-114 ms first, then 0.5-2 ms. The reader
+  opens once (`ShardReader::refresh`): the whole 5.85 MB segment got (17-37 ms) and decoded by
+  `Segment::open` (about 55-75 ms, the remainder, not timed alone). Sent to LDC; no change
+  until it answers.
 - **Then (LDC, finding on 15a784f): whole numbers past 2^53.** A long is kept as a double
   (server/mapping.h:28), so docvalue_fields, sort values, terms buckets and a term query give
   or compare a rounded value (9007199254740993 as 9007199254740992), where Elasticsearch is

@@ -389,7 +389,78 @@ void measure_hits(std::size_t hits, std::size_t nodes) {
   EXPECT_EQ(asked, 0u);
 }
 
+// The first search after a start (the code-search host: took 161-221 ms, then 2-4): an index of code-shaped files
+// written on a, then a search on b from a fresh Indexes, as a started server has, against the searches after it, each
+// store call timed. Measure only: where the first call's time goes.
+void measure_first_search(std::size_t files) {
+  dagda::test::Cluster cluster;
+  for (const auto* name : {"a", "b", "c"}) cluster.add(name);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  On a(cluster[0]), b(cluster[1]);
+  MemorySource source, none;
+  const IndexesBounds bounds;
+  Indexes writing(a.objects, a.registers, a.leases, at_once, source, bounds);
+  const fintan::schema::Schema code({fintan::schema::Field{"path", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                     fintan::schema::Field{"blob", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                     fintan::schema::Field{"content", fintan::schema::FieldType::kWildcard, true, {}, false}});
+  ASSERT_TRUE(writing.create("code", code, 1));
+  auto& changes = source.changes["code"];
+  std::size_t bytes = 0;
+  for (std::size_t at = 0; at < files; ++at) {
+    const auto path = "src/dir" + std::to_string(at % 20) + "/file" + std::to_string(at) + ".cpp";
+    std::string text;
+    while (text.size() < 4000 + (at * 7919) % 18000)
+      text += "int function_" + std::to_string(at) + "_" + std::to_string(text.size()) + "(void) { return 0; }\n";
+    bytes += text.size();
+    changes.push_back(
+        Change{path, 1, fintan::schema::Document{path, 1, {{"path", path}, {"blob", std::string(40, 'a' + static_cast<char>(at % 26))}, {"content", text}}}});
+  }
+  writing.changed("code");
+  std::int64_t now_ms = 0;
+  const auto indexing = Clock::now();
+  while (!all_committed(writing, source)) {
+    writing.tick(now_ms);
+    now_ms += 1000;
+    ASSERT_LT(seconds_since(indexing), std::chrono::duration<double>(kSettle).count()) << "not committed in time";
+  }
+  const auto status = writing.status("code");
+  ASSERT_TRUE(status);
+  std::printf("the first search: %zu files, %zu bytes of content, %zu segments, %llu bytes indexed\n", files, bytes, status->segments,
+              static_cast<unsigned long long>(status->bytes));
+  {
+    Indexes seeing(b.objects, b.registers, b.leases, at_once, none, bounds);
+    ASSERT_TRUE(dagda::test::wait_until([&] { return all_committed(seeing, source); }, kSettle)) << "b never saw the commits";
+  }
+
+  // The code-search host's narrowed grep: a wildcard on the content, its path and blob, sorted by path.
+  fintan::query::Request request{.query = {fintan::query::Wildcard{"content", "*function_17_4*", false}},
+                                 .sort = {fintan::query::SortKey{"path", true, false}},
+                                 .from = 0,
+                                 .size = 1000,
+                                 .search_after = std::nullopt,
+                                 .aggregations = {},
+                                 .fields = {"path", "blob"}};
+  for (int start = 1; start <= 2; ++start) {
+    Timed timed(b);
+    Indexes reading(timed, timed, timed, at_once, none, bounds);
+    for (int call = 1; call <= 6; ++call) {
+      const auto begun = Clock::now();
+      const auto found = reading.search("code", request);
+      const double took = seconds_since(begun);
+      ASSERT_TRUE(found);
+      std::printf("  start %d, search %d: %.3f ms, %zu hits\n", start, call, took * 1e3, found->hits.size());
+      if (call == 1 || call == 2) {
+        timed.print();
+      }
+      timed.clear();
+    }
+  }
+}
+
 }  // namespace
+
+TEST(MeasureDagda, DISABLED_FirstSearch) { measure_first_search(400); }
 
 TEST(MeasureDagda, DISABLED_HitFetch) {
   std::printf("three nodes, fetched on the third:\n");

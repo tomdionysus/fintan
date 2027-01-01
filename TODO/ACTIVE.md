@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-01, 20:50Z.** In one screen:
+**2027-01-01, 21:10Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
   measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
   slicing-by-8. cef190a mends three lines of private names (documents only).
@@ -19,12 +19,21 @@
     `>=`, Depends resolve to 0.14.2 and 0.8.6, --help 0, bad option 2, man page). LDC: it
     covers the install trial; do not run it again. Trial files stay out of staging
     (`+git` sorts above 0.1.0).
+  - TSan at 096567e green, LDC accepted: 484 of 484, no warning, 6 disabled (builda
+    `/root/fintan-tsan/gate-0.1.0-tsan.log`).
   - Running: `ci.sh release` at 6580338 (buildd, `/root/fintan-release/gate-0.1.0-release.log`;
-    the log it replaced was the red run at 9bca01a); ASan and TSan at 096567e (builda,
-    `/root/fintan-{asan,tsan}/gate-0.1.0-{asan,tsan}.log`).
+    the log it replaced was the red run at 9bca01a); ASan at 096567e (builda,
+    `/root/fintan-asan/gate-0.1.0-asan.log`).
+  - Found: the gates ran 484, the package build 519; the 35 are the Lugh plugin's (AuthLugh*),
+    which no ci.sh step built. LDC: sanitize it before the tag (Decisions).
   - Next, in order:
-    1. The three gates green. Name `ServerSearch.WritesEveryDateAsElasticsearchDoes` as
-       UBSan's cover of a long's bounds.
+    1. ASan and the release gate green. Name `ServerSearch.WritesEveryDateAsElasticsearchDoes`
+       as UBSan's cover of a long's bounds.
+    1a. ci.sh builds Lugh at its pin (LUGH_BUILD_NODE=OFF, LUGH_SANITIZE per step) into
+       $PREFIX and sets FINTAN_BUILD_AUTH_LUGH=ON in release, asan and tsan; instrumented()
+       checks the plugin. Then, in the two sanitizer trees, the 35 AuthLugh* cases once under
+       each. A finding in the plugin is mended red first; one in Lugh goes to LDC. If Lugh will
+       not build sanitized without a source change, stop and tell LDC.
     2. Merge feature/debian to develop, main forward to it, push.
     3. Tag `0.1.0`, annotated, on main; push; tell LDC at once.
     4. Build the packages at REF=0.1.0 (trixie container, buildd). On those very files:
@@ -305,6 +314,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01 (LDC, on the 484 against 519): the Lugh plugin is sanitized before the tag. It
+  reads credentials, tokens and LDAP answers from the network inside fintand and ships, so no
+  gate may leave it out: every ci.sh step builds and tests what the packages ship. For this tag
+  only, the 35 AuthLugh* cases run alone under each sanitizer beside the 484 already run on the
+  same source; from then on ci.sh runs all 519.
 - 2027-01-01 (LDC, on the 0.1.0 gate's red): `ci.sh release`, GCC with -Werror over
   everything, tests included, gates every merge to develop, not only a release. No gate had
   used GCC since hosted CI's last run (2026-12-14), and 19 faults gathered. No -Wno, pragma

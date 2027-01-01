@@ -82,7 +82,18 @@ directory on mars); tell it when the fix lands and it reruns its acceptance agai
 mends** (Tom, 2027-01-01, Decisions).
 Tom then (2027-01-01): "How did this get so bad? Are there deeper, more fundamental design
 issues?" and "Solve this, write it all up". Branch `feature/search-cost`, off develop, holds
-this plan; NO code is changed yet. The audit and the fix, in order, are the next section.
+this plan. The audit and the fix, in order, are the next section.
+**State (2027-01-01):** build 1 is in the working tree, UNCOMMITTED and not yet built: the
+`Work` count threaded through `search`, `share` and `Run`; `Segment::stored_of`; `checked`
+reading through it with a `proven` flag nobody sets yet; and three new tests
+(`SegmentWildcard.ReadsNoValueWhenTheTrigramsProveTheMatch`,
+`ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`,
+`TermMatch.AWildcardOfPlainRunsIsAnchoredAtItsEnds`). Expected on build 1: the first two red
+by assertion, the third green on the old matcher. A background `claim-board wait` queues for
+2 cores on mars (none were free). Next: rsync, touch, build, run those three alone; then
+build 2 (`proven_by_trigrams` and its use in the Wildcard leaf, the byte path with the overlap
+guard left out as its one break, the fetch skipped); then the guard back, the whole suite,
+the measurements, the docs (design 7, measurements, host guide), merge.
 
 ## Search cost: the audit and the fix (FIRST; read from the code, nothing measured yet)
 

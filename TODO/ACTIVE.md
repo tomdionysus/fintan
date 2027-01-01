@@ -2,42 +2,38 @@
 
 ## Resume here
 
-**2027-01-01, 18:50Z.** In one screen:
+**2027-01-01, 19:30Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
   measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
   slicing-by-8. cef190a mends three lines of private names (documents only).
-- **In hand: release 0.1.0 (Tom; LDC's order, ruled 18:35Z).** Hosted CI cannot run: the
-  repository's CI and CodeQL workflows are disabled and GitHub refuses jobs on the account's
-  billing (run 49345763892, 2026-12-14). Tom chose cluster gates and arm64 debs now; LDC
-  accepted it and withdrew "main's CI green". Leave both workflows disabled. The forge is
-  decommissioned (Tom): origin only, and its remote is removed.
-  - `main` pushed to origin at a2a855a; 9bca01a..a2a855a is documents only.
-  - Gates, each with its whole log kept on the machine; a red is a finding, mended with its
-    own red, never run again hoping:
-    1. `ci.sh check`: green here at a2a855a.
-    2. `ci.sh release` at 9bca01a on buildd, `/root/fintan-release/gate-0.1.0-release.log`
-       (builds Boost from source first; ends near 21:00Z). Background job bnx8xgxpk.
-    3. `ci.sh asan` at a2a855a on builda, `/root/fintan-asan/gate-0.1.0-asan.log`, -j1.
-       Background job bd0fyqumb; claim "main" on builda (a wait's grant moves "main": hold one wait at a time).
-    4. `ci.sh tsan` at a2a855a on builda, `/root/fintan-tsan/gate-0.1.0-tsan.log`, -j1;
-       claim "tsan" on builda.
-  - `debian/` is committed on `feature/debian` (a7651c9): libfintan0.1.0, libfintan-dev,
-    fintand, fintand-auth-lugh; `tools/build-deb.sh`, `tools/deb-in-trixie.sh`,
-    `.github/workflows/deb.yml` (amd64, for when Actions is back), `.gitignore`. Uncommitted
-    there: README's multiarch plugin path and the CHANGELOG's packages line. Trial build from
-    a bundle of the branch in a trixie container on builda, `/root/fintan-deb/deb-trial.log`,
-    -j1, claim "deb" (background job b9mxvy5pu). It must be IN the tag. Order: mend until it
-    builds and lintian is clean; merge to develop; main forward to it; build the packages from
-    that exact commit on a Pi; install them, start fintand, index and search one document,
-    remove them (not a live service anywhere). A source or CMake change means the release
-    gate again. The check's node config follows a single-node shape (`cluster.key`, `.state`,
-    `.listen`, `storage.copies: 1`, `storage.data`, `http.listen`, `auth.local_token`) with a
-    fresh key of its own, never another project's.
-  - Then tag `0.1.0`, annotated, on main; push it. Stage the arm64 debs in
-    `tomcully-apt/incoming/fintan/0.1.0/` with sha256s; CHANGELOG says amd64 follows from the
-    same tag. Signing and upload are Tom's. LLMS.yaml `distribution` only once served.
-  - Send LDC the tag's commit, the four results with log paths, and the package check. LDC
-    tells Tom; tell Argus the tag and sha.
+- **In hand: release 0.1.0 (Tom; LDC's order).** Hosted CI cannot run (billing; both
+  workflows stay disabled); Tom chose cluster gates and arm64 debs now. The forge is
+  decommissioned: origin only. `main` is on origin at a2a855a.
+  - The release gate at 9bca01a was **red**: GCC -Werror, 19 errors, none seen since hosted
+    CI's last run (log `/root/fintan-release/gate-0.1.0-keepgoing.log`, buildd). Mended on
+    `feature/debian` (not yet pushed): 97a079a (the 19), 3f816fc (format_date as ES writes it,
+    found from GCC's warning, red 7 of 12 first), b761e4e (GCC gates every merge, LDC).
+    The mend built clean in the gate tree and 24 search and date cases passed; LDC has been
+    sent the red, not yet the mend's id.
+  - `feature/debian` also holds debian/ (a7651c9), the README and CHANGELOG lines (3c926d6)
+    and the exact pins before build-dep (933df91: Dannan 0.15.0 is apt's candidate now).
+  - Next, in order:
+    1. Send LDC the mend's id (b761e4e). Run ASan and TSan once in full at b761e4e in
+       `/root/fintan-asan` and `/root/fintan-tsan` on builda (claims "main" and "tsan"); the
+       runs at a2a855a were stopped (still building Dannan). Only these gate the tag.
+    2. The deb trial from a bundle of the branch in a trixie container on a Pi
+       (`tools/deb-in-trixie.sh`, log `/root/fintan-deb/deb-trial.log`); mend until it builds
+       and lintian is clean.
+    3. `ci.sh release` in full at the final commit (buildd, `/root/fintan-release`).
+    4. Merge feature/debian to develop, main forward to it, push. Build the packages from
+       that exact commit on a Pi; install them where apt's candidate is Dannan 0.15.0 and
+       check the packages' Depends resolve to the pins (LDC 6); start fintand on a fresh key
+       of its own, index and search one document; remove them (no live service anywhere).
+    5. Tag `0.1.0`, annotated, on main; push. Stage the arm64 debs with sha256s in
+       `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload are Tom's; never run its
+       release.sh or publish.sh). LLMS.yaml `distribution` only once served.
+    6. Send LDC the tag's commit, the gates with log paths and the package check; tell Argus
+       the tag and sha; record in COMPLETED.
 - **Next: the format 3 design amendment is written** (`TODO/2027-01-01-format-3.md`, uncommitted)
   with A1-A10, B11, B12, LDC's fixture and the ES 8.17.0 rows. Only its A4 sizes are left
   (the `SIZES` placeholder): apply the measure worktree's `report_sizes` (scratchpad/measure,

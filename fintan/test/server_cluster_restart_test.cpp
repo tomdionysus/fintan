@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -387,10 +388,14 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
     ASSERT_TRUE(bulk.body);
     EXPECT_FALSE(bulk.body->at("errors").as_bool()) << boost::json::serialize(*bulk.body);
   }
-  // Every copy paid, and the owner lease n2's, as the two left see it.
+  // Every copy paid, the two left searching what n2 wrote (their view follows n2's a little later, design 9.4, so it is
+  // waited for, within the wait's own bound), and the owner lease n2's, as they see it.
   drained();
   auto& first = *up.fintands[0];
   auto& second = *up.fintands[1];
+  for (auto* fintand : {&first, &second})
+    ASSERT_TRUE(dagda::test::wait_until([&] { return fintand->ids_of(R"({"match_all": {}})") == Ids{"a", "b", "c"}; }))
+        << fintand->name << " never saw n2's writes";
   const auto held = first.owners.acquire("code");
   ASSERT_FALSE(held.mine);
   ASSERT_TRUE(held.other);
@@ -401,6 +406,25 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
     EXPECT_EQ(fintand->ids_of(R"({"wildcard": {"content": "*fox*"}})"), (Ids{"a", "b"})) << fintand->name;
     for (const auto* id : {"a", "b", "c"})
       EXPECT_EQ(fintand->call(Verb::get, std::string("/code/_doc/") + id).status, Status::ok) << fintand->name << " " << id;
+  }
+  // A write at once, before n1 knows n2 is gone: n1 forwards only to an owner still in its active roster (design 9.4),
+  // so until n1 drops n2, at most its dead_after after it last heard n2, the forward meets a stopped process. Each item
+  // answers created or 503 ("may have been made"), either, in any order; what it must never be is half made: each
+  // document, at the end, is whole on every node or on none, and an item answered created is there.
+  const auto early = second.call(Verb::post, "/code/_bulk?refresh=wait_for",
+                                 "{\"index\": {\"_id\": \"e\"}}\n{\"path\": \"src/e.c\", \"content\": \"cat one\"}\n"
+                                 "{\"index\": {\"_id\": \"f\"}}\n{\"path\": \"src/f.c\", \"content\": \"cat two\"}\n");
+  std::map<std::string, bool> made;  // by id: answered created
+  if (early.status == Status::ok) {
+    ASSERT_TRUE(early.body);
+    for (const auto& item : early.body->at("items").as_array()) {
+      const auto& result = item.at("index");
+      const auto status = result.at("status").to_number<int>();
+      EXPECT_TRUE(status == 201 || status == 503) << boost::json::serialize(result);
+      made[std::string(result.at("_id").as_string())] = status == 201;
+    }
+  } else {
+    EXPECT_EQ(early.status, Status::service_unavailable) << (early.body ? boost::json::serialize(*early.body) : "");
   }
 
   // The lease passes to one of the two left, by fintand's own path, either of them, and both come to know it: the
@@ -424,10 +448,29 @@ TEST(ServerClusterOneDown, TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSa
   EXPECT_EQ(deleted.status, Status::ok) << (deleted.body ? boost::json::serialize(*deleted.body) : "");
   const auto added = second.call(Verb::put, "/code/_doc/d?refresh=wait_for", R"({"path": "src/d.c", "content": "fox again"})");
   EXPECT_EQ(added.status, Status::created) << (added.body ? boost::json::serialize(*added.body) : "");
+  // Whether e and f are there, as the first node left answers; every other node must answer the same.
+  std::map<std::string, bool> there;
+  for (const auto* id : {"e", "f"}) {
+    const auto status = first.call(Verb::get, std::string("/code/_doc/") + id).status;
+    EXPECT_TRUE(status == Status::ok || status == Status::not_found) << id;
+    there[id] = status == Status::ok;
+    if (made[id]) EXPECT_TRUE(there[id]) << id << " was answered created";
+  }
   const auto answers_the_same = [&](Fintand& fintand) {
+    Ids cats, all{"a", "c", "d"};
+    for (const auto* id : {"e", "f"}) {
+      const auto got = fintand.call(Verb::get, std::string("/code/_doc/") + id);
+      EXPECT_EQ(got.status, there[id] ? Status::ok : Status::not_found) << fintand.name << " " << id;
+      if (!there[id]) continue;
+      cats.push_back(id);
+      all.push_back(id);
+      if (got.status == Status::ok) EXPECT_EQ(got.body->at("_source").at("content"), boost::json::value(id[0] == 'e' ? "cat one" : "cat two")) << fintand.name;
+    }
+    std::sort(all.begin(), all.end());
+    EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*cat*"}})"), cats) << fintand.name;
     EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*fox*"}})"), (Ids{"a", "d"})) << fintand.name;
     EXPECT_EQ(fintand.ids_of(R"({"wildcard": {"content": "*dog*"}})"), (Ids{"a", "c"})) << fintand.name;
-    EXPECT_EQ(fintand.ids_of(R"({"match_all": {}})"), (Ids{"a", "c", "d"})) << fintand.name;
+    EXPECT_EQ(fintand.ids_of(R"({"match_all": {}})"), all) << fintand.name;
     const auto a = fintand.call(Verb::get, "/code/_doc/a");
     ASSERT_EQ(a.status, Status::ok) << fintand.name;
     EXPECT_EQ(a.body->at("_source").at("content"), "int main() { fox(); dog(); }") << fintand.name;

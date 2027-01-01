@@ -2,6 +2,25 @@
 
 The record, newest first.
 
+## 2027-01-01: step 4's follow-ups, for LDC (`feature/node-down-window`)
+
+- The window is stated in design 9.4, "After an owner stops". A node forwards only to an owner
+  in its active roster (`NodeOwners::node_of`). So after the owner stops, a write forwarded to
+  it answers 503 "may have been made" for at most that node's `dead_after` after it last heard
+  the owner. After that the write is tried here. The client reads the document again before
+  it retries.
+- Its step in ServerClusterOneDown: a `_bulk` of e and f through n1 straight after n2 stops.
+  Each item answers 201 or 503, either. Once n2 is back, each document is whole on every node
+  or on none: its get, its source, and its search by its own word agree. An item answered 201
+  is there. The break marked a silent owner's items 201 in `Gathered::take`, and the case
+  went red ("e was answered created"); the source was then restored.
+- A finding from that run, read rather than rerun: the search straight after n2 stopped
+  answered 200 with no hits on both left nodes. A small index is read on the node itself, and
+  that node's view follows the owner's a little later (design 9.4). The test never waited for
+  the left nodes to search n2's writes, though the plan said they read them back. It now
+  waits for that before n2 stops, within the default bound.
+- Gates: 504 of 504 on corvus-mars, 2 disabled; `tools/ci.sh check` clean; LLMS.yaml passes.
+
 ## 2027-01-01: step 4, the one-node-down case (`feature/node-down`)
 
 ServerClusterOneDown.TheTwoLeftAnswerAndWriteOnAndTheThirdBackAnswersTheSame, R=3. n2 makes

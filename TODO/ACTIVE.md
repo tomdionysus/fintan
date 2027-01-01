@@ -80,16 +80,98 @@ a millisecond each. "Nothing is needed from you today"; the rig stays up for rer
 cap its wait or send fewer trigrams. Its rig is down (rebuilds in minutes from its own
 directory on mars); tell it when the fix lands and it reruns its acceptance against git grep. **This is FIRST, before the
 mends** (Tom, 2027-01-01, Decisions).
-Read so far (not measured): the trigram postings are indexed and intersected
-(`Run::candidates`, trigrams ASCII-folded), so the lookup exists. The cost is the check,
-`Run::checked` (searcher.cpp:294): for every candidate, `Segment::stored(d)` COPIES all the
-document's stored values (content about 36 KB), then `wildcard_matches` (term_match.cpp:149)
-decodes it to UTF-32, folds every code point, and runs a DP over every character. A common
-trigram (`std`) admits nearly every file, so each leaf checks about 14 MB. Mend: check the
-stored bytes in place (no copy, no decode); plain `*literal*` runs by substring search with
-byte folding; no check at all when the trigrams prove the match (`*abc*`). The 0.7 ms a hit
-is not yet read. Steps: measure on the cluster, a red on the cost from the specification,
-the mend, the whole suite.
+Tom then (2027-01-01): "How did this get so bad? Are there deeper, more fundamental design
+issues?" and "Solve this, write it all up". Branch `feature/search-cost`, off develop, holds
+this plan; NO code is changed yet. The audit and the fix, in order, are the next section.
+
+## Search cost: the audit and the fix (FIRST; read from the code, nothing measured yet)
+
+**How it got this bad.** (a) No gate checks cost. Design 7 says "measured, not asserted",
+figures "not gates"; every test is a correctness test on a tiny fixture, and the differential
+gate compares against a naive reference, in whose image the searcher was written. (b) The
+only measurements (`docs/measurements.md`) are the library on one in-process fake node with
+generated documents of about 78 bytes: never the server's hit path, never a large document,
+never a wildcard field. (c) The `wildcard` field was added in a day for a host whose documents
+are whole files (to 4 MB, roots to 1.3 GB, all recorded here) and called DONE with no
+measurement on that shape. (d) The effort went to cluster semantics and API conformance, not
+to whether the index is faster than a scan: the same fault as the three concept mistakes.
+
+**The two causes of the host's figures (confirmed by reading):**
+1. The wildcard check. `Run::checked` (fintan/segment/searcher.cpp:294): for EVERY candidate,
+   `Segment::stored(d)` copies all the document's stored values, then `wildcard_matches`
+   (fintan/query/term_match.cpp:149) decodes the value to UTF-32, folds it, and runs a DP over
+   every character. The trigram postings exist and are intersected (`Run::candidates`;
+   trigrams are ASCII-folded bytes), but a common trigram admits nearly every file.
+2. The hit fetch. `search_reply` (server/search.cpp:2066) calls `fetch` for every hit, always,
+   `_source: false` included: `DocumentStore::get` = `terms(index)` (a register list) +
+   `current` (a register list) + `Objects::get` of the whole source; with `_source` filtered
+   it then parses the whole source as JSON to keep two fields. One store round trip per hit,
+   serial.
+
+**The fix for those two, designed, to build next (tests first):**
+- `fintan/segment/segment.h`: `stored_of(document)`, the stored values by field number as a
+  const reference, not copied. `Run::checked` uses it.
+- `fintan/segment/searcher.h`: `struct Work { std::size_t documents_checked; }` and an optional
+  `Work*` on `search` and `share`, threaded into `Run`: what a search did beyond postings, so a
+  test can gate cost with no clock. `checked` counts each candidate whose values it reads.
+- `fintan/query/trigram.h`: `proven_by_trigrams(pattern, case_insensitive)`: the candidates
+  ARE the matches when the pattern is only `*`s, or one run of exactly three ASCII bytes
+  between `*`s, with no `?`, whose letters (if any) are matched in either case (so NOT a
+  case-sensitive `*std*`: the folded trigram also admits `STD`). `checked` then reads nothing.
+  This is the host's shape: one case-insensitive `*abc*` leaf per trigram, joined by must.
+- `wildcard_matches`: a byte path when the pattern is ASCII literals and `*` only (no `?`):
+  prefix, suffix, and the runs between found leftmost in order, folding ASCII bytes; no decode,
+  no DP. It is exact because the decoder (maximal subpart) never takes an ASCII byte into an
+  ill-formed sequence. The prefix and suffix must not overlap (`a*a` does not match `a`).
+  Anything else keeps the DP.
+- `search_reply`: no fetch when the search asks nothing of the store (`_source` disabled, no
+  highlight, no `version`, no `seq_no_primary_term`). DECISION needed in the record: such a hit
+  is then what the index holds, as Elasticsearch's near-real-time search gives it; today a hit
+  gone from the store since the search is left out (server/search.h:117).
+- Tests, red first: `SegmentWildcard`: a case-insensitive `*mai*` and `*` check 0 documents
+  with the same ids; case-sensitive `*mai*` and `*main*` check only the 3 candidates of 6.
+  `ServerSearch`: with `_source: false` the fetch is never called and both hits are listed.
+  `TermMatch`: the byte path's edges (`a*a` against `a`; a value with `\xff` bytes; anchors);
+  its one break is the overlap guard. Build 1 is the plumbing with behaviour unchanged, so the
+  first two are red by assertion, not by a compile error.
+- Then measure, on mars: a code-shaped shape in `tools/fintan_measure` (files of about 36 KB, a
+  wildcard field; one leaf, 20 leaves under must, one long wildcard; and the baseline, a scan
+  of every content) and end to end through fintand with curl. Figures to
+  `docs/measurements.md`. Whole suite, merge, push, LDC the sha and counts, the host the sha.
+- Tell the host: `_source: false` costs no fetch, and its path is the hit's id; `blob` still
+  needs the source until the segment can give a keyword's values (next list, 4).
+
+**Deeper issues, each a ceiling that stays after that fix (Tom to rule on the order):**
+1. Every query node materialises its whole match list (`Scores`), and `share`
+   (searcher.cpp:881) copies the id and sort values of EVERY match before keeping the window.
+   Cost is the size of the match set, never the size asked: no iterators, no skipping, no
+   top-k. Postings are plain delta varints with no skip data, decoded whole for each term of
+   each query; skip data is a format change (a third format; the old two must still read).
+2. A segment is one object, fetched whole and decoded whole into memory (`Segment::open`):
+   ids, columns as a vector for each document of each field, and the stored values decoded a
+   second time beside the bytes, so a wildcard field's content is in memory twice. An open
+   shard holds every segment so. The index must fit in memory, decoded: the host's 1.3 GB
+   root is several GB on one node. Reading parts of an object needs a ranged get from Dagda
+   (not asked yet).
+3. A hit's source is a store round trip (two register lists and an object get), serial, by
+   design 9 (the document store is the truth, the index derived). `terms(index)` is read again
+   for every hit. Mends: read `terms` once a search; get the sources together; or keep the
+   source in the segment.
+4. `fields`, `docvalue_fields` and `stored_fields` are refused ("not yet"), so a host cannot
+   ask for a keyword's value without the whole source. The segment holds keyword ordinals and
+   could answer; the library's hit and the shard wire would carry the values.
+5. Each search refreshes each reader (a register list of manifests) and gathers statistics in
+   a first pass over the query before the second; match_all of size 0 over 388 documents takes
+   3 ms, which is the floor.
+6. Writing: `invert` (fintan/segment/writer.cpp:58) builds a map node for every (trigram,
+   document) pair, and a merge decodes and rebuilds everything through `stored()` copies. Not
+   measured for large documents.
+7. No cost gate. Each of the above gets a `Work`-style count asserted in a test, and a
+   measured shape, before it is called done.
+The architecture itself (immutable segments as Dagda objects, a manifest, a writer lease, a
+derived index, trigram postings then a check, as Elasticsearch's own wildcard field) is
+conventional and is not the fault; the faults are the execution inside it and the absence of
+any gate on cost.
 
 **Done before this (COMPLETED):** (1) the `wildcard` field, develop 030c9aa; (2) a local
 single-node fintand, develop 0a83143, 480 of 480; (3) health yellow below R; (4) the local
@@ -312,6 +394,11 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Cost is gated, not only measured (2027-01-01, from Tom's "really, really slow index").**
+  Reason: design 7's "measured, not asserted" let an index slower than a scan be called done.
+  A piece of search or write work is done only with a count of its work asserted in a test
+  (no clock) and a measured figure on the shape its host has. Design 7 to be amended so.
 
 - **Search speed comes before the durability mends (Tom, 2027-01-01): "An index that's slower
   than reading everything is fundamentally useless regardless of durability."** Reason: an

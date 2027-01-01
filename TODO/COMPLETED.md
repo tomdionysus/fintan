@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2027-01-01: every object at `persisted` (durability mend, step 1)
+
+- `DagdaObjects` names `Durability::persisted` for put and put_many (one helper), never
+  Dagda's default, `replicated`: a segment or a source is acknowledged on the disk that took
+  it and Dagda pays the owed copies afterwards (design 2 and 4; Tom, 2027-01-01, sources
+  included). The `write_copies` settings comment is in Dagda's words: a target, never a gate.
+- Tests: `StoreDagda.APutIsTakenOnTheOneDiskLeft` (three nodes, two stopped: put and
+  put_many taken; one break, `replicated`, run once: red, the put refused) and
+  `StoreDagda.APutNoDiskCanTakeIsUnavailable` (the one member up hosts no extents: put
+  throws `store::Unavailable`, each put_many item fails). StoreDagda 5 of 5; whole suite
+  498 of 498, 2 disabled (mars).
+
 ## 2027-01-01: the search cost fix: the wildcard check and the hit fetch
 
 - `segment::Work` (documents_checked), an optional `Work*` through `search`, `share` and

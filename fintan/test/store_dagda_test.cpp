@@ -32,7 +32,7 @@ dagda::heads::SpaceId open_space(dagda::test::ClusterNode& node, const std::stri
 
 const auto settle = [](const std::function<bool()>& done) { dagda::test::wait_until(done); };
 
-// Three nodes, so a write meets Dagda's default acknowledgement level.
+// Three nodes, as a cluster runs.
 TEST(StoreDagda, MeetsTheContract) {
   dagda::test::Cluster cluster;
   auto& a = cluster.add("a");
@@ -49,6 +49,48 @@ TEST(StoreDagda, MeetsTheContract) {
   check_registers(registers, "i/0/", settle);
   store::DagdaLeases leases(a.api(), "fintan", kDeadline);
   check_leases(leases, "fintan/i/0");
+}
+
+// A put is taken at `persisted`: with two of the three members stopped the one disk left takes it, and put and put_many
+// answer that it is written; Dagda pays the copies owed once the others are back. Who is up decides it, never a clock: the
+// stopped members are known gone before the put, and its deadline is an hour, one no run reaches.
+TEST(StoreDagda, APutIsTakenOnTheOneDiskLeft) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  store::DagdaObjects objects(a.api(), std::chrono::hours(1), kExtent, a.context().time().executor());
+
+  b.stop();
+  c.stop();
+  ASSERT_TRUE(cluster.converged());
+  const auto id = objects.put("alone");
+  EXPECT_EQ(objects.get(id), "alone");
+  for (const auto& put : objects.put_many({"alone, one", "alone, two"})) EXPECT_FALSE(put.failed) << put.id;
+}
+
+// A put no disk can take is not written: the one member up holds no disk, so put throws Unavailable and put_many fails
+// each item, as the port says.
+TEST(StoreDagda, APutNoDiskCanTakeIsUnavailable) {
+  dagda::test::Cluster cluster;
+  dagda::test::ClusterNodeOptions no_disk;
+  no_disk.hosts_extents = false;
+  auto& a = cluster.add("a", no_disk);
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  store::DagdaObjects objects(a.api(), std::chrono::hours(1), kExtent, a.context().time().executor());
+
+  b.stop();
+  c.stop();
+  ASSERT_TRUE(cluster.converged());
+  EXPECT_THROW(objects.put("nowhere"), store::Unavailable);
+  const auto many = objects.put_many({"nowhere, one", "nowhere, two"});
+  ASSERT_EQ(many.size(), 2u);
+  for (const auto& put : many) EXPECT_TRUE(put.failed);
 }
 
 TEST(StoreDagda, RefusesWhatIsNotItsToTake) {

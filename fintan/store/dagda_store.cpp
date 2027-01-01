@@ -69,6 +69,20 @@ std::optional<dagda::lease::Lease> to_dagda_lease(const index::WriterLease& leas
 
 // Objects.
 
+namespace {
+
+// Every object, a segment or a document's source, is put at `persisted`: on the disk that took it before the put returns,
+// Dagda paying the copies owed afterwards (design 2 and 4; Tom, 2027-01-01). A segment is derived and can be rebuilt from
+// the change log; a source goes with its node if that node is lost for good before its copies are paid, which is the level.
+// It is named here, never left to Dagda's default, which is `replicated`.
+dagda::store::WriteOptions persisted() {
+  dagda::store::WriteOptions out;
+  out.ack_level = dagda::store::Durability::persisted;
+  return out;
+}
+
+}  // namespace
+
 DagdaObjects::DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes, boost::asio::any_io_executor executor)
     : _dagda(dagda), _deadline(deadline), _max_bytes(max_bytes), _executor(std::move(executor)) {}
 
@@ -78,7 +92,7 @@ void DagdaObjects::check_size(std::string_view bytes) const {
 
 std::string DagdaObjects::put(std::string_view bytes) {
   check_size(bytes);
-  return put_as(answered("put", [&] { return _dagda.objects().write(as_bytes(bytes), {}, _deadline); }));
+  return put_as(answered("put", [&] { return _dagda.objects().write(as_bytes(bytes), persisted(), _deadline); }));
 }
 
 std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& objects) {
@@ -93,7 +107,7 @@ std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& obj
       const auto done = std::make_shared<std::promise<Evidence>>();
       auto answer = done->get_future();
       answered("put", [&] {
-        _dagda.objects().write(dagda::store::Bytes(bytes.begin(), bytes.end()), {}, _deadline, _executor,
+        _dagda.objects().write(dagda::store::Bytes(bytes.begin(), bytes.end()), persisted(), _deadline, _executor,
                                [done](Evidence evidence) { done->set_value(std::move(evidence)); });
       });
       under_way[at] = std::move(answer);

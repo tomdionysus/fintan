@@ -4,13 +4,14 @@
 
 **2027-01-01, 02:00Z: the search cost fix is DONE and merged** (COMPLETED; figures in
 docs/measurements.md: one `*std*` leaf 459 ms to 0.089 ms, 22 leaves 9.3 s to 0.56 ms).
-Suite 496 of 496 on mars; no claim held. Told: LDC (sha, counts), Argus (the code-search
-host: sha and the usage note; Tom: "Inform Argus when you have a useful, performant
-search"), which reruns its acceptance against git grep end to end. Left open for Tom: the
-decision on hits gone from the store, and the order of the audit's ceilings (asked at the
-merge). What is left slow: a long wildcard whose trigrams every file holds reads every
+Suite 496 of 496 on mars; no claim held. Told: LDC (sha, counts), [the code-query tool] (the
+code-search host: sha and the usage note; Tom: "Inform [the code-query tool] when you have a
+useful, performant search"), which reruns its acceptance against git grep end to end. Tom answered at the
+merge (Decisions): hits are near-real-time, and the ceilings go 3, 4, 1, 2, 5, 6. What is left slow: a long wildcard whose trigrams every file holds reads every
 file, about as a scan (22 ms for 400 files of 36 KB); the host's leaves then prove 400
-candidates it must confirm. Next: the durability mends, "Next" steps 1, 2, 4, 5, 6 below.
+candidates it must confirm. Next: the durability mends, "Next" steps 1, 2, 4, 5, 6 below; then
+the ceilings in Tom's order. A peer name in a committed file is written [the code-query tool]:
+no repo but its own names it (Tom, through LDC).
 The "second clear" block below is history: its State and its steps 1 to 4 are done.
 
 **2027-01-01, second clear (Tom: "Write the plan only and prep for clear").** In one screen:
@@ -467,7 +468,12 @@ Owed to siblings (their trees, not edited from here):
   off and no highlight, `version` or `seq_no_primary_term`, a hit is what the index holds;
   before, every hit was fetched and one gone from the store since the search was left out.
   Reason: each fetch is two register lists and an object get, which made 388 hits take 0.29 s;
-  Elasticsearch's own near-real-time search lists such a hit too. Tom to be told at the merge.
+  Elasticsearch's own near-real-time search lists such a hit too. Tom, asked at the merge
+  (2027-01-01): keep it.
+- **The audit's remaining search ceilings go 3, 4, 1, 2, then 5 and 6 (Tom, 2027-01-01).** 3,
+  the fetch of hits with `_source`; 4, `fields` and keyword values from the segment; 1, the
+  execution model and skip data; 2, segments in memory. Each with its cost gate (7), after
+  the durability mends.
 - **A three-byte leaf is proven only in either case or with no letter (2027-01-01).** I told
   Tom a `*abc*` leaf's trigram always proves the match; wrong for a case-sensitive pattern
   with a letter, since trigrams are folded. `proven_by_trigrams` holds the exact rule.

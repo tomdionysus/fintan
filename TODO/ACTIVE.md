@@ -13,6 +13,12 @@
   Argus and LDC.
 - **In hand: the first call after a start** is about 80x later ones (Argus: took 161-221 ms,
   then 2-4). LDC: measure only, and send where it goes before deciding.
+- **Then (LDC, finding on 15a784f): whole numbers past 2^53.** A long is kept as a double
+  (server/mapping.h:28), so docvalue_fields, sort values, terms buckets and a term query give
+  or compare a rounded value (9007199254740993 as 9007199254740992), where Elasticsearch is
+  exact. Check it with one test; if it holds, send LDC the design (exact 64-bit whole numbers
+  in the column, today's segments still readable) before code; until then a known difference
+  in the docs.
 - **Next, in order:** ceilings 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
@@ -48,8 +54,11 @@
 3. Done (`feature/hit-fetch`): a page of hits is one register read and one object batch.
    Left: each document's register prefix is still listed (0.37 ms each, after one head read);
    keeping the source in the segment would remove the store from a search altogether.
-4. Done (`feature/hit-fields`): `docvalue_fields` from the segment's columns for the page
-   alone, the store asked nothing. Left: `fields` and `stored_fields` stay "not yet".
+4. Done (`feature/hit-fields`): `docvalue_fields` from the segment's columns for the window
+   (`from + size` on each shard), the store asked nothing. Left: `fields` and `stored_fields`
+   stay "not yet". Later (LDC): a deep page over several shards reads and sends each shard's
+   window of fields (from 5000 size 10 over 3 shards, up to 15,030 for 10); filling after the
+   merge costs a round trip, so not now.
 5. Each search refreshes each reader (a register list of manifests) and gathers statistics in
    a first pass over the query before the second; match_all of size 0 over 388 documents takes
    3 ms, which is the floor.

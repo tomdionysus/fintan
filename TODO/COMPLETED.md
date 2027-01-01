@@ -7,7 +7,7 @@ The record, newest first.
 - Tom: Fintan is an Elasticsearch server first. So the body takes `docvalue_fields` (doc
   values, which is what the index holds), and `fields` stays "not yet".
   - The library: `query::Request::fields`, `query::Hit::fields` and `Work::fields_read`.
-    `fill_fields` reads the page's hits alone, each from the part holding it live; a text or
+    `fill_fields` reads the window's hits alone (`from + size` on each shard), each from the part holding it live; a text or
     wildcard field is refused. The shard wire is at version 3, and 1 and 2 are refused.
   - The server: strings or `{"field": x}`. A pattern, `format` or a wildcard field is "not
     yet", and a text field gets Elasticsearch's fielddata error. The reply's `"fields"` asks

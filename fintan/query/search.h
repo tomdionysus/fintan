@@ -90,7 +90,7 @@ struct Request {
   std::optional<Cursor> search_after;
   std::vector<Aggregation> aggregations;
   // Fields whose values each hit carries, from the index's columns (Elasticsearch's docvalue_fields): a keyword, number
-  // or time field. Read for the hits given, never for every match.
+  // or time field. Read for the window's hits (from + size), never for every match.
   std::vector<std::string> fields = {};
 };
 

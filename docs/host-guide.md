@@ -260,7 +260,8 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
   over every matching document. Every order ends with the id, so a cursor is exact.
 - `fields` names the columns whose values each hit carries (`query::Hit::fields`, one list a
   name, a keyword's distinct terms ascending, empty where the document has none), read from
-  the segment for the page's hits alone (`segment::Work::fields_read`). A text or wildcard
+  the segment for the window's hits alone, the first `from + size`, never every match
+  (`segment::Work::fields_read`); a host that merges shards reads them on each shard. A text or wildcard
   field is refused. The server's `docvalue_fields` is this.
 - A request the index cannot answer (a field of the wrong type, a pattern past its bounds,
   a window too far) throws `std::invalid_argument`, the caller's mistake.

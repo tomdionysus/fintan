@@ -869,7 +869,8 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
 
 namespace {
 
-// Each hit's values of the fields named, from the part that holds it live: the window only, each found by its id.
+// Each hit's values of the fields named, from the part that holds it live: the window only
+// (from + size, the hits share gives), each found by its id; a page deep in a scattered search reads each shard's window.
 void fill_fields(const std::vector<Part>& parts, const std::vector<std::string>& names, std::vector<query::Hit>& hits, Work* work) {
   for (const auto& part : parts)
     for (const auto& name : names)

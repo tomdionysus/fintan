@@ -2,46 +2,98 @@
 
 ## Resume here
 
-**2026-12-31: RESTARTED by Tom, directly: "Looks like you're a hard dep for [the code-search
-host]. Complete your work autonomously please."** The code-search host (Tom's ruling in its
-plan, 2026-12-31) is a client of a LOCAL fintand over the Elasticsearch 8 API and links
-nothing of the stack; fintand owns the store over Dagda as a cluster of one. Order (LDC
-accepted): (1) Elasticsearch's `wildcard` field type, (2) what a local single-node fintand
-needs (founding a cluster of one, who starts it), (3) draft 4g below. The forge is gone:
-push to origin (GitHub) only. No tracked file may name the code-search tool (Tom's order;
-the Snowball list is exempt).
+**2027-01-01: CLEAR. Tom: "That's 3 concept mistakes. You need a clear."** Read the three
+mistakes and the Decisions entries of 2027-01-01 before touching anything. Nothing below is
+merged; nothing was sent to LDC or Dagda after Tom's rulings.
 
-**(1) DONE**: the `wildcard` field, develop 030c9aa (COMPLETED). **Old data** DONE
-(`OldWriter.*`); the shard codec is wire-only (LDC). Line numbers settled with the
-code-search host (it matches per line from the blob's bytes).
+**The three concept mistakes (2026-12-31 to 2027-01-01):**
+1. **Index objects at `replicated`.** The index is derived: every segment can be rebuilt from
+   the documents' change log, so the design puts objects at `persisted` ("Durability beyond
+   `persisted` buys nothing for a derived index and is not used; Dagda pays owed copies").
+   The adapter passed `{}` (Dagda's default, `replicated`), so the code disagreed with the
+   design. I took the code as the truth, "corrected" the design to `replicated`, and pinned
+   it with a test. The design was right. Tom: "It's an index."
+2. **A register commit held on one node called a defect.** At Dagda 0.8.6 a register commit
+   is acknowledged once the committing node holds it, and spreads afterwards. I reported
+   that as acknowledged writes "vanishing", told Dagda and LDC, and LDC called it the most
+   serious finding of the day and put it ahead of Dagda's G8 work. It is the level working
+   as designed. Tom: "You can't magically conjure data back from the void if the node never
+   comes back. The purpose of different reliability modes in the writes is exactly this."
+3. **The one-node-down case asked for the wrong thing.** It expected the two nodes left to
+   see writes that only the lost node held. Under the design they answer from what they
+   hold.
 
-**(2) DONE (2026-12-31)**, merged to develop at 0a83143, suite 480 of 480 (COMPLETED);
-LDC, the code-search host told.
+**What is where, all of it to be mended:**
+- `feature/write-level`, commit 3d5bb9f, local only (not merged, not pushed; suite 493 of
+  493 on mars). WRONG: DagdaObjects names `ack_level = replicated`; the test
+  `StoreDagda.APutIsTakenOnlyOnceAMajorityOfItsCopiesAreOnDisk` pins it; design section 4 and
+  section 2 ("Its own truth") were rewritten to say objects are at `replicated`; COMPLETED
+  has an entry for it. RIGHT, keep: the settings comment on `write_copies` in Dagda's words
+  (a retention target, the claim barrier's floor, never a write quorum); section 2 no longer
+  says documents are "at full durability"; each kind of write named with its level.
+- `feature/cluster-4f`, 34f9898, PUSHED: docs/cluster.md says objects are written at
+  `replicated`. WRONG, the same as mistake 1.
+- The stash "one-node-down case": the draft of mistake 3.
+- develop b784050 holds the plan text written before the rulings; this Resume here replaces it.
 
-**(3) DONE (2026-12-31): health is yellow below R** (COMPLETED). The under_claimed half is
-dropped, ruled by Dagda (Decisions).
+**Next, in order, after the wildcard fix (FIRST, below; Tom to confirm before the first):**
+1. On `feature/write-level`: name `persisted` in DagdaObjects (put and put_many). Turn the
+   test round: R=3, two of three stopped, a put is still taken on the one disk left; a write
+   no disk can take still maps to Unavailable. One break, `replicated`, run once: the put is
+   refused. Put design section 4 back to the original "flushes it as an object at
+   `persisted`" and "Durability beyond `persisted` buys nothing for a derived index and is not
+   used; Dagda pays owed copies"; section 2 names objects at `persisted`. Delete the wrong
+   COMPLETED entry and write the right one. Whole suite, merge, push, LDC told sha and counts.
+2. Correct docs/cluster.md on `feature/cluster-4f` to `persisted`.
+3. Tell LDC and Dagda both rulings: objects are at `persisted` (LDC accepted `replicated` on
+   my word); the register behaviour is as designed, not a defect, so nothing in Dagda's G8
+   order need move for it and Fintan waits on no 0.9.0 option.
+   LDC does not know yet: on 2027-01-01, after Tom's rulings, it wrote that Tom ruled Dagda's
+   register majority stays opt-in ("Keep opt-in") and that Fintan's explicit majority on every
+   writer is "therefore required", guarded by the one-node-down case. That rests on LDC's own
+   earlier ruling (build on Dagda develop, majority on every writer), which Tom's ruling here
+   supersedes. Not acted on; Fintan sets no majority. Answer it in this step.
+4. Check, do not assume: a manifest can spread before the segments it names have their
+   further copies; if the writer's node is then lost for good, a successor finds a manifest
+   naming a segment nobody holds. For a derived index it must rebuild that shard from the
+   change log, not fail. Find out what Fintan does and tell Tom before anything rests on it.
+5. Reshape the one-node-down case from the stash: while n2 is down the two left answer from
+   what they hold (never an error); writes go on once a left node takes the index, reached by
+   stepping the lease term and Dannan's failure detection (`ClusterNodeOptions::network_wall`)
+   (LDC: force it, never wait); n2 back, everything it acknowledged is seen on all three.
+6. Then draft 4g on `feature/cluster-4f` (plan steps 3 to 6 below). From Dagda 0.9.0 a member
+   hosts with `dagda/extents` or `dagda/hosts`.
 
-**(5) IN PROGRESS: the one-node-down case** (LDC's ruling, 2026-12-31, Decisions), on a
-branch off develop; the draft is `scratchpad/one_down.py` (a session file: rewrite it if
-lost). `ServerClusterOneDown.TheTwoLeftAnswerForEverythingWrittenBeforeAndAfter` in
-server_cluster_restart_test.cpp: R=3; n2 makes the index and takes the first bulk, so it
-holds the writers, and goes at once (no drain); the two left write on (replace, delete,
-add), collection runs on each through `run_maintenance_once` with a SteppedWall as the
-node's wall and a 1 h grace, bounded by passes, until a pass reports gc ran, its data gate
-open, no inventory rebuilt, nothing released, pruned or put off; then every search and get
-is answered by each. Red first if today's code fails it; else a guard, and its one break
-aims at the reads (for example, the lost owner still forwarded to). With it, in the same
-branch: DagdaObjects names `ack_level = replicated` (today `{}`, Dagda's default),
-tested over three real nodes at R=3 with two stopped: put throws Unavailable and put_many
-fails (`met` false, dagda_store.cpp:51), and with one back both succeed (LDC; red by one
-break, persisted, run once);
-settings.cpp's write_copies comment in Dagda's words; design section 4's stale "flushes at
-`persisted`" corrected (objects are put at replicated, `fintan/store/dagda_store.h:33`).
-Then draft 4g: `feature/cluster-4f` has develop merged (b3020cf) and docs/cluster.md's
-object durability text. From Dagda 0.9.0, a
-member hosts with `dagda/extents` or `dagda/hosts` (only the latter: starting or stopping).
-**(4) DONE (2026-12-31): the local token**, develop b484b35, suite 492 of 492 (COMPLETED;
-design 9.2; README); LDC accepted it, and the code-search host is told how to use it.
+**Waiting, from the code-search host (2027-01-01): wildcard and hit cost.** Its client runs
+against a real one-node fintand (develop b784050, Release, corvus-mars, not our tree;
+storage.copies 1, local token; one index of 388 documents, about 14 MB; path and blob keyword,
+content wildcard). Answers right (they match git grep); token, 401, health and _bulk work.
+Timings on the node: match_all size 0, 3 ms; size 1000 with `_source: false` (388 hits),
+0.29 s, about 0.7 ms a hit; with `_source` path and blob, 0.42 s; one case-insensitive
+`*std*` wildcard, size 0, 0.22 s; a bool must of four, 1.48 s. So a wildcard leaf costs as if
+every document's content were scanned, not its trigrams looked up. The host sends one leaf
+per trigram, so a 20-trigram search takes about 5 s, against 0.2 s to read every file. Ask:
+an n-gram-backed wildcard (`*abc*` answered from a posting list) and hits returned well under
+a millisecond each. "Nothing is needed from you today"; the rig stays up for reruns. Tom to Fintan:
+"SO, you've built a really, really slow index." The host now WAITS on this fix (Tom to it:
+"Wait until fintand, which is hilariously unfit for purpose, sorts itself out"); it will not
+cap its wait or send fewer trigrams. Its rig is down (rebuilds in minutes from its own
+directory on mars); tell it when the fix lands and it reruns its acceptance against git grep. **This is FIRST, before the
+mends** (Tom, 2027-01-01, Decisions).
+Read so far (not measured): the trigram postings are indexed and intersected
+(`Run::candidates`, trigrams ASCII-folded), so the lookup exists. The cost is the check,
+`Run::checked` (searcher.cpp:294): for every candidate, `Segment::stored(d)` COPIES all the
+document's stored values (content about 36 KB), then `wildcard_matches` (term_match.cpp:149)
+decodes it to UTF-32, folds every code point, and runs a DP over every character. A common
+trigram (`std`) admits nearly every file, so each leaf checks about 14 MB. Mend: check the
+stored bytes in place (no copy, no decode); plain `*literal*` runs by substring search with
+byte folding; no check at all when the trigrams prove the match (`*abc*`). The 0.7 ms a hit
+is not yet read. Steps: measure on the cluster, a red on the cost from the specification,
+the mend, the whole suite.
+
+**Done before this (COMPLETED):** (1) the `wildcard` field, develop 030c9aa; (2) a local
+single-node fintand, develop 0a83143, 480 of 480; (3) health yellow below R; (4) the local
+token, develop b484b35, 492 of 492.
 
 - The host's answers (2026-12-31): one document per FILE, id the root-relative path; fields
   `path` keyword, `blob` keyword, `content` wildcard; it finds lines itself. Files to 4 MB;
@@ -260,6 +312,25 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **Search speed comes before the durability mends (Tom, 2027-01-01): "An index that's slower
+  than reading everything is fundamentally useless regardless of durability."** Reason: an
+  index exists to be faster than a scan; until it is, nothing else about it matters.
+
+- **Index objects are at `persisted` (Tom, 2027-01-01): "It's an index."** Reason: an index is
+  derived and rebuildable from the documents' change log, so more than one disk before the
+  put returns buys nothing; Dagda pays the owed copies. The design said so; the code's `{}`
+  (Dagda's default, `replicated`) disagreed with it, and where the two disagree the design is
+  checked first, not the code taken as the truth.
+
+- **Each write's durability is its level, as designed (Tom, 2027-01-01).** A register commit
+  at Dagda 0.8.6 is held by the committing node and spread afterwards; while that node is down
+  the rest answer from what they hold, and if it never returns its writes are gone. "You can't
+  magically conjure data back from the void if the node never comes back. The purpose of
+  different reliability modes in the writes is exactly this." Reason: a level says how many
+  losses a write survives; the one-node-down case tests that, not that a single node's writes
+  outlive it. Objects are at `persisted` (the entry above). Dagda 0.9.0's `RegisterOptions::majority`
+  is a level Fintan may choose later, not a mend it waits on.
 
 - **The one-node-down case and write_copies (LDC, 2026-12-31).** The case is a guard on
   fintand's reads with a node gone; no write_copies break is run from fintand, because

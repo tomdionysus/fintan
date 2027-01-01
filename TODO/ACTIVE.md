@@ -2,16 +2,24 @@
 
 ## Resume here
 
-**2027-01-01, 18:10Z.** In one screen:
+**2027-01-01, 18:40Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
-  measurement, and 07c6e92, the long past 2^53 kept as a known difference (516/516, 5
-  disabled).
-- **In hand: release 0.1.0 (Tom, now).** `feature/crc-slicing` (CRC-32C by slicing-by-8,
-  1006 MB/s against 224 on buildd, no format change; machine names out of tracked files) is
-  merged to develop after its suite, with `CHANGELOG.md`, README, `docs/formats.md` and the
-  map saying released. Then `main` is made from develop, tagged `0.1.0` (annotated), and main
-  and the tag are pushed; GitHub CI runs the sanitizers on the push to main. Then tell Argus
-  the tag and its sha, and LDC the CRC merge, gates and log path.
+  measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
+  slicing-by-8 (1006 MB/s against 224 on buildd; 518/518, 6 disabled, log
+  buildd:/root/fintan-work/gate-crc-slicing.log; LDC accepted 34ebaa7). cef190a mends three
+  lines of private names (documents only).
+- **In hand: release 0.1.0 (Tom).** In LDC's order:
+  1. The gate `tools/ci.sh release` on buildd at 9bca01a, in /root/fintan-release, log
+     `gate-0.1.0-release.log` there. Show LDC that 9bca01a..main touches no built or packaged
+     file (so far cef190a: CONTRIBUTING, ACTIVE, measurements).
+  2. Debian packaging, new: `debian/` modelled on Dagda's (`libfintan0.1.0`, `libfintan-dev`,
+     `fintand`, and the Lugh plugin if it is packaged). The debs for amd64 and arm64 are
+     staged in `tomcully-apt/incoming/fintan/0.1.0/` with checksums. Signing and upload are
+     Tom's.
+  3. `main` made from develop and pushed; tag `0.1.0` (annotated) only once main's CI, ASan
+     and TSan included, is green (LDC's ruling).
+  4. Send LDC the tag's commit, the gate's total and the CI run's number. LDC tells Argus.
+  - The forge (git.tomcully.com) refused TLS at 18:15Z; push develop there again.
 - **Next: amend the format 3 design (`TODO/2027-01-01-format-3.md`) with LDC's rulings A1-A10
   and B11-B12, as one commit, and send LDC its id with what changed.** The shape is accepted.
   - A1: sparse columns and norms: an encoding byte, all, dense or sparse.
@@ -42,6 +50,30 @@
     coerce: false do.
   - B12: float and half_float rounded at read for old segments too, red first with an old
     segment.
+  - LDC: add a fixture, a store written by the tagged 0.1.0, opened, searched and rebuilt
+    by format 3, with the long past 2^53 exact after the rebuild from the stored source.
+  - A4's counts: `report_sizes` added (uncommitted) to `measure_open` in the worktree
+    scratchpad/measure on `measure/segment-open`; run it, then extrapolate to the two roots.
+  - ES 8.17.0, read from its source (NumberFieldMapper, DateFieldMapper,
+    UnsignedLongFieldMapper, DocValueFormat, FieldSortBuilder, SearchPhaseController,
+    AbstractXContentParser, SearchAfterBuilder):
+    - index: out of range "Value [X] is out of range for a byte|short|an integer|a long"
+      (no period); coerce false "Value [X] has a decimal part"; coerce true truncates toward
+      zero; a string past 2^53 is exact; ignore_malformed indexes the document without the
+      field and adds it to `_ignored`.
+    - `term` with a fraction or out of range: matches nothing, no error. `terms`: fractions
+      dropped, out of range an error.
+    - `range` on a whole field: lower bound ceil, upper floor; an exclusive bound moves by
+      one; gt MAX or lt MIN matches nothing; a bound out of range is an error.
+    - float: held and queried at float precision; doc value shown widened
+      (1.100000023841858). half_float likewise, out of range matches nothing.
+    - unsigned_long: 0 to 2^64-1; above 2^63 shown as an integer; a sort across
+      unsigned_long and another type is refused.
+    - Across indexes, a long against a double sort: refused, "Can't sort on field [X]; the
+      field has incompatible sort types", unless `numeric_type` is given. We widen today:
+      the design must match.
+    - date_nanos: sort value a nanosecond long. `search_after` on a long: exact; a fraction
+      truncated.
   - The rows marked "ES to confirm" are confirmed from the source or docs of one named 8.x
     version, written in the design. Behaviour only, no code copied.
 - **Then:** step 1 (no format: the float rounding, the refusals at the API, term and range on

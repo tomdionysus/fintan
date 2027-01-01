@@ -2,9 +2,28 @@
 
 ## Resume here
 
-**2027-01-01: CLEAR. Tom: "That's 3 concept mistakes. You need a clear."** Read the three
-mistakes and the Decisions entries of 2027-01-01 before touching anything. Nothing below is
-merged; nothing was sent to LDC or Dagda after Tom's rulings.
+**2027-01-01, second clear (Tom: "Write the plan only and prep for clear").** In one screen:
+- **In hand, FIRST: the search cost fix**, branch `feature/search-cost`. The fix is WRITTEN in
+  the working tree, UNCOMMITTED, and has NEVER been compiled or run. Do not stash, reset or
+  check out another branch before it is built and committed. Its state and its next steps,
+  in order, are under "State" below; the audit is the section after.
+- **Nothing runs and nothing is held:** no claim, no wait, no background job. My build on
+  mars was stopped part way (48 of 64) and the claim released; take a claim (2 cores,
+  corvus-mars) before any build.
+- **Who waits on what:** the code-search host waits on this fix (send it the sha, it reruns
+  its acceptance against git grep). LDC waits for the sha and gate counts at the merge. Tom
+  is owed, at the merge: the figures, the decision on hits gone from the store (Decisions),
+  and a question on the order of the audit's remaining ceilings.
+- **Then the durability mends**, steps 1, 2, 4, 5 and 6 of "Next" below. LDC and Dagda have
+  been told Tom's rulings and LDC withdrew its own (step 3, done).
+- **Open question for Tom (ask interactively at the merge, not before):** the order of the
+  seven deeper ceilings in the audit; my proposal is 3 (hit fetch with `_source`), 4
+  (`fields` from the segment), 1 (execution model and skip data), 2 (segments in memory),
+  then 5 and 6, each with its cost gate (7).
+
+**2027-01-01, first clear. Tom: "That's 3 concept mistakes. You need a clear."** Read the
+three mistakes and the Decisions entries of 2027-01-01 before touching anything. None of the
+mends below is merged.
 
 **The three concept mistakes (2026-12-31 to 2027-01-01):**
 1. **Index objects at `replicated`.** The index is derived: every segment can be rebuilt from
@@ -36,7 +55,7 @@ merged; nothing was sent to LDC or Dagda after Tom's rulings.
 - The stash "one-node-down case": the draft of mistake 3.
 - develop b784050 holds the plan text written before the rulings; this Resume here replaces it.
 
-**Next, in order, after the wildcard fix (FIRST, below; Tom to confirm before the first):**
+**Next, in order, AFTER the search cost fix (the order is Tom's, restated by LDC: search cost first, then these):**
 1. On `feature/write-level`: name `persisted` in DagdaObjects (put and put_many). Turn the
    test round: R=3, two of three stopped, a put is still taken on the one disk left; a write
    no disk can take still maps to Unavailable. One break, `replicated`, run once: the put is
@@ -82,7 +101,7 @@ mends** (Tom, 2027-01-01, Decisions).
 Tom then (2027-01-01): "How did this get so bad? Are there deeper, more fundamental design
 issues?" and "Solve this, write it all up". Branch `feature/search-cost`, off develop, holds
 this plan. The audit and the fix, in order, are the next section.
-**State (2027-01-01, about 01:15Z):** the whole fix is WRITTEN in the working tree,
+**State (2027-01-01, 01:30Z, at the clear):** the whole fix is WRITTEN in the working tree,
 UNCOMMITTED and NOT YET BUILT (nothing has been compiled or run; trust none of it yet):
 - code: `segment::Work` through `search`, `share` and `Run`; `Segment::stored_of`;
   `query::proven_by_trigrams` (trigram.h); `query::WildcardPattern` (term_match.h: the
@@ -99,9 +118,13 @@ UNCOMMITTED and NOT YET BUILT (nothing has been compiled or run; trust none of i
   byte path); docs/host-guide.md; LLMS.yaml (checker passes). `ci.sh check` and the name
   check are clean. NOT yet: docs/measurements.md (needs the figures), COMPLETED.
 - mars (`/root/fintan-work/src`) holds BUILD 1, an earlier snapshot: the plumbing and the
-  first three tests only, no fix. A background `claim-board wait` queues for 2 cores there
-  (Dagda said it releases after its current red and green; Tir ML holds the other 2 to
-  02:48Z). The trees on jupiter and neptune are a week stale: do not use them.
+  first three tests only, no fix. Its build of that was stopped at 48 of 64 (log
+  `/root/fintan-work/b1.log`); Ninja takes it up where it stopped. No test has run, so no
+  red has been seen yet. The trees on jupiter and neptune are a week stale: do not use them.
+- uncommitted files (17): fintan/query/{term_match,trigram}.{h,cpp}, fintan/segment/
+  {searcher.cpp,searcher.h,segment.h}, server/search.{h,cpp}, tools/fintan_measure.cpp, four
+  tests (query_term_match, query_trigram, segment_wildcard, server_search), LLMS.yaml,
+  TODO/2026-12-14-design.md, docs/host-guide.md. Commit them together once green.
 Next, in order:
 1. On mars with the claim: build (check BUILD_EXIT), run the first two tests alone: both RED
    by assertion (that is their one break).

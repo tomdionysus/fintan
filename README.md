@@ -62,13 +62,14 @@ ports, the document source, ticking, acknowledging, searching and status.
 ### The Lugh plugin
 
 With `lugh-dev` 0.8.0 as well, `-DFINTAN_BUILD_AUTH_LUGH=ON` builds `fintand_auth_lugh.so`,
-installed in `lib/fintand/`. It takes bearer tokens, checked against the keys each Lugh
-publishes, and with `ldap` set, a user and password, checked by a bind over LDAPS.
+installed in `lib/fintand/` (by the `fintand-auth-lugh` package, in `/usr/lib/<triplet>/fintand/`).
+It takes bearer tokens, checked against the keys each Lugh publishes, and with `ldap` set, a
+user and password, checked by a bind over LDAPS.
 
 ```yaml
 auth:
   plugin:
-    path: /usr/lib/fintand/fintand_auth_lugh.so
+    path: /usr/lib/aarch64-linux-gnu/fintand/fintand_auth_lugh.so
     settings:
       issuers: [https://lugh.example]  # each Lugh whose tokens are taken
       audience: fintan                 # what a token must be for

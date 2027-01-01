@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-01, 18:40Z.** In one screen:
+**2027-01-01, 18:50Z.** In one screen:
 - **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
   measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
   slicing-by-8. cef190a mends three lines of private names (documents only).
@@ -18,17 +18,21 @@
     2. `ci.sh release` at 9bca01a on buildd, `/root/fintan-release/gate-0.1.0-release.log`
        (builds Boost from source first; ends near 21:00Z). Background job bnx8xgxpk.
     3. `ci.sh asan` at a2a855a on builda, `/root/fintan-asan/gate-0.1.0-asan.log`, -j1.
-       Background job bd0fyqumb; claim "main" on builda.
+       Background job bd0fyqumb; claim "main" on builda (a wait's grant moves "main": hold one wait at a time).
     4. `ci.sh tsan` at a2a855a on builda, `/root/fintan-tsan/gate-0.1.0-tsan.log`, -j1;
        claim "tsan" on builda.
-  - `debian/` (uncommitted, written): libfintan0.1.0, libfintan-dev, fintand,
-    fintand-auth-lugh; `tools/build-deb.sh`, `tools/deb-in-trixie.sh`,
-    `.github/workflows/deb.yml` (amd64, for when Actions is back), `.gitignore`. It must be
-    IN the tag. Order: build the debs in a trixie container on a Pi from a bundle; commit
-    debian/ to develop once it builds; main forward to it; build the packages from that exact
-    commit on a Pi; install them, start fintand, index and search one document, remove
-    them (not a live service anywhere). A source or CMake change means the release gate again.
-    README's plugin path becomes the multiarch one (`/usr/lib/<triplet>/fintand/`).
+  - `debian/` is committed on `feature/debian` (a7651c9): libfintan0.1.0, libfintan-dev,
+    fintand, fintand-auth-lugh; `tools/build-deb.sh`, `tools/deb-in-trixie.sh`,
+    `.github/workflows/deb.yml` (amd64, for when Actions is back), `.gitignore`. Uncommitted
+    there: README's multiarch plugin path and the CHANGELOG's packages line. Trial build from
+    a bundle of the branch in a trixie container on builda, `/root/fintan-deb/deb-trial.log`,
+    -j1, claim "deb" (background job b9mxvy5pu). It must be IN the tag. Order: mend until it
+    builds and lintian is clean; merge to develop; main forward to it; build the packages from
+    that exact commit on a Pi; install them, start fintand, index and search one document,
+    remove them (not a live service anywhere). A source or CMake change means the release
+    gate again. The check's node config follows a single-node shape (`cluster.key`, `.state`,
+    `.listen`, `storage.copies: 1`, `storage.data`, `http.listen`, `auth.local_token`) with a
+    fresh key of its own, never another project's.
   - Then tag `0.1.0`, annotated, on main; push it. Stage the arm64 debs in
     `tomcully-apt/incoming/fintan/0.1.0/` with sha256s; CHANGELOG says amd64 follows from the
     same tag. Signing and upload are Tom's. LLMS.yaml `distribution` only once served.

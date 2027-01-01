@@ -45,14 +45,13 @@ merged; nothing was sent to LDC or Dagda after Tom's rulings.
    used; Dagda pays owed copies"; section 2 names objects at `persisted`. Delete the wrong
    COMPLETED entry and write the right one. Whole suite, merge, push, LDC told sha and counts.
 2. Correct docs/cluster.md on `feature/cluster-4f` to `persisted`.
-3. Tell LDC and Dagda both rulings: objects are at `persisted` (LDC accepted `replicated` on
-   my word); the register behaviour is as designed, not a defect, so nothing in Dagda's G8
-   order need move for it and Fintan waits on no 0.9.0 option.
-   LDC does not know yet: on 2027-01-01, after Tom's rulings, it wrote that Tom ruled Dagda's
-   register majority stays opt-in ("Keep opt-in") and that Fintan's explicit majority on every
-   writer is "therefore required", guarded by the one-node-down case. That rests on LDC's own
-   earlier ruling (build on Dagda develop, majority on every writer), which Tom's ruling here
-   supersedes. Not acted on; Fintan sets no majority. Answer it in this step.
+3. DONE 2027-01-01: LDC and Dagda told both rulings, in Tom's words. LDC withdrew its ruling
+   ("Tom's words to you govern"; its "therefore required" came from my report, not from Tom):
+   no Dagda develop pin, no wait on 0.9.0, no register majority. LDC adds: the level test
+   does not merge as it stands and changes in the same commit as the `persisted` mend (step
+   1); the one-node-down case asserts what the level promises (step 5), the reason in the
+   commit. Dagda: nothing in its order moved on my report; LDC decides whether its forced
+   majority cases stay.
 4. Check, do not assume: a manifest can spread before the segments it names have their
    further copies; if the writer's node is then lost for good, a successor finds a manifest
    naming a segment nobody holds. For a derived index it must rebuild that shard from the
@@ -83,17 +82,41 @@ mends** (Tom, 2027-01-01, Decisions).
 Tom then (2027-01-01): "How did this get so bad? Are there deeper, more fundamental design
 issues?" and "Solve this, write it all up". Branch `feature/search-cost`, off develop, holds
 this plan. The audit and the fix, in order, are the next section.
-**State (2027-01-01):** build 1 is in the working tree, UNCOMMITTED and not yet built: the
-`Work` count threaded through `search`, `share` and `Run`; `Segment::stored_of`; `checked`
-reading through it with a `proven` flag nobody sets yet; and three new tests
-(`SegmentWildcard.ReadsNoValueWhenTheTrigramsProveTheMatch`,
-`ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`,
-`TermMatch.AWildcardOfPlainRunsIsAnchoredAtItsEnds`). Expected on build 1: the first two red
-by assertion, the third green on the old matcher. A background `claim-board wait` queues for
-2 cores on mars (none were free). Next: rsync, touch, build, run those three alone; then
-build 2 (`proven_by_trigrams` and its use in the Wildcard leaf, the byte path with the overlap
-guard left out as its one break, the fetch skipped); then the guard back, the whole suite,
-the measurements, the docs (design 7, measurements, host guide), merge.
+**State (2027-01-01, about 01:15Z):** the whole fix is WRITTEN in the working tree,
+UNCOMMITTED and NOT YET BUILT (nothing has been compiled or run; trust none of it yet):
+- code: `segment::Work` through `search`, `share` and `Run`; `Segment::stored_of`;
+  `query::proven_by_trigrams` (trigram.h); `query::WildcardPattern` (term_match.h: the
+  pattern read once, the byte path, `wildcard_matches` now a wrapper); `Run::checked` with
+  `proven`; Term and Prefix on a wildcard field compare without copying (`same`);
+  `search_reply` fetches only when the reply shows something of the store;
+  `tools/fintan_measure` gains the code-shaped shape (`fintan_measure 1 code` runs it alone:
+  400 files of 36 KB, each search beside a scan of every file).
+- tests: `SegmentWildcard.ReadsNoValueWhenTheTrigramsProveTheMatch`,
+  `ServerSearch.FetchesNoHitThatAsksNothingOfTheStore`,
+  `TermMatch.AWildcardOfPlainRunsIsAnchoredAtItsEnds`,
+  `Trigram.ALeafOfThreeBytesBetweenStarsIsProvenByItsTrigram`.
+- docs already edited to match: design 7 (cost gated), 9 (the fetch) and 10 (proven leaf,
+  byte path); docs/host-guide.md; LLMS.yaml (checker passes). `ci.sh check` and the name
+  check are clean. NOT yet: docs/measurements.md (needs the figures), COMPLETED.
+- mars (`/root/fintan-work/src`) holds BUILD 1, an earlier snapshot: the plumbing and the
+  first three tests only, no fix. A background `claim-board wait` queues for 2 cores there
+  (Dagda said it releases after its current red and green; Tir ML holds the other 2 to
+  02:48Z). The trees on jupiter and neptune are a week stale: do not use them.
+Next, in order:
+1. On mars with the claim: build (check BUILD_EXIT), run the first two tests alone: both RED
+   by assertion (that is their one break).
+2. rsync the working tree, touch every changed file, then ON MARS ONLY make the one break for
+   the other two tests: in term_match.cpp drop the overlap guard (`if (term.size() <
+   first.size() + last.size()) return false;`), in trigram.cpp make the last line of
+   `proven_by_trigrams` `return true;`. Build, run the four: TermMatch and Trigram RED.
+3. rsync again (restores both), touch, build, the four green, then the whole suite in the
+   background; `./build/tools/fintan_measure 1 code` (find the binary's path) for the figures.
+4. Figures to docs/measurements.md (a new section: the shape, the table, the scan beside
+   each); COMPLETED entry with the counts; commit; merge to develop `--no-ff`; push; LDC the
+   sha and counts; the code-search host the sha and the usage note (`_source: false` costs no
+   fetch and the hit's id is its path; `blob` still needs the source).
+5. Tell Tom: what was measured, the decision on hits gone from the store, and the audit's
+   remaining ceilings with a proposed order (AskUserQuestion for the order).
 
 ## Search cost: the audit and the fix (FIRST; read from the code, nothing measured yet)
 
@@ -405,6 +428,17 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **A search that asks nothing of the store fetches nothing (2027-01-01).** With `_source`
+  off and no highlight, `version` or `seq_no_primary_term`, a hit is what the index holds;
+  before, every hit was fetched and one gone from the store since the search was left out.
+  Reason: each fetch is two register lists and an object get, which made 388 hits take 0.29 s;
+  Elasticsearch's own near-real-time search lists such a hit too. Tom to be told at the merge.
+- **A three-byte leaf is proven only in either case or with no letter (2027-01-01).** I told
+  Tom a `*abc*` leaf's trigram always proves the match; wrong for a case-sensitive pattern
+  with a letter, since trigrams are folded. `proven_by_trigrams` holds the exact rule.
+- **No register majority, no Dagda develop pin (2027-01-01).** LDC withdrew its ruling; Tom's
+  words govern: a write's durability is its level.
 
 - **Cost is gated, not only measured (2027-01-01, from Tom's "really, really slow index").**
   Reason: design 7's "measured, not asserted" let an index slower than a scan be called done.

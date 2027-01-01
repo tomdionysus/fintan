@@ -8,16 +8,12 @@
   `feature/write-level` (3d5bb9f is wrong): never merge it. Its one level test, which
   asserted `replicated` (store_dagda_test.cpp, 28 lines), was never on develop and dies
   with that branch; develop's StoreDagda tests hold `persisted` in its place.
-- **Then, in order:** 2. docs/cluster.md on `feature/cluster-4f` (34f9898, pushed) says
-  objects at `replicated`: correct to `persisted`. 3. A manifest naming a segment the
-  store does not return: found (2027-01-01) that `fetch` in fintan/index/shard.cpp throws
-  `FormatError` for the writer, the reader and a merge, and `Indexes::tick` marks the index
-  unreadable, with no retry and no rebuild. Tom ruled (Decisions): retry, then rebuild.
-  Build it: a named object missing is unavailable, retried each tick with backoff, searches
-  on that shard answering unavailable meanwhile; past a bound the writer rebuilds the shard
-  from its change log, the evidence saying the holders stayed unheard; on 0.9.0 a loss
-  `settle_absence` proves rebuilds at once. A test per path; tell Tom before anything rests
-  on it. 4. Reshape the one-node-down case (owed to LDC: stated to the level's promise, missing
+- **Then, in order:** 2. Done: docs/cluster.md on `feature/cluster-4f` says `persisted`, and
+  how a missing segment is met (8e3c2b6, pushed). 3. Done: a segment the store does not
+  return is retried, then rebuilt past `missing_ms` (`feature/missing-segment`, merged;
+  COMPLETED). Tom to be told before anything rests on it. Left, said so: a live writer's
+  merge meeting a missing input stays unavailable (its own node lost them), and the 0.9.0
+  `settle_absence` proof waits for Dagda 0.9.0. 4. Reshape the one-node-down case (owed to LDC: stated to the level's promise, missing
   while its node is down, present again when it returns) (the stash "one-node-down
   case"): while n2 is down the two left answer from what they hold, never an error; writes
   go on once a left node takes the index, by stepping the lease term and Dannan's failure
@@ -286,6 +282,12 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **The missing-segment bound is 5 minutes, and the backoff is the tick (2027-01-01).**
+  `missing_ms` 300000: a few lease terms, so a node restarting or partitioned briefly costs
+  no rebuild. Asked again at each tick, as any unavailable index is, rather than a second
+  timer: a retry is one register read and an object get. The standing manifest is always
+  tried first, so holders back at the bound still win.
 
 - **A segment a manifest names and the store does not return: retry, then rebuild (Tom,
   2027-01-01).** Unavailable, retried each tick with backoff; past a bound (a few lease

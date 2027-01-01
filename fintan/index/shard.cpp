@@ -39,7 +39,7 @@ Found find(store::Registers& registers, const ShardName& name) {
 
 std::string fetch(store::Objects& objects, const std::string& id) {
   auto bytes = objects.get(id);
-  if (!bytes) throw segment::FormatError("the manifest names object " + id + ", which the store does not hold");
+  if (!bytes) throw MissingObject("the manifest names object " + id + ", which the store does not return");
   return std::move(*bytes);
 }
 
@@ -115,7 +115,7 @@ void check_id(std::string_view id) {
 }  // namespace
 
 ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, std::string lease_name,
-                         WriterLease lease, schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy)
+                         WriterLease lease, schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy, Opening opening)
     : _objects(objects),
       _registers(registers),
       _leases(leases),
@@ -134,6 +134,10 @@ ShardWriter::ShardWriter(store::Objects& objects, store::Registers& registers, s
       throw std::invalid_argument("the shard's manifest is of schema version " + std::to_string(over.schema_version) + ", later than " +
                                   std::to_string(_schema.version()));
     _manifest = over;
+    if (opening == Opening::afresh) {
+      _manifest.segments.clear();
+      _manifest.cursor.clear();
+    }
   }
   _manifest.lease = std::move(lease);
   _manifest.schema_version = _schema.version();

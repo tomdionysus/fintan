@@ -39,6 +39,18 @@ class LostLease : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// A manifest names an object the store does not return. A store may answer so when the object's only holders are away
+// (Dagda 0.8.6 asks no member it sees as down), so it is unavailable, to be asked again, and not proof the object is gone.
+class MissingObject : public store::Unavailable {
+ public:
+  using store::Unavailable::Unavailable;
+};
+
+// How a writer opens its shard: from the standing manifest, or afresh, its segments and cursor left behind so the host's
+// source is pulled from its first change, for a shard whose objects stayed missing. Afresh keeps the standing manifest's
+// lease order and generation, so its first commit stands over it.
+enum class Opening { standing, afresh };
+
 // When a writer's pending documents are due a flush.
 struct FlushBounds {
   std::size_t documents = 10000;
@@ -72,9 +84,10 @@ class ShardWriter {
  public:
   // Loads the standing manifest, if any, and the ids its segments hold. `lease` is held already (a Dagda lease taken
   // through store::Leases, or a host's own); `leases` checks it stands before each commit. Throws LostLease when a
-  // manifest standing over `lease` is found, store::Unavailable when the store does not answer.
+  // manifest standing over `lease` is found, store::Unavailable when the store does not answer, MissingObject when it
+  // does not return an object the manifest names.
   ShardWriter(store::Objects& objects, store::Registers& registers, store::Leases& leases, Background& background, std::string lease_name, WriterLease lease,
-              schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy = {});
+              schema::Schema schema, ShardName name, FlushBounds bounds, MergePolicy policy = {}, Opening opening = Opening::standing);
 
   // Pending until the next flush; `now_ms` starts the age bound. A version below the one held for the id (live,
   // pending, or removed while this writer runs) changes nothing and answers false; an equal one replaces (a replay).

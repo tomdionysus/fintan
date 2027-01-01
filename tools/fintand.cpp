@@ -289,6 +289,9 @@ int main(int argc, char** argv) {
           for (const auto& name : report.unavailable) log.debug("the index " + name + " could not be written: its store or source did not answer");
           for (const auto& name : report.unreadable) log.error("the index " + name + " has a record or manifest not of its format");
           for (const auto& refused : report.refused) log.warn("the index " + refused.index + " refused the document " + refused.id + ": " + refused.why);
+          for (const auto& shard : report.rebuilt)
+            log.warn("the index " + shard.index + " shard " + std::to_string(shard.shard) +
+                     " is rebuilt from its documents: its manifest named segments whose holders stayed unheard");
           api->tick(static_cast<std::int64_t>(now));
         } catch (const std::exception& failure) {
           log.error(std::string("a tick failed: ") + failure.what());

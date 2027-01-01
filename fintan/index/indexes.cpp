@@ -235,7 +235,7 @@ void Indexes::changed(std::string_view name) {
   if (std::find(_changed.begin(), _changed.end(), name) == _changed.end()) _changed.emplace_back(name);
 }
 
-void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
+void Indexes::open_writers(const std::string& name, std::int64_t now_ms, TickReport& report) {
   const auto bytes = record(name);
   if (!bytes) return;
   const auto decoded = decode_record(*bytes);
@@ -246,8 +246,21 @@ void Indexes::open_writers(const std::string& name, std::int64_t now_ms) {
     const auto lease = _leases.acquire(lease_at).mine;
     if (!lease) continue;  // another node writes the shard
     try {
-      ShardWriter writer(_objects, _registers, _leases, _background, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush,
-                         _bounds.merge);
+      const auto open = [&](Opening opening) {
+        return ShardWriter(_objects, _registers, _leases, _background, lease_at, *lease, decoded.schema, ShardName{name, range.shard}, _bounds.flush,
+                           _bounds.merge, opening);
+      };
+      std::optional<ShardWriter> opened;
+      try {
+        opened.emplace(open(Opening::standing));
+      } catch (const MissingObject&) {  // its holders may be away: asked again at each tick, rebuilt once missing_ms has passed
+        const auto since = _missing.try_emplace(key, now_ms).first->second;
+        if (now_ms - since < _bounds.missing_ms) throw;
+        opened.emplace(open(Opening::afresh));
+        report.rebuilt.push_back(ShardName{name, range.shard});
+      }
+      _missing.erase(key);
+      auto writer = std::move(*opened);
       auto cursor = writer.manifest().cursor;
       _writing.emplace(std::move(key),
                        Writing{*bytes, decoded.incarnation, range, *lease, std::move(writer), std::move(cursor), true, now_ms, std::nullopt, std::nullopt});
@@ -509,7 +522,7 @@ TickReport Indexes::tick(std::int64_t now_ms) {
   _changed.clear();
   for (auto& name : changed) {
     try {
-      open_writers(name, now_ms);
+      open_writers(name, now_ms, report);
     } catch (const store::Unavailable&) {
       report.unavailable.push_back(name);
       _changed.push_back(std::move(name));  // asked again at the next tick

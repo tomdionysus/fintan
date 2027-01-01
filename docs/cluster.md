@@ -66,7 +66,8 @@ design, sections 2 and 4; the maintainer's ruling, 2027-01-01). The copies beyon
 are owed, and Dagda pays them afterwards: the commit that names the object claims it toward
 write_copies (a target, never a gate), places it first on nodes that lack it (Dagda's
 `retain_data`, 0.8.6), and the owed pass finishes when members return. What only a lost
-node held goes with it, and that is the level. A read of an object gives one of four answers: the bytes; none; `copies_unreachable` (a retryable 503, or a failed shard);
+node held goes with it, and that is the level. A read of an object gives one of four
+answers: the bytes; none; `copies_unreachable` (a retryable 503, or a failed shard);
 `named_and_gone` (a named answer, and the shard is rebuilt from its documents). At Dagda
 0.8.6 an object whose only holder is down reads as gone, so a segment a manifest names and
 the store does not return is retried first, with backoff, and the shard is rebuilt only past

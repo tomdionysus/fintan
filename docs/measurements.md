@@ -202,3 +202,26 @@ Opening the segment costs:
 A search that finds the segment held pays only the refresh, a register list and read.
 Measured only; nothing is changed.
 
+## 2027-01-01, `Segment::open` by stage, corvus-mars
+
+`MeasureDagda.DISABLED_SegmentOpen`, Release, one run at each size. The segments are built
+from the code-shaped files of the first-search measurement, with path and blob as keywords
+and content as a wildcard. Each stage is timed as it ends, through a `passed` function on
+`open` that only this measurement uses. It is therefore kept off develop, on commit 752a9ab
+(branch `measure/segment-open`); run the figures again from there.
+
+| Stage | 400 files, 5.85 MB | 4,000 files, 57.9 MB |
+|---|---|---|
+| checksum (CRC-32C of every byte) | 23.1 ms, 67% | 227.9 ms, 67% |
+| fields, ids, norms, columns | 0.3 ms | 1.5 ms |
+| stored (the wildcard's values, decoded and copied) | 1.8 ms, 5% | 19.2 ms, 6% |
+| dictionary (every term, every posting checked) | 9.3 ms, 27% | 91.8 ms, 27% |
+| whole | 34.4 ms, 5.9 ms a MB | 340.4 ms, 5.9 ms a MB |
+
+- The cost is linear in the segment's bytes. At this rate the code-search host's 1.3 GB root
+  costs about 7.7 s to open and its 234 MB one about 1.4 s.
+- Two thirds of it is the checksum. `crc32c` (fintan/segment/encoding.cpp) goes a byte at a
+  time through a table, about 250 MB/s.
+- Opened alone, a segment costs 34 ms. That is less than the 55-75 ms inferred from the first
+  search on three loaded nodes, so part of the remainder there was elsewhere.
+

@@ -735,6 +735,32 @@ TEST(ServerApi, DocValueFieldsAskNothingOfTheStore) {
     {"_index": "p", "_id": "2", "_score": null, "fields": {"path": ["src/b.cpp"]}, "sort": ["src/b.cpp", "2"]}])"));
 }
 
+// A long past 2^53 is exact, as Elasticsearch's: its doc value, its sort value, and a term query on it, beside its
+// neighbour (LDC on 15a784f). Red today, since a long is held as a double: the README's known difference, and disabled
+// until segment format 3 holds exact 64-bit whole numbers.
+TEST(ServerApi, DISABLED_ALongPast2To53IsExact) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = 1, .refresh_wait_ms = 5000});
+  ASSERT_TRUE(call(a.api, Verb::put, "/l", R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
+  EXPECT_FALSE(call(a.api, Verb::post, "/l/_bulk?refresh=wait_for",
+                    "{\"index\": {\"_id\": \"1\"}}\n{\"n\": 9007199254740993}\n"
+                    "{\"index\": {\"_id\": \"2\"}}\n{\"n\": 9007199254740992}\n"));
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+  a.api.tick(2000);
+  ASSERT_EQ(a.api.waiting(), 0u);
+  const auto sorted = call(a.api, Verb::post, "/l/_search", R"({"sort": [{"n": "desc"}], "_source": false, "docvalue_fields": ["n"]})");
+  ASSERT_TRUE(sorted && sorted->body);
+  ASSERT_EQ(sorted->status, Status::ok);
+  EXPECT_EQ(sorted->body->at("hits").at("hits"), parsed(R"([
+    {"_index": "l", "_id": "1", "_score": null, "fields": {"n": [9007199254740993]}, "sort": [9007199254740993, "1"]},
+    {"_index": "l", "_id": "2", "_score": null, "fields": {"n": [9007199254740992]}, "sort": [9007199254740992, "2"]}])"));
+  const auto term = call(a.api, Verb::post, "/l/_search", R"({"query": {"term": {"n": 9007199254740993}}, "_source": false})");
+  ASSERT_TRUE(term && term->body);
+  ASSERT_EQ(term->status, Status::ok);
+  EXPECT_EQ(term->body->at("hits").at("hits"), parsed(R"([{"_index": "l", "_id": "1", "_score": 1.0}])"));
+}
+
 // A bulk's took is the steady time from its start to its answer, in whole milliseconds, rounded down.
 TEST(ServerApi, ABulksTookIsItsTime) {
   FakeCluster documents, space;

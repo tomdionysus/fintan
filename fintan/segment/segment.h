@@ -103,7 +103,7 @@ struct FieldStatistics {
 class Segment {
  public:
   // Reads and checks the whole of bytes before answering anything. Throws FormatError for bytes that are not a
-  // well-formed segment of format 1.
+  // well-formed segment of a format it reads (1 or 2).
   static Segment open(std::string bytes);
 
   std::uint32_t schema_version() const { return _schema_version; }

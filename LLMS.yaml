@@ -291,6 +291,10 @@ documentation:
     path: docs/measurements.md
     kind: reference
     authority: informative
+  - title: Segment format 3 design (proposed, for ruling)
+    path: TODO/2027-01-01-format-3.md
+    kind: design
+    authority: informative
   - title: Plan
     path: TODO/ACTIVE.md
     kind: design

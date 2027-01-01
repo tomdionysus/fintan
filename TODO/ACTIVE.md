@@ -12,17 +12,17 @@
     whole (17-37 ms for 5.85 MB) and decoded (about 55-75 ms), against 0.5-2 ms after. The
     mend is ceiling 2.
   - Leave `feature/write-level` (3d5bb9f is wrong): never merge it.
-- **In hand (`feature/open-and-longs`, off develop 4c1576e, uncommitted; the mars wait is a
-  background `claim-board wait`, which wakes me):**
-  - `ServerApi.ALongPast2To53IsExact` (LDC's finding 1). A long is a double (server/mapping.h:28),
-    so 9007199254740993 may come back as ...992 in its doc value, its sort value and a term
-    query. If it is red, it becomes a known difference in the docs, and stays so until format 3.
-  - `MeasureDagda.DISABLED_SegmentOpen`: `Segment::open` by stage, 400 files and 4,000, one
-    run each, to see whether it is linear. `open` has a new optional `passed` function, told
-    each stage's end; it reads no clock.
-  - On mars: build, run both, then the suite. Send both results to LDC. Record the timing in
-    docs/measurements.md. Commit, merge, push.
-- **Next: the one format 3 design, to LDC before any code** (LDC's rulings, 2027-01-01):
+- **Done on `feature/open-and-longs` (merged with this):**
+  - LDC's finding 1 holds. `ServerApi.DISABLED_ALongPast2To53IsExact` is red: ...993 reads as
+    ...992, and a term query matches both. It is disabled until format 3, and is a known
+    difference in the README.
+  - `Segment::open` is linear, 5.9 ms a MB at 5.85 MB and 57.9 MB. 67% of it is the
+    byte-at-a-time CRC-32C, 27% the dictionary's postings check, and 5-6% the stored values.
+    It is in docs/measurements.md. The timing hook is kept off develop (LDC), on 752a9ab,
+    branch `measure/segment-open`.
+- **Next: the one format 3 design, to LDC before any code** (LDC's rulings, 2027-01-01).
+  Drafted in `TODO/2027-01-01-format-3.md` and sent; its six questions await LDC. It must
+  cover:
   - One design covering exact 64-bit
   longs, skip data for ceiling 1, and a checksum per block (a ranged read cannot check the
   whole segment), with formats 1 and 2 still read. It goes to LDC before any code. Steps
@@ -44,15 +44,32 @@
     undecoded, for the code-search host's shape: 18k files (234 MB) and 82k files (1.3 GB),
     against its target of a few hundred MB resident. It must also say what to do about it
     before ranged reads exist.
+  - Every path a long takes, each with a test: JSON in, doc values, sort values and
+    `search_after`, `term` and `terms`, range bounds, and merging shards' sorted hits. A bound
+    or term that is not a whole number, or is past 64 bits, follows Elasticsearch. The same
+    for the other whole-number types and for time values (refresh makes them doubles too,
+    segment.cpp:235), saying where each can lose anything.
+  - Old segments hold rounded longs and cannot be made exact from themselves: how an old
+    index becomes exact (a rebuild from the sources, automatic or asked for), and what a
+    search answers while old and new segments are mixed.
+  - A mixed cluster: what an old node does on meeting a format 3 segment, and when the
+    writer may start writing them.
+- **While the design is with LDC:** CRC-32C by slicing-by-8 in portable C++ (LDC's (i)), on
+  its own branch, changing no format byte. Time `crc32c` alone before and after, into
+  docs/measurements.md; if it is far short of 1 GB/s on a Pi, tell LDC, and the CPU
+  instruction is open again. Tests: the check value of "123456789" (0xE3069283); equality
+  with today's byte-at-a-time function, kept in the test as the reference, on random bytes
+  at every length 0-64 and every start alignment; and continuing a crc split at any point.
 - **Then, in order:** ceilings 1, 2 (both under format 3), 5, 6; then draft 4g on
   `feature/cluster-4f`, unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
 - **Who waits:**
-  - LDC: each merge's sha and counts, the 2^53 result, the timing, then the format 3 design.
+  - LDC: this merge's sha and counts, then the format 3 design.
   - Argus: accepted at 4c1576e. Its grep counts match git grep on six patterns. The node's
     took for its candidate query went from 28-46 ms with `_source` to 2-5 ms with
     `docvalue_fields`, and its client sends the latter (its 2c089aa). It needs nothing
-    more; a tagged fintand for its 0.2.0 is Tom's call. Report rc.1 faults as they come.
+    more. Its 0.2.0 names a tagged fintand, and there is none until format 3 (Tom). Tell it
+    when one is tagged. Report rc.1 faults as they come.
   - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands. `write_copies` stays
     a target, never a gate.
 - **Lessons:**
@@ -310,6 +327,12 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-01 (LDC): CRC-32C by slicing-by-8, not the CPU instruction. The instruction gains
+  about 0.3 ms a MB more, which does not pay for two architectures and a check at run time.
+- 2027-01-01 (LDC): a parameter that only a measurement uses stays off develop, on a named
+  commit that measurements.md gives for reproducing the figures (752a9ab).
+- 2027-01-01 (Tom): no fintand release tag until format 3 is in, so that the first release
+  has no rounding of longs. Argus's 0.2.0 waits for that tag.
 - 2027-01-01 (LDC): exact longs, skip data and per-block checksums are one segment format 3,
   designed together with formats 1 and 2 still read. Three format changes in turn would mean
   three migrations and three readers kept for ever.

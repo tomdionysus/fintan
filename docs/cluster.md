@@ -149,6 +149,14 @@ Without the lease (cut off, waiting, or in `lease_wait`), the node writes under 
 searches an overlay of those writes, and forwards while the owner is reachable. The writes
 are folded into the owner's chain later.
 
+After the owner stops, a node that has not yet dropped it from its roster still forwards to
+it, and answers 503 "may have been made". A node forwards only to an owner in its active
+roster, so this lasts at most that node's `dead_after` after it last heard the owner. After
+that the write is tried here (the lease is taken, or the write is answered `lease_wait`
+until the lease's absence window ends) or forwarded to the new holder. A write answered so is
+whole or not made, never half made. The client reads it again before retrying. This is
+design 9.4, held by ServerClusterOneDown (develop b5d2e79).
+
 ## What Fintan needs from Dannan and Dagda
 
 - Dagda:

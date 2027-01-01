@@ -58,7 +58,11 @@ jobs:
           fi
 
       - name: Install build dependencies
-        run: apt-get build-dep -y ./
+        run: |
+          # The stack is pinned exactly; build-dep alone takes apt's newest candidate.
+          pins=$(sed -n 's/^ *\(libdannan-dev\|libdagda-dev\) (= \([^)]*\)),$/\1=\2/p' debian/control | sort -u)
+          apt-get install -y $pins
+          apt-get build-dep -y ./
 
       - name: Build
         run: FINTAN_RELEASE="$VERSION" tools/build-deb.sh

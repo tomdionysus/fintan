@@ -21,6 +21,10 @@ git clone -q "${BUNDLE:-/work/fintan.bundle}" /src
 cd /src
 git checkout -q "${REF:-develop}"
 git config --global --add safe.directory /src
+# The stack is pinned exactly; build-dep alone takes apt's newest candidate and then fails
+# the pin, so the pinned versions go in first.
+pins=$(sed -n 's/^ *\(libdannan-dev\|libdagda-dev\) (= \([^)]*\)),$/\1=\2/p' debian/control | sort -u)
+apt-get install -y -qq $pins >/dev/null
 apt-get build-dep -y -qq ./ >/dev/null
 dpkg-query -W libdannan-dev libdagda-dev lugh-dev
 case "$REF" in

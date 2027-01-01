@@ -60,6 +60,7 @@ add_executable(fintan_tests
   server_several_indexes_test.cpp
   server_shard_codec_test.cpp
   server_worker_test.cpp
+  store_at_once_test.cpp
   store_dagda_test.cpp
   store_fake_test.cpp
   dependency_check_test.cpp

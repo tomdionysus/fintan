@@ -27,6 +27,9 @@
 #include "fintan/test/fake_background.h"
 #include "fintan/test/generator.h"
 #include "server/document_store.h"
+#include "server/mapping.h"
+#include "server/merge.h"
+#include "server/search.h"
 
 // Measured, not asserted (design 7): the index service over Dagda on three in-process nodes, written on one and searched
 // on another, the same shapes as tools/fintan_measure's at a smaller size. Disabled, as no gate uses its figures; run it
@@ -259,12 +262,19 @@ void measure(const Shape& shape, std::uint64_t seed) {
 
 // A search's hit fetch, as the server makes it (design 9: a hit's source is read from the document store, the truth):
 // the code-search host's shape, files of about 36 KB, written on a and fetched on b, each store call timed.
-void measure_hits(std::size_t hits) {
+void measure_hits(std::size_t hits, std::size_t nodes) {
+  const auto count = nodes;
   dagda::test::Cluster cluster;
-  for (const auto* name : {"a", "b", "c"}) cluster.add(name);
+  for (const auto* name : {"a", "b", "c"}) {
+    if (nodes == 0) break;
+    cluster.add(name);
+    --nodes;
+  }
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  On a(cluster[0]), b(cluster[1]);
+  On a(cluster[0]);
+  std::optional<On> other;  // one node is both the writer and the reader
+  On& b = count > 1 ? other.emplace(cluster[count - 1]) : a;
   const auto decode = [](std::string_view, std::string_view) { return fintan::schema::Document{}; };
   const auto changed = [](std::string_view) {};
   fintan::server::DocumentStore writer(a.objects, a.registers, a.leases, decode, changed);
@@ -275,7 +285,7 @@ void measure_hits(std::size_t hits) {
   std::vector<std::string> ids, sources;
   for (std::size_t at = 0; at < hits; ++at) {
     ids.push_back("src/file" + std::to_string(at) + ".c");
-    std::string text = R"({"path": ")" + ids.back() + R"(", "content": ")";
+    std::string text = R"({"path": ")" + ids.back() + R"(", "blob": "0123456789abcdef0123456789abcdef01234567", "content": ")";
     while (text.size() < 36000) text += "int function_" + std::to_string(at) + "_" + std::to_string(text.size()) + "(void) { return 0; }\\n";
     sources.push_back(text + R"("})");
   }
@@ -315,11 +325,42 @@ void measure_hits(std::size_t hits) {
     const auto how = "in pages of " + std::to_string(size);
     report(how.c_str(), start, bytes);
   }
+
+  // The whole reply, as the code-search host asks it: one page, sorted by path, _source its path and blob alone.
+  const auto mapping = fintan::server::parse_mapping(
+      *dannan::json::parse(R"({"properties": {"path": {"type": "keyword"}, "blob": {"type": "keyword"}, "content": {"type": "wildcard"}}})"));
+  const auto body = *dannan::json::parse(R"({"size": 1000, "sort": [{"path": "asc"}], "_source": ["path", "blob"]})");
+  fintan::query::Results results;
+  results.total = hits;
+  for (const auto& id : ids) results.hits.push_back({.id = id, .score = 0, .sort = {fintan::query::SortValue{id}}});
+  const std::vector<fintan::server::SearchedIndex> parts{{.index = "code", .search = fintan::server::parse_search(body, mapping), .results = results}};
+  double fetching_seconds = 0;
+  const auto fetch = [&](const std::vector<std::pair<std::string, std::string>>& page) {
+    const auto begun = Clock::now();
+    auto out = fetching.get_many(page);
+    fetching_seconds += seconds_since(begun);
+    return out;
+  };
+  start = Clock::now();
+  const auto reply = fintan::server::search_reply(parts, fintan::server::merge_results(parts, 0, 1000), fetch, {}, {});
+  const auto made = seconds_since(start);
+  start = Clock::now();
+  const auto answer = dannan::json::to_bytes(dannan::json::value(reply));
+  const auto written = seconds_since(start);
+  std::printf("the reply, one page of %zu sorted, _source [path, blob]: %.3f s made (%.3f s of it the fetch), %.3f s written, %zu bytes, %.0f us a hit\n", hits,
+              made, fetching_seconds, written, answer.size(), (made + written) * 1e6 / static_cast<double>(hits));
+  timed.print();
+  timed.clear();
 }
 
 }  // namespace
 
-TEST(MeasureDagda, DISABLED_HitFetch) { measure_hits(171); }
+TEST(MeasureDagda, DISABLED_HitFetch) {
+  std::printf("three nodes, fetched on the third:\n");
+  measure_hits(171, 3);
+  std::printf("one node, as the code-search host runs:\n");
+  measure_hits(171, 1);
+}
 
 TEST(MeasureDagda, DISABLED_ManySmallIndexes) { measure(Shape{"mail-shaped", 200, 50, 1, 2000}, 1); }
 

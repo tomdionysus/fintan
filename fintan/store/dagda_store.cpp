@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "dannan/encoding/base.h"
+#include "fintan/store/at_once.h"
 
 namespace fintan::store {
 namespace {
@@ -99,7 +100,7 @@ std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& obj
   using Evidence = dagda::store::WriteEvidence;
   std::vector<Put> out(objects.size());
   std::vector<std::future<Evidence>> under_way(objects.size());
-  const auto start = [&](std::size_t at) {
+  const auto start = [&](std::size_t at) -> std::exception_ptr {
     try {
       check_size(objects[at]);
       const auto bytes = as_bytes(objects[at]);
@@ -114,21 +115,20 @@ std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& obj
     } catch (const std::exception&) {
       out[at].failed = std::current_exception();
     }
+    return nullptr;
   };
-  const auto finish = [&](std::size_t at) {
-    if (!under_way[at].valid()) return;
+  const auto finish = [&](std::size_t at) -> std::exception_ptr {
+    if (!under_way[at].valid()) return nullptr;
     try {
       if (under_way[at].wait_for(_deadline + kOverdue) != std::future_status::ready) throw Unavailable("put: no answer past its deadline");
       out[at].id = put_as(under_way[at].get());
     } catch (const std::exception&) {
       out[at].failed = std::current_exception();
     }
+    return nullptr;
   };
-  for (std::size_t at = 0; at < objects.size(); ++at) {
-    if (at >= kPutsAtOnce) finish(at - kPutsAtOnce);
-    start(at);
-  }
-  for (std::size_t at = objects.size() - std::min(objects.size(), kPutsAtOnce); at < objects.size(); ++at) finish(at);
+  // Every put is tried: each is its own edit's answer, and one failing fails only that edit.
+  at_once(objects.size(), kPutsAtOnce, false, start, finish);
   return out;
 }
 
@@ -157,35 +157,33 @@ std::vector<std::optional<std::string>> DagdaObjects::get_many(const std::vector
   using Result = dagda::store::ReadResult;
   std::vector<std::optional<std::string>> out(ids.size());
   std::vector<std::future<Result>> under_way(ids.size());
-  std::exception_ptr first;
-  const auto start = [&](std::size_t at) {
+  const auto start = [&](std::size_t at) -> std::exception_ptr {
     const auto parsed = parse_id(ids[at]);
-    if (!parsed) return;  // no object's id: none
+    if (!parsed) return nullptr;  // no object's id: none
     try {
       // Held by the completion, which may come after its wait was given up.
       const auto done = std::make_shared<std::promise<Result>>();
-      under_way[at] = done->get_future();
+      auto answer = done->get_future();
       answered("get", [&] { _dagda.objects().read(*parsed, {}, _deadline, _executor, [done](Result result) { done->set_value(std::move(result)); }); });
+      under_way[at] = std::move(answer);
+      return nullptr;
     } catch (const std::exception&) {
-      under_way[at] = {};
-      if (!first) first = std::current_exception();
+      return std::current_exception();
     }
   };
-  const auto finish = [&](std::size_t at) {
-    if (!under_way[at].valid()) return;
+  const auto finish = [&](std::size_t at) -> std::exception_ptr {
+    if (!under_way[at].valid()) return nullptr;
     try {
       if (under_way[at].wait_for(_deadline + kOverdue) != std::future_status::ready) throw Unavailable("get: no answer past its deadline");
       out[at] = got(under_way[at].get());
+      return nullptr;
     } catch (const std::exception&) {
-      if (!first) first = std::current_exception();
+      return std::current_exception();
     }
   };
-  for (std::size_t at = 0; at < ids.size(); ++at) {
-    if (at >= kGetsAtOnce) finish(at - kGetsAtOnce);
-    start(at);
-  }
-  for (std::size_t at = ids.size() - std::min(ids.size(), kGetsAtOnce); at < ids.size(); ++at) finish(at);
-  if (first) std::rethrow_exception(first);
+  // The page fails with its first failure: nothing more is started once one is seen, so it costs one deadline.
+  const auto end = at_once(ids.size(), kGetsAtOnce, true, start, finish);
+  if (end.first) std::rethrow_exception(end.first);
   return out;
 }
 

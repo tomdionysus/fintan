@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2027-01-01: a page's reads stop at the first failure (LDC on 416ad65, `feature/get-many-stop`)
+
+- `DagdaObjects::get_many` kept starting reads after a failure: a page of N failed after
+  ceil(N/32) deadlines. `store::at_once` (fintan/store/at_once.h) now runs both batches: with
+  `stop` (get_many) nothing is started once a failure is seen, what is under way is drained,
+  and the failure given is the first by position; `put_many` runs without it, each put being
+  its own edit's answer.
+- Gates: `StoreAtOnce.*` (4, by count: at most a window started when the first fails, more
+  than two windows asked; the first's failure given). Break run once (the stop dropped):
+  red, 71 started for 32; restored. Suite 509 of 509, 3 disabled; `tools/ci.sh check` clean.
+- The hit-fetch measurement gained the whole reply on one node and three (docs/measurements.md).
+
 ## 2027-01-01: ceiling 3, the batched `_source` fetch (`feature/hit-fetch`)
 
 - Measured first: a hit's fetch was two register lists (the index's terms, the document's

@@ -20,6 +20,20 @@
   is one register `list_many` (one head read) and one object `get_many` (32 at once). 171
   hits of 36 KB on b: 3.47 ms a hit one by one, 0.80 ms in pages of 10, 0.54 ms as one page
   (docs/measurements.md). COMPLETED. Tell the code-search host the sha; LDC the sha and counts.
+- **Done: LDC's mend on 416ad65** (`feature/get-many-stop`): a page's reads stop at the first
+  failure (`store::at_once`, shared with `put_many`, which tries every put). COMPLETED.
+- **A finding, in hand with the mend (Argus on 416ad65):** its single-node fintand still
+  pays about 4 ms a hit with `_source: [path, blob]` (89 hits 465-516 ms, 153 ms without),
+  size 1000, sorted by path. My measurement timed only the store calls, on three nodes.
+  `MeasureDagda.DISABLED_HitFetch` now also times the whole `search_reply` (Argus's body,
+  fetch split out) and the reply's write, on one node and on three. Measured: 171 hits of
+  36 KB, one node, the whole reply 0.42 ms a hit (the fetch 72% of it), so neither the
+  store calls nor the parse explain 4 ms. Asked Argus for the reply's `took` and the hits'
+  source bytes, to place the rest: in fintand (HTTP, the worker, the disk store) or outside.
+- **Then ceiling 4:** a hit's `fields` (and `docvalue_fields`) from the segment's stored
+  values for the kept window only (`Segment::find`, `stored_of`), carried on the shard wire,
+  so a host gets `blob` without the document store. The code-search host sends
+  `fields: ["path", "blob"]` with `_source: false`, both keyword, and reads `fields.x[0]`.
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)

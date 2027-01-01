@@ -49,8 +49,10 @@
 - **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
 - **Who waits:**
   - LDC: each merge's sha and counts, the 2^53 result, the timing, then the format 3 design.
-  - Argus: sends `docvalue_fields`, and will send its figures once it has built at develop.
-    Report rc.1 faults as they come; the retest on a real rc.1 found none.
+  - Argus: accepted at 4c1576e. Its grep counts match git grep on six patterns. The node's
+    took for its candidate query went from 28-46 ms with `_source` to 2-5 ms with
+    `docvalue_fields`, and its client sends the latter (its 2c089aa). It needs nothing
+    more; a tagged fintand for its 0.2.0 is Tom's call. Report rc.1 faults as they come.
   - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands. `write_copies` stays
     a target, never a gate.
 - **Lessons:**

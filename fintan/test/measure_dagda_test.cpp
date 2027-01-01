@@ -458,7 +458,41 @@ void measure_first_search(std::size_t files) {
   }
 }
 
+// Segment::open alone, each stage timed as it ends (LDC on 4c1576e): a segment of code-shaped files as the first search
+// met, and one ten times larger, one run each, to see whether the decode is linear in the segment.
+void measure_open(std::size_t files) {
+  fintan::segment::SegmentWriter built(fintan::schema::Schema({fintan::schema::Field{"path", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                                               fintan::schema::Field{"blob", fintan::schema::FieldType::kKeyword, false, {}, false},
+                                                               fintan::schema::Field{"content", fintan::schema::FieldType::kWildcard, true, {}, false}}));
+  for (std::size_t at = 0; at < files; ++at) {
+    const auto path = "src/dir" + std::to_string(at % 20) + "/file" + std::to_string(at) + ".cpp";
+    std::string text;
+    while (text.size() < 4000 + (at * 7919) % 18000)
+      text += "int function_" + std::to_string(at) + "_" + std::to_string(text.size()) + "(void) { return 0; }\n";
+    built.add(fintan::schema::Document{path, 1, {{"path", path}, {"blob", std::string(40, 'a' + static_cast<char>(at % 26))}, {"content", text}}});
+  }
+  auto bytes = built.finish();
+  const auto size = bytes.size();
+  std::vector<std::pair<std::string, double>> stages;
+  auto last = Clock::now();
+  const auto begun = last;
+  const auto segment = fintan::segment::Segment::open(std::move(bytes), [&](std::string_view stage) {
+    const auto now = Clock::now();
+    stages.emplace_back(std::string(stage), std::chrono::duration<double>(now - last).count());
+    last = now;
+  });
+  const double whole = seconds_since(begun);
+  std::printf("Segment::open, %zu files, %zu bytes, %zu documents: %.1f ms, %.1f ms a MB\n", files, size, segment.size(), whole * 1e3,
+              whole * 1e3 / (static_cast<double>(size) / 1e6));
+  for (const auto& [stage, seconds] : stages) std::printf("    %-10s %8.1f ms  %4.0f%%\n", stage.c_str(), seconds * 1e3, 100 * seconds / whole);
+}
+
 }  // namespace
+
+TEST(MeasureDagda, DISABLED_SegmentOpen) {
+  measure_open(400);
+  measure_open(4000);
+}
 
 TEST(MeasureDagda, DISABLED_FirstSearch) { measure_first_search(400); }
 

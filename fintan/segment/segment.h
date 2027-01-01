@@ -103,8 +103,9 @@ struct FieldStatistics {
 class Segment {
  public:
   // Reads and checks the whole of bytes before answering anything. Throws FormatError for bytes that are not a
-  // well-formed segment of format 1.
-  static Segment open(std::string bytes);
+  // well-formed segment of a format it reads (1 or 2). passed, when given, is told each stage as it ends (checksum,
+  // fields, ids, norms, columns, stored, dictionary), so that a measurement can time them; it changes nothing read.
+  static Segment open(std::string bytes, const std::function<void(std::string_view stage)>& passed = {});
 
   std::uint32_t schema_version() const { return _schema_version; }
   const std::vector<schema::Field>& fields() const { return _fields; }

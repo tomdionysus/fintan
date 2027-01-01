@@ -100,7 +100,10 @@ void check_postings(ByteReader in, const schema::Field& field, std::size_t frequ
 
 }  // namespace
 
-Segment Segment::open(std::string bytes) {
+Segment Segment::open(std::string bytes, const std::function<void(std::string_view stage)>& passed) {
+  const auto stage = [&](std::string_view name) {
+    if (passed) passed(name);
+  };
   Segment out;
   out._bytes = std::move(bytes);
   const std::string_view all = out._bytes;
@@ -110,6 +113,7 @@ Segment Segment::open(std::string bytes) {
   const std::uint64_t directory = footer.u64();
   if (footer.u32() != crc32c(all.substr(0, all.size() - 8))) throw FormatError("segment: its checksum does not match");
   if (directory < kHeader || directory > all.size() - kFooter) throw FormatError("segment: its directory is out of place");
+  stage("checksum");
 
   ByteReader header(all.substr(4, kHeader - 4));
   const auto format = header.u16();
@@ -163,6 +167,7 @@ Segment Segment::open(std::string bytes) {
   } catch (const std::invalid_argument& error) {
     throw FormatError(std::string("segment: its fields are not a schema: ") + error.what());
   }
+  stage("fields");
 
   in = ByteReader(sections[1]);
   const std::size_t documents = in.count(std::min<std::uint64_t>(kMaxSegmentDocuments, in.remaining()));
@@ -175,6 +180,7 @@ Segment Segment::open(std::string bytes) {
     out._versions.push_back(in.varint());
   }
   in.expect_done();
+  stage("ids");
 
   in = ByteReader(sections[2]);
   out._lengths.resize(field_count);
@@ -198,6 +204,7 @@ Segment Segment::open(std::string bytes) {
     }
   }
   in.expect_done();
+  stage("norms");
 
   in = ByteReader(sections[3]);
   out._values.resize(field_count);
@@ -242,6 +249,7 @@ Segment Segment::open(std::string bytes) {
     }
   }
   in.expect_done();
+  stage("columns");
 
   in = ByteReader(sections[4]);
   out._stored.resize(documents);
@@ -255,6 +263,7 @@ Segment Segment::open(std::string bytes) {
     }
   }
   in.expect_done();
+  stage("stored");
 
   // The dictionary: each block's place and first term, every term in order, and every posting checked.
   const std::size_t terms_at = static_cast<std::size_t>(sections[5].data() - all.data());
@@ -298,6 +307,7 @@ Segment Segment::open(std::string bytes) {
   }
   in.expect_done();
   if (postings != postings_end) throw FormatError("segment: postings no term names");
+  stage("dictionary");
   return out;
 }
 

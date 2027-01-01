@@ -74,6 +74,11 @@ the store does not return is retried first, with backoff, and the shard is rebui
 a bound, its evidence saying the holders stayed unheard; from 0.9.0 a loss `settle_absence`
 proves is rebuilt at once (the maintainer's ruling, 2027-01-01).
 
+For an operator, in plain words: a write that a node acknowledged just before it stopped
+may be unsearchable, and unreadable, on the other nodes until that node returns or the
+copies it owed land. If the node never returns, that write is lost. That is what the
+`persisted` level promises, and it is not a fault.
+
 Identity (R20): an index is a space-like name inside Fintan's own spaces. It is identified by
 the cluster, the name and its count, and the count is kept in `fintand.decided`, never as
 Dannan's `space_ended`. A role gets a random identity at creation, with its name as an

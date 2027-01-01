@@ -61,6 +61,14 @@ class Objects {
   }
   // The bytes of the object `id` names; none when the store holds no such object.
   virtual std::optional<std::string> get(std::string_view id) = 0;
+  // Each of `ids` got, in their order, as get would answer it; throws as get does, for the first that would throw. One
+  // after another here; an adapter whose store reads several at once reads them side by side.
+  virtual std::vector<std::optional<std::string>> get_many(const std::vector<std::string_view>& ids) {
+    std::vector<std::optional<std::string>> out;
+    out.reserve(ids.size());
+    for (const auto id : ids) out.push_back(get(id));
+    return out;
+  }
   virtual std::size_t max_bytes() const = 0;
 };
 
@@ -89,6 +97,14 @@ class Registers {
   virtual std::optional<std::string> read(std::string_view key) = 0;
   // Every live register under the prefix, in key order.
   virtual std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) = 0;
+  // Each of `prefixes` listed, in their order, all from one view of the space: an adapter that must bring its view up
+  // to date before it reads does so once for them all. Each list on its own here.
+  virtual std::vector<std::vector<std::pair<std::string, std::string>>> list_many(const std::vector<std::string>& prefixes) {
+    std::vector<std::vector<std::pair<std::string, std::string>>> out;
+    out.reserve(prefixes.size());
+    for (const auto& prefix : prefixes) out.push_back(list(prefix));
+    return out;
+  }
   // Calls `notice`, on a thread of the store's, after this node's view of the space has moved; until unwatch(). The
   // notice says only that something may have changed.
   virtual std::size_t watch(std::function<void()> notice) = 0;

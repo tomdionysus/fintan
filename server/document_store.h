@@ -121,6 +121,9 @@ class DocumentStore final : public index::DocumentSource {
 
   // The document as this node's view holds it, on any node; none if it is not there or deleted.
   std::optional<Stored> get(std::string_view index, std::string_view id);
+  // Each (index, id) as get would answer it, in their order: every register read from one view of the space and the
+  // sources read together, so a page of hits costs one view and one batch (ceiling 3). Throws as get does, for any.
+  std::vector<std::optional<Stored>> get_many(const std::vector<std::pair<std::string, std::string>>& wanted);
 
   // The cursor is a `_seq_no` in decimal, or empty for a walk of the documents then the log; each change's version is
   // its `_seq_no`. Throws std::invalid_argument for a cursor this store did not give, or a limit of 0.
@@ -147,8 +150,12 @@ class DocumentStore final : public index::DocumentSource {
   };
 
   Owned& own(std::string_view index);
+  using Listed = std::vector<std::pair<std::string, std::string>>;
   Terms terms(std::string_view index);
+  static Terms terms_of(std::string_view index, const Listed& listed);
+  static std::string doc_prefix(std::string_view index, std::string_view hex);
   std::optional<Current> current(std::string_view index, std::string_view hex, const Terms& terms);
+  static std::optional<Current> current_of(std::string_view index, std::string_view hex, const Listed& listed, const Terms& terms);
   // One edit, its source put already or failed to be, its _seq_no taken and its registers added to `ops` unless it writes nothing; `written` holds what the
   // batch's earlier edits made of their documents, by the id in hex.
   Written plan(std::string_view index, const Edit& edit, const store::Put& put, Owned& owned, const Terms& terms, std::map<std::string, Current>& written,

@@ -79,6 +79,13 @@ class FakeCluster {
   std::size_t commits() const { return _commits; }
   // How many objects each put_many took.
   const std::vector<std::size_t>& put_batches() const { return _put_batches; }
+  // The round trips reads have cost: a get or a list is one, and so is a get_many or a list_many, whatever it holds.
+  struct Trips {
+    std::size_t gets = 0;
+    std::size_t lists = 0;
+    bool operator==(const Trips&) const = default;
+  };
+  const Trips& trips() const { return _trips; }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }
   // Each object `change` gives new bytes for takes them under its id, as a store holding what another version wrote.
   void rewrite(const std::function<std::optional<std::string>(std::string_view id, const std::string& bytes)>& change) {
@@ -113,6 +120,7 @@ class FakeCluster {
   bool _lose_reply = false;
   std::size_t _commits = 0;
   std::vector<std::size_t> _put_batches;
+  Trips _trips;
   std::int64_t _clock = 1000;
 };
 
@@ -137,10 +145,15 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
   }
 
   std::optional<std::string> get(std::string_view id) override {
-    _cluster.refuse();
-    const auto found = _cluster._objects.find(std::string(id));
-    if (found == _cluster._objects.end()) return std::nullopt;
-    return found->second;
+    ++_cluster._trips.gets;
+    return got(id);
+  }
+
+  std::vector<std::optional<std::string>> get_many(const std::vector<std::string_view>& ids) override {
+    ++_cluster._trips.gets;
+    std::vector<std::optional<std::string>> out;
+    for (const auto id : ids) out.push_back(got(id));
+    return out;
   }
 
   std::size_t max_bytes() const override { return _max_bytes; }
@@ -172,10 +185,14 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
   }
 
   std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) override {
-    _cluster.refuse();
-    std::vector<std::pair<std::string, std::string>> out;
-    for (auto at = _cluster._registers.lower_bound(std::string(prefix)); at != _cluster._registers.end() && at->first.starts_with(prefix); ++at)
-      out.emplace_back(at->first, at->second.value);
+    ++_cluster._trips.lists;
+    return listed(prefix);
+  }
+
+  std::vector<std::vector<std::pair<std::string, std::string>>> list_many(const std::vector<std::string>& prefixes) override {
+    ++_cluster._trips.lists;
+    std::vector<std::vector<std::pair<std::string, std::string>>> out;
+    for (const auto& prefix : prefixes) out.push_back(listed(prefix));
     return out;
   }
 
@@ -217,6 +234,21 @@ class FakeNode : public store::Objects, public store::Registers, public store::L
   const std::string& id() const { return _id; }
 
  private:
+  std::optional<std::string> got(std::string_view id) {
+    _cluster.refuse();
+    const auto found = _cluster._objects.find(std::string(id));
+    if (found == _cluster._objects.end()) return std::nullopt;
+    return found->second;
+  }
+
+  std::vector<std::pair<std::string, std::string>> listed(std::string_view prefix) {
+    _cluster.refuse();
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto at = _cluster._registers.lower_bound(std::string(prefix)); at != _cluster._registers.end() && at->first.starts_with(prefix); ++at)
+      out.emplace_back(at->first, at->second.value);
+    return out;
+  }
+
   FakeCluster& _cluster;
   std::string _id;
   std::size_t _max_bytes;

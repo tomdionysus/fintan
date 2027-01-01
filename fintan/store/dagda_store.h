@@ -35,7 +35,7 @@ namespace fintan::store {
 class DagdaObjects final : public Objects {
  public:
   // `max_bytes`: the node's extent size (dagda::store::DistributedStoreOptions::extent_size), the largest object.
-  // put_many's writes complete on `executor`, which must run on another thread than its caller's.
+  // put_many's writes and get_many's reads complete on `executor`, which must run on another thread than their caller's.
   DagdaObjects(dagda::Context& dagda, std::chrono::milliseconds deadline, std::size_t max_bytes, boost::asio::any_io_executor executor);
 
   std::string put(std::string_view bytes) override;
@@ -43,6 +43,9 @@ class DagdaObjects final : public Objects {
   std::vector<Put> put_many(const std::vector<std::string_view>& objects) override;
   static constexpr std::size_t kPutsAtOnce = 32;
   std::optional<std::string> get(std::string_view id) override;
+  // At most kGetsAtOnce under way, each with the whole deadline from when it starts; the reads complete on `executor`.
+  std::vector<std::optional<std::string>> get_many(const std::vector<std::string_view>& ids) override;
+  static constexpr std::size_t kGetsAtOnce = 32;
   std::size_t max_bytes() const override { return _max_bytes; }
 
  private:
@@ -66,6 +69,8 @@ class DagdaRegisters final : public Registers {
   void commit(std::vector<RegisterOp> ops) override;
   std::optional<std::string> read(std::string_view key) override;
   std::vector<std::pair<std::string, std::string>> list(std::string_view prefix) override;
+  // The converged head read once, then each prefix listed from it.
+  std::vector<std::vector<std::pair<std::string, std::string>>> list_many(const std::vector<std::string>& prefixes) override;
   std::size_t watch(std::function<void()> notice) override;
   void unwatch(std::size_t token) override;
 
@@ -73,6 +78,8 @@ class DagdaRegisters final : public Registers {
   // Reads the space's converged head: Dagda reads registers at the head this node last decoded, which a peer's commit
   // arriving does not move, and which a space opened here and not yet read has none of. Whether it now has one.
   bool decode();
+  // The prefix listed at the head last decoded.
+  std::vector<std::pair<std::string, std::string>> listed(std::string_view prefix);
 
   // A watch's notice, which no posted call reaches once unwatch() has returned.
   struct Watch {

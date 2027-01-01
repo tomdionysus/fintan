@@ -343,6 +343,41 @@ TEST(ServerDocumentStore, ASourceTheStoreDoesNotReturnIsUnavailable) {
   EXPECT_EQ(a.store.changes_since("mail", "", 10).changes.size(), 1u);
 }
 
+// A page of hits costs the store one list and one get, however many hits and indexes it holds (ceiling 3), and each is
+// answered as get answers it, in the page's order: a deleted or missing document none, a source not returned Unavailable.
+TEST(ServerDocumentStore, APageOfHitsIsOneListAndOneGet) {
+  FakeCluster cluster;
+  Node a(cluster, "a");
+  for (const auto* id : {"m1", "m2", "m3", "m4"}) a.store.put("mail", id, std::string("mail ") + id);
+  a.store.put("news", "n1", "news n1");
+  a.store.put("mail", "m2", "mail m2 again");
+  a.store.remove("mail", "m3");
+  const std::vector<std::pair<std::string, std::string>> page{{"mail", "m2"}, {"news", "n1"}, {"mail", "m3"}, {"mail", "gone"},
+                                                              {"mail", "m1"}, {"news", "m1"}, {"mail", "m4"}};
+
+  const auto before = cluster.trips();
+  const auto got = a.store.get_many(page);
+  EXPECT_EQ(cluster.trips().lists - before.lists, 1u);
+  EXPECT_EQ(cluster.trips().gets - before.gets, 1u);
+  ASSERT_EQ(got.size(), page.size());
+  for (std::size_t at = 0; at < page.size(); ++at) {
+    const auto one = a.store.get(page[at].first, page[at].second);
+    ASSERT_EQ(got[at].has_value(), one.has_value()) << page[at].second;
+    if (!one) continue;
+    EXPECT_EQ(got[at]->source, one->source);
+    EXPECT_EQ(got[at]->seq_no, one->seq_no);
+    EXPECT_EQ(got[at]->primary_term, one->primary_term);
+    EXPECT_EQ(got[at]->version, one->version);
+  }
+  EXPECT_EQ(got[0]->source, "mail m2 again");
+  EXPECT_FALSE(got[2]);  // deleted
+  EXPECT_EQ(got[4]->source, "mail m1");
+
+  cluster.hide_objects();
+  EXPECT_THROW(a.store.get_many(page), fintan::store::Unavailable);
+  cluster.bring_back_objects();
+}
+
 TEST(ServerDocumentStore, AnyIdBytes) {
   FakeCluster cluster;
   Node a(cluster, "a");

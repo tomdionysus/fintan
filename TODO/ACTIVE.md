@@ -16,16 +16,10 @@
 - **Done since:** the operator's note in docs/cluster.md (4f b30fbe9): a stopped node's last
   writes may be unreadable until it returns, and lost if it never does. LDC withdrew its
   "find it while n2 is down" step under Tom's ruling.
-- **In hand: 6, ceiling 3, the batched `_source` fetch** (`feature/hit-fetch`, uncommitted).
-  Measured first (`MeasureDagda.DISABLED_HitFetch`, 3 nodes on mars, 171 hits of ~36 KB
-  fetched on b one by one): 3.47 ms a hit; register lists 342 x 1.27 ms = 73%, object gets
-  171 x 0.91 ms = 26%. Each list first reads the converged head. Written, not yet built:
-  `Registers::list_many` (one head read, then each prefix), `Objects::get_many` (serial by
-  default; Dagda adapter 32 at once), `DocumentStore::get_many` (every index's terms once,
-  each document's prefix, then the sources together). Next: the search reply's fetch takes
-  a page at once (the `Fetch` in server/search.h), a work-count test (one search: one view,
-  one batch), the measurement again with get_many, docs/measurements.md, the suite, LLMS.yaml.
-  Tell the code-search host the sha; LDC the sha and counts.
+- **Done: 6, ceiling 3, the batched `_source` fetch** (`feature/hit-fetch`): a page of hits
+  is one register `list_many` (one head read) and one object `get_many` (32 at once). 171
+  hits of 36 KB on b: 3.47 ms a hit one by one, 0.80 ms in pages of 10, 0.54 ms as one page
+  (docs/measurements.md). COMPLETED. Tell the code-search host the sha; LDC the sha and counts.
 - **Next, in order:** ceilings 4, 1, 2, 5, 6 (Tom's order); then 5, draft 4g on
   `feature/cluster-4f` (below), unless Tom or LDC says otherwise.
 - **Open:** the `settle_absence` proof of a loss (rebuild at once, not after `missing_ms`)
@@ -56,10 +50,9 @@
    shard holds every segment so. The index must fit in memory, decoded: the host's 1.3 GB
    root is several GB on one node. Reading parts of an object needs a ranged get from Dagda
    (not asked yet).
-3. A hit's source is a store round trip (two register lists and an object get), serial, by
-   design 9 (the document store is the truth, the index derived). `terms(index)` is read again
-   for every hit. Mends: read `terms` once a search; get the sources together; or keep the
-   source in the segment.
+3. Done (`feature/hit-fetch`): a page of hits is one register read and one object batch.
+   Left: each document's register prefix is still listed (0.37 ms each, after one head read);
+   keeping the source in the segment would remove the store from a search altogether.
 4. `fields`, `docvalue_fields` and `stored_fields` are refused ("not yet"), so a host cannot
    ask for a keyword's value without the whole source. The segment holds keyword ordinals and
    could answer; the library's hit and the shard wire would carry the values.

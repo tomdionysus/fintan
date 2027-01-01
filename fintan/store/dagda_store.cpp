@@ -132,10 +132,9 @@ std::vector<Put> DagdaObjects::put_many(const std::vector<std::string_view>& obj
   return out;
 }
 
-std::optional<std::string> DagdaObjects::get(std::string_view id) {
-  const auto parsed = parse_id(id);
-  if (!parsed) return std::nullopt;
-  const auto result = answered("get", [&] { return _dagda.objects().read(*parsed, {}, _deadline); });
+namespace {
+
+std::optional<std::string> got(const dagda::store::ReadResult& result) {
   switch (result.end) {
     case dagda::store::ReadEnd::served:
       return as_string(result.object->bytes);
@@ -144,6 +143,50 @@ std::optional<std::string> DagdaObjects::get(std::string_view id) {
     default:
       throw Unavailable("get: the object could not be read now");
   }
+}
+
+}  // namespace
+
+std::optional<std::string> DagdaObjects::get(std::string_view id) {
+  const auto parsed = parse_id(id);
+  if (!parsed) return std::nullopt;
+  return got(answered("get", [&] { return _dagda.objects().read(*parsed, {}, _deadline); }));
+}
+
+std::vector<std::optional<std::string>> DagdaObjects::get_many(const std::vector<std::string_view>& ids) {
+  using Result = dagda::store::ReadResult;
+  std::vector<std::optional<std::string>> out(ids.size());
+  std::vector<std::future<Result>> under_way(ids.size());
+  std::exception_ptr first;
+  const auto start = [&](std::size_t at) {
+    const auto parsed = parse_id(ids[at]);
+    if (!parsed) return;  // no object's id: none
+    try {
+      // Held by the completion, which may come after its wait was given up.
+      const auto done = std::make_shared<std::promise<Result>>();
+      under_way[at] = done->get_future();
+      answered("get", [&] { _dagda.objects().read(*parsed, {}, _deadline, _executor, [done](Result result) { done->set_value(std::move(result)); }); });
+    } catch (const std::exception&) {
+      under_way[at] = {};
+      if (!first) first = std::current_exception();
+    }
+  };
+  const auto finish = [&](std::size_t at) {
+    if (!under_way[at].valid()) return;
+    try {
+      if (under_way[at].wait_for(_deadline + kOverdue) != std::future_status::ready) throw Unavailable("get: no answer past its deadline");
+      out[at] = got(under_way[at].get());
+    } catch (const std::exception&) {
+      if (!first) first = std::current_exception();
+    }
+  };
+  for (std::size_t at = 0; at < ids.size(); ++at) {
+    if (at >= kGetsAtOnce) finish(at - kGetsAtOnce);
+    start(at);
+  }
+  for (std::size_t at = ids.size() - std::min(ids.size(), kGetsAtOnce); at < ids.size(); ++at) finish(at);
+  if (first) std::rethrow_exception(first);
+  return out;
 }
 
 // Registers.
@@ -192,18 +235,29 @@ std::optional<std::string> DagdaRegisters::read(std::string_view key) {
 }
 
 std::vector<std::pair<std::string, std::string>> DagdaRegisters::list(std::string_view prefix) {
+  decode();
+  return listed(prefix);
+}
+
+std::vector<std::vector<std::pair<std::string, std::string>>> DagdaRegisters::list_many(const std::vector<std::string>& prefixes) {
+  std::vector<std::vector<std::pair<std::string, std::string>>> out;
+  out.reserve(prefixes.size());
+  if (!prefixes.empty()) decode();
+  for (const auto& prefix : prefixes) out.push_back(listed(prefix));
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> DagdaRegisters::listed(std::string_view prefix) {
   constexpr std::size_t kPage = 1024;
   std::vector<std::pair<std::string, std::string>> out;
   dannan::sched::Cursor<std::string> from;
   for (;;) {
-    const auto page = [&] { return answered("list", [&] { return _dagda.registers().list(_space, std::string(prefix), from, kPage, _deadline); }); };
-    if (!from.after) decode();
-    const auto listed = page();
-    if (!listed.finished) throw Unavailable("list: " + listed.why);
-    for (const auto& [key, value] : listed.page.items) out.emplace_back(key, as_string(value.value));
-    if (listed.page.complete()) return out;
-    if (listed.page.stopped != dannan::sched::Stop::budget) throw Unavailable("list: the walk stopped before the prefix ended");
-    from = listed.page.next;
+    const auto page = answered("list", [&] { return _dagda.registers().list(_space, std::string(prefix), from, kPage, _deadline); });
+    if (!page.finished) throw Unavailable("list: " + page.why);
+    for (const auto& [key, value] : page.page.items) out.emplace_back(key, as_string(value.value));
+    if (page.page.complete()) return out;
+    if (page.page.stopped != dannan::sched::Stop::budget) throw Unavailable("list: the walk stopped before the prefix ended");
+    from = page.page.next;
   }
 }
 

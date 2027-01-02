@@ -100,8 +100,9 @@ struct Request {
 };
 
 // Throws std::invalid_argument for a request holding a NaN, which no number is: a range's bound anywhere in its query, or
-// a value of its cursor. Every search checks its request so before anything else.
+// a value of its cursor. Every search checks its request so before anything else, and a gathering its query.
 void check_numbers(const Request& request);
+void check_numbers(const Query& query);
 
 struct Hit {
   std::string id;

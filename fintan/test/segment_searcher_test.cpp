@@ -275,7 +275,7 @@ TEST(SegmentSearcher, RefusesADeletedSetOfAnotherSize) {
 
 TEST(SegmentSearcher, RefusesANaNBoundOrCursorValueAsTheReferenceIndexDoes) {
   // No number is NaN: a range's bound anywhere in the query, or a cursor's value, is refused before anything is read,
-  // on every field, on one the index does not hold, and on an index of no segments.
+  // on every field, on one the index does not hold, and on an index of no segments, whole or in steps.
   const double nan = std::nan("");
   SegmentWriter writer(schema());
   ReferenceIndex reference(schema());
@@ -304,5 +304,10 @@ TEST(SegmentSearcher, RefusesANaNBoundOrCursorValueAsTheReferenceIndexDoes) {
     EXPECT_THROW(fintan::segment::search(segment, {false}, requests[i]), std::invalid_argument) << i;
     EXPECT_THROW(fintan::segment::search(std::vector<fintan::segment::Part>{}, requests[i]), std::invalid_argument) << i;
     EXPECT_THROW(reference.search(requests[i]), std::invalid_argument) << i;
+    // A search taken in steps gathers first, and refuses a query's NaN there (a cursor's comes at the share).
+    if (i % 3 == 2) continue;
+    const std::vector<bool> none{false};
+    EXPECT_THROW(fintan::segment::gather({{segment, none}}, requests[i].query), std::invalid_argument) << i;
+    EXPECT_THROW(fintan::segment::gather({}, requests[i].query), std::invalid_argument) << i;
   }
 }

@@ -869,6 +869,7 @@ void Statistics::add(const Statistics& other) {
 }
 
 Statistics gather(const std::vector<Part>& parts, const query::Query& query) {
+  query::check_numbers(query);
   check_deleted(parts);
   std::map<FieldKey, Wanted> wanted;
   for (const auto& part : parts) want(part.segment, query, wanted);

@@ -6,7 +6,7 @@
 4282e4a; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
 unsigned_long). Next to LDC: the diff from 31bc6a7, with the columns and the items owed below.
 4282e4a holds items a, b, c, d, e's codec part and f (503 of 503 on neptune, 5 disabled;
-each new test failed under one break). Left of item 0: e's server part, g, i and j.
+each new test failed under one break). Left of item 0: e's server part and g.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**
@@ -34,12 +34,10 @@ Next, in order:
       print how many files it checked (LDC's ruling of 2026-12-11; copy Dagda's tools/ci.sh,
       step check). Red: the step run in a tree without .git fails. Before step 2's acceptance,
       and that run's check shows its count.
-   i. (LDC, on 4282e4a, which it ACCEPTED along with the exact sum; the codec stays 4 until
-      frozen bytes hold it) `segment::gather` must call check_numbers too, as a stepped search
-      gathers first. Needs a case that fails today.
-   j. The generator's histogram picks n and u as well. The gaps are filled, but check_span
-      bounds them at kMaxBuckets, so a long at each end is refused alike by both. Tell LDC so.
-   h is done (ci.sh check: red without .git, prints its count, covers untracked files).
+   h, i and j are done: ci.sh check fails without .git, prints its count and covers new
+   files; `segment::gather` refuses a NaN bound (red: only its cases failed); the histogram
+   picks n and u at 2^61 or 2^40, a span past query::kMaxBuckets refused alike. LDC accepted
+   4282e4a, the exact sum, and the codec staying at 4 until frozen bytes hold it.
    Done in 4282e4a: a (`query::check_numbers`, red seen: nothing threw), b
    (query_search_test.cpp), c (fields n and u; its red was the shard differential's stats sum,
    -1 against 0 at seed 506, which led to the exact whole sum in Decisions), d

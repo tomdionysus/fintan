@@ -176,7 +176,13 @@ class Generator {
           aggregation.kind = query::TermsAggregation{pick(std::vector<std::string>{"tag", "code", "size", "when", "nope", "n", "u"}), 1 + below(5)};
           break;
         case 1:
-          aggregation.kind = query::HistogramAggregation{pick(std::vector<std::string>{"size", "when"}), chance(50) ? 2.5 : 1};
+          if (chance(50)) {
+            aggregation.kind = query::HistogramAggregation{pick(std::vector<std::string>{"size", "when"}), chance(50) ? 2.5 : 1};
+          } else {
+            // A long's values run from -2^63 to 2^64: 2^61 keeps a span of them countable, 2^40 often not, and the
+            // refusal (past query::kMaxBuckets buckets) is compared as the answer is.
+            aggregation.kind = query::HistogramAggregation{pick(std::vector<std::string>{"n", "u"}), chance(80) ? 0x1p61 : 0x1p40};
+          }
           break;
         case 2:
           aggregation.kind = query::DateHistogramAggregation{"when", 3600000};

@@ -68,21 +68,6 @@ bool is_nan(const Number& number) {
   return value && std::isnan(*value);
 }
 
-void check_numbers(const Query& query) {
-  std::visit(
-      [](const auto& node) {
-        using Node = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<Node, Range>) {
-          if ((node.lower && is_nan(node.lower->value)) || (node.upper && is_nan(node.upper->value)))
-            throw std::invalid_argument("a range on field " + node.field + " has a bound that is not a number");
-        } else if constexpr (std::is_same_v<Node, Bool>) {
-          for (const auto* clauses : {&node.must, &node.filter, &node.should, &node.must_not})
-            for (const auto& clause : *clauses) check_numbers(clause);
-        }
-      },
-      query.node);
-}
-
 // 128-bit integers for the arithmetic, held in WholeSum's two words; the extension keeps -Wpedantic quiet. The adding
 // is unsigned, so it wraps rather than overflows (no sum of 64-bit terms a segment can hold comes near 2^127).
 __extension__ using Int128 = __int128;
@@ -106,6 +91,21 @@ void WholeSum::add(const Number& whole) {
 void WholeSum::add(const WholeSum& more) { set(*this, of(*this) + of(more)); }
 
 double WholeSum::value() const { return static_cast<double>(static_cast<Int128>(of(*this))); }
+
+void check_numbers(const Query& query) {
+  std::visit(
+      [](const auto& node) {
+        using Node = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<Node, Range>) {
+          if ((node.lower && is_nan(node.lower->value)) || (node.upper && is_nan(node.upper->value)))
+            throw std::invalid_argument("a range on field " + node.field + " has a bound that is not a number");
+        } else if constexpr (std::is_same_v<Node, Bool>) {
+          for (const auto* clauses : {&node.must, &node.filter, &node.should, &node.must_not})
+            for (const auto& clause : *clauses) check_numbers(clause);
+        }
+      },
+      query.node);
+}
 
 void check_numbers(const Request& request) {
   check_numbers(request.query);

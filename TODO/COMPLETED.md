@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2027-01-02: format 3 step 2, the first part (accepted by LDC through ec8167d)
+- 10e6a2f and 42640c5: the 0.1.0 fixture (`fintan/test/data/store_0_1_0.h` and its maker),
+  `FakeCluster::hold` and `format3_refusal_test.cpp`: six refusals by kind, with the store left
+  as it was. a76e878: B11's whole-shard rebuild, a guard proved by one break.
+- 63dac98, stage A: every file writes `segment::kFileFormat` = 3, and `check_format` gives
+  section 6's refusal for 0.1.0's formats and "format N is not known" for others. The record
+  holds a fixed u64 incarnation after its format. `OldWriter` was retired with its data and
+  maker. Whole suite with -Werror: 493 pass, 6 disabled.
+- c683d55 (red) and bca0c6f (mend): the name's count at `/incarnation/{name}`. Create writes it
+  in the record's commit, and drop leaves it without reading the record. Touched suites: 90 pass.
+- b3b7833: LDC's two guards beside red 2, each proved by one break. ec8167d: the design texts.
+
 ## 2027-01-02: format 3 step 1, the number and time types in Elasticsearch 8.17.0's words
 - The mend (LDC, on acceptance): at replay a float infinite at its precision goes to its type's
   nearest finite end, its multi-fields kept; before, the field was dropped. The replay test

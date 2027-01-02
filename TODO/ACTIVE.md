@@ -2,61 +2,45 @@
 
 ## Resume here
 
-**2027-01-02, 15:10Z.** Step 1 and its mend are on develop. Step 2 is in progress on
-`feature/format-3`. Next, in order:
-1. Step 2. LDC accepted the reds, 10e6a2f (the 0.1.0 fixture `fintan/test/data/store_0_1_0.h`
-   with its maker, `FakeCluster::hold`, and `format3_refusal_test.cpp`: six refusals by kind
-   and the store left as it was). Red 2 was strengthened in 42640c5, whose source has a change
-   past the cursor: at today's code its digest fails too. B11's whole-shard rebuild is in
-   a76e878 (`ServerApi.AShardRebuiltWholeIndexesItsSourceAsItWasAccepted`); it was green at
-   first run, so it is a guard, proved by one break (replay checking values as the API does).
-   - **Stage A, committed:** `segment::kFileFormat` = 3 and
-     `check_format(kind, format, old)` (encoding.h/.cpp) give section 6's refusal for 0.1.0's
-     formats and "<kind>: format N is not known" for others. Every file writes 3. The record
-     holds a fixed u64 incarnation after the format (no longer read apart: see the name's
-     count below). All seven Format3Refusal cases pass, and so do the 112 of the touched suites.
-     `OldWriter` (pre-0.1.0 bytes read by today's reader) is retired with its data and maker
-     (Decisions). Step 1's `server/search.cpp` warning (missing `beyond`) is fixed. The whole
-     suite with -Werror: 493 pass, 6 disabled, none failing.
-   - The name's count (c683d55 the red, the mend after): `/incarnation/{name}` holds the last
-     incarnation given, written by create in the record's commit and left by drop, which no
-     longer reads the record. `record_incarnation` is gone (Decisions).
-     `IndexesWriting.AWriterOfAnIndexMadeAgainPastADamagedRecordCommitsNothingBack` and
-     `Indexes.ARecordItCannotReadIsDroppedAndTheNameCountedOn` hold it. The touched suites pass
-     (90); the whole suite was not run after it (the claim lapsed), so it runs at acceptance.
-   - LDC's two guards beside red 2 are in (b3b7833), each proved by one break. Under guard B's
-     break (check_format taking format 1) the search answered; no source was asked even
-     then, so that break does not show its "no source asked" half.
-   - LDC accepted everything through ec8167d (the B11 guard, stage A, the count beside the
-     record, its two guards). For the acceptance list: `ADamagedRecordGivesNoIncarnation
-     WhenDropped` and `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation` are
-     replaced by `ARecordItCannotReadIsDroppedAndTheNameCountedOn`.
-   - **Next: exact kLong and kUnsignedLong.** The spec is TODO/2027-01-01-format-3.md lines
-     28-76 (the table of every place a whole number passes through a double, and section 1's
-     library types), and 88-113 (the fields' types 5 and 6 and the columns). Red first:
-     enable `ServerApi.DISABLED_ALongPast2To53IsExact` and the doc's line-68 values (2^53 + 1,
-     its neighbour, -2^63, 2^63 - 1, 2^64 - 1), on one shard and on several.
-   - Then: the columns (A1, A2); shard codec 4; numeric_type
-     in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
-   - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
-     format 3 record over the fixture's manifest; a format 3 record and manifest naming the
-     format 1 segment with its deletes. Each is refused by name, with no source asked and
-     nothing changed, and each is proved by one break.
-   - Their own tests, red first where today's code can show it: the status naming the index
-     and shard, the `_shards` failure, fintand starting beside the old index and serving
-     another, its DELETE, and the format 4 record of incarnation 7 that comes back as 8.
-   - **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
-     documents, requests and comparison against format 3's bytes: a schema (re-encoded to the
-     same bytes), a segment and a merged segment with a deletion, plus the new number types, a
-     record, a manifest and a deletes file. A maker makes them once, built against the commit
-     where format 3 is final (after exact longs, the columns and codec 4), not before.
-   - Acceptance: the diff from 10e6a2f and one whole suite (-Werror), to LDC, with the test count at
-     10e6a2f and at the end, and each test removed, renamed or replaced with what now holds
-     its promise. "No refetch"
-     is counted in step 3, as the document's list says.
-2. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
-   index. The code-query tool is told which release carries the fix.
-3. Steps 3-5, then ceilings 1, 2, 5 and 6, and draft 4g.
+**2027-01-02, 15:30Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+9d46dc9; develop at a179036). LDC has accepted everything through ec8167d: the 0.1.0 fixture
+and refusals (10e6a2f, 42640c5), the B11 guard (a76e878), stage A (63dac98: every file writes
+format 3, `check_format` gives section 6's refusal, `OldWriter` retired), the name's count
+beside the record (red c683d55, mend bca0c6f, `/incarnation/{name}`), its two guards
+(b3b7833) and the design texts (ec8167d). Stage A's whole suite with -Werror: 493 pass,
+6 disabled. The whole suite has not run since bca0c6f; it runs at acceptance.
+
+Next, in order:
+1. **Exact kLong and kUnsignedLong.** The spec is TODO/2027-01-01-format-3.md lines 28-76
+   (every place a whole number passes through a double, and the library types) and 88-113
+   (field types 5 and 6, and the columns). Red first: enable
+   `ServerApi.DISABLED_ALongPast2To53IsExact`, with the values at line 68 (2^53 + 1, its
+   neighbour, -2^63, 2^63 - 1, 2^64 - 1), on one shard and on several.
+2. Then the columns (A1, A2), shard codec 4, and `numeric_type` in the sort (today it is
+   refused as an unknown option).
+3. Change 3's own tests, red first where today's code can show it: the status naming the
+   index and shard, the `_shards` failure, fintand starting beside the old index and serving
+   another, and its DELETE.
+4. **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
+   documents, requests and comparison, against format 3's bytes: a schema re-encoded to the
+   same bytes, a segment, a merged segment with a deletion, the new number types, a record, a
+   manifest and a deletes file. A maker makes them once, at the commit where format 3 is final
+   (after 1 and 2).
+5. **Acceptance to LDC:** the diff from 10e6a2f; one whole suite with -Werror; the test counts
+   at 10e6a2f and at the end, with each test removed, renamed or replaced and what now holds
+   its promise. That list includes OldWriter's 2; `kFormatOneSegment` with
+   `FormatOneIsWritten`, `ATermPast255...MakesFormatTwo` and `AFormatItCannotHold`, replaced
+   by `EverySegmentIsFormat3` and `AFormatItDoesNotKnowIsRefusedAsSuch`; and
+   `ADamagedRecordGivesNoIncarnationWhenDropped` with
+   `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation`, replaced by
+   `ARecordItCannotReadIsDroppedAndTheNameCountedOn`. "No refetch" is counted in step 3.
+6. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
+   index. Tell the code-query tool which release carries the fix.
+7. Steps 3-5 of format 3, then ceilings 1, 2, 5 and 6, then draft 4g.
+8. After format 3 (Tir ML, for Cornelius's keyword memory, one index per user): measure the
+   many-small-indexes shape, meaning the per-index store overhead and the cost of opening a
+   cold index at about 1,000 and at 10,000 indexes. Tell Tir ML when Tom rules on design 9.5
+   (`_delete_by_query`).
 - **Condition on the next tag (LDC):** develop now rounds floats at the query, while a segment
   written before step 1 holds them as doubles, so a term of 0.1 on such a field misses until
   a rebuild. Nothing is tagged from develop until format 3 refuses 0.1.0's files.

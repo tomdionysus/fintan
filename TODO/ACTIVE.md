@@ -2,38 +2,30 @@
 
 ## Resume here
 
-**2027-01-02, 13:17Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
-done: at replay, a float that is infinite at its precision goes to its type's nearest finite
-end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
-1. Step 2, in progress on `feature/format-3` (LDC accepted the document with four changes,
-   all in). The red commit is 10e6a2f, pushed and not merged, and LDC has it with its log. It
-   holds the fixture `fintan/test/data/store_0_1_0.h` (made by `make_store_0_1_0.cpp` against
-   the tagged library: record, manifest, a format-1 segment with a bitmap, a format-2
-   segment), `FakeCluster::hold` and `objects()`, and `format3_refusal_test.cpp`: six
-   refusals by kind and the store left as it was, all seven red because today's code reads
-   the old files. The digest half of red 2 is already a guard. "No refetch" is step 3's to
-   count. Next: B11's whole-shard rebuild red (300 in a byte, 1e39 in a float; a guard if
-   green), then the code: every format byte to 3 with the refusal message of section 6, the
-   record's fixed u64 incarnation after the format (drop reads it from any later format), the
-   exact kLong and kUnsignedLong types, the columns (A1, A2), shard codec 4, numeric_type in
-   the sort, `ServerApi.DISABLED_ALongPast2To53IsExact` enabled, and fintand's start and DELETE
-   beside a 0.1.0 index. Accepted on its diff from 10e6a2f and one whole suite (-Werror), to LDC.
-   LDC's changes on the reds (accepted 10e6a2f), no new round: (1) red 2's source now holds the
-   history and one change past the cursor, so the digest can fail; run it once at 10e6a2f's
-   code, expected to fail there, and say why if not. (2) Once format 3 writes, two guards
-   beside it, same source, ticks and digest: a format 3 record over the fixture's manifest,
-   and a format 3 record and manifest naming the format 1 segment with its deletes; each
-   refused by name, no source asked, nothing changed; each proved by one break. (3) Own tests,
-   red first where today's code can show it: the status naming index and shard, the `_shards`
-   failure, fintand starting beside the old index and serving another, its DELETE, and the
-   format 4 record of incarnation 7 coming back as 8.
-2. The 0.1.0 follow-ups are done (README, LLMS.yaml `distribution`, buildd cleared).
-3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
-   The code-query tool is told which release carries the fix.
-4. Steps 2-5 together, with numeric_type in the sort, then ceilings 1, 2, 5 and 6, and draft 4g.
-   Owed in step 2 (LDC): B11's own red, as the design words it. A shard is rebuilt whole from
-   a library host's source holding 300 in a byte and 1e39 in a float; it then holds the
-   document and answers for it.
+**2027-01-02, 13:45Z.** Step 1 and its mend are on develop. Step 2 is in progress on
+`feature/format-3`. Next, in order:
+1. Step 2. LDC accepted the reds, 10e6a2f (the 0.1.0 fixture `fintan/test/data/store_0_1_0.h`
+   with its maker, `FakeCluster::hold`, and `format3_refusal_test.cpp`: six refusals by kind
+   and the store left as it was). Red 2 was strengthened in 42640c5, whose source has a change
+   past the cursor: at today's code its digest fails too (the writer catches up over the old
+   store). All seven are red. Next:
+   - B11's whole-shard rebuild from a host's source holding 300 in a byte and 1e39 in a
+     float: it then holds the document and answers for it. A guard if it is already green.
+   - The code: every format byte to 3 with section 6's refusal; the record's fixed u64
+     incarnation after the format; exact kLong and kUnsignedLong; the columns (A1, A2); shard
+     codec 4; numeric_type in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
+   - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
+     format 3 record over the fixture's manifest; a format 3 record and manifest naming the
+     format 1 segment with its deletes. Each is refused by name, with no source asked and
+     nothing changed, and each is proved by one break.
+   - Their own tests, red first where today's code can show it: the status naming the index
+     and shard, the `_shards` failure, fintand starting beside the old index and serving
+     another, its DELETE, and the format 4 record of incarnation 7 that comes back as 8.
+   - Acceptance: the diff from 10e6a2f and one whole suite (-Werror), to LDC. "No refetch"
+     is counted in step 3, as the document's list says.
+2. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
+   index. The code-query tool is told which release carries the fix.
+3. Steps 3-5, then ceilings 1, 2, 5 and 6, and draft 4g.
 - **Condition on the next tag (LDC):** develop now rounds floats at the query, while a segment
   written before step 1 holds them as doubles, so a term of 0.1 on such a field misses until
   a rebuild. Nothing is tagged from develop until format 3 refuses 0.1.0's files.
@@ -68,7 +60,7 @@ In one screen:
   git grep's, warm greps 77-440 ms). The code-query tool noted one oddity: `_cat/indices` gives the index's uuid as "1".
   Elasticsearch gives each index a random base64 UUID (next step 3).
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** LDC (the amended document and the two reds, before step 2);
+- **Who waits:** LDC (step 2 entire, on its diff and one whole suite);
   Tir ML (the trial config); the code-query tool (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.
@@ -329,6 +321,13 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02 (LDC), step 2's reds accepted at 10e6a2f, with three changes.** Red 2's
+  source holds the history and one change past the cursor, so that its digest can fail (done
+  in 42640c5, and it fails at today's code). Two guards come for a readable format 3 record
+  over old files, because a FormatError must never be taken for a lost object and rebuilt
+  over. The status, `_shards`, fintand's start and DELETE, and the incarnation each get their
+  own test. Reason: section 6 says "after each refusal", and a check that cannot fail proves
+  nothing.
 - **2027-01-02 (LDC), the format 3 text accepted with four changes; step 2 open.** One `u32` a
   document in the starts (the "plus one" was the old layout). The record holds its incarnation
   as a fixed `u64` after the format number, so a drop of an unknown format still writes the

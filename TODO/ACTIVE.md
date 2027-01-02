@@ -83,7 +83,9 @@ In one screen:
   Elasticsearch gives each index a random base64 UUID (next step 3).
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
 - **Who waits:** LDC (step 2 entire, on its diff and one whole suite);
-  Tir ML (the trial config); the code-query tool (0.2.0 on the served packages). Dagda tells me when
+  Tir ML (the trial config; and for Cornelius's keyword memory, `_delete_by_query` by a time
+  range, design 9.5, not built, awaiting Tom, no release named; told 2027-01-02 that single
+  documents and refresh=wait_for are in 0.1.0, and that many small indexes are unmeasured); the code-query tool (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.
 - **Lessons:**
@@ -374,7 +376,8 @@ Owed to siblings (their trees, not edited from here):
   document in the starts (the "plus one" was the old layout). The record holds its incarnation
   as a fixed `u64` after the format number, so a drop of an unknown format still writes the
   tombstone from it; 0.1.0 cannot, so the guide says no `DELETE` or create to a 0.1.0 node in a
-  mixed cluster. Ceiling 1 sums the bounds in the score's own order and precision, as rounded
+  mixed cluster. (Superseded 2027-01-02 by the name's count beside the record, above; the
+  guide now says no create only.) Ceiling 1 sums the bounds in the score's own order and precision, as rounded
   addition is monotone. The refetch is once per segment per open, held in memory.
 
 - **2027-01-02 (LDC), step 1 accepted with one mend.** At replay, a value that is infinite at
@@ -1067,8 +1070,9 @@ Owed to siblings (their trees, not edited from here):
   counts creations of the name: a drop leaves `/dropped/{name}` holding it, and the next
   create takes the one after and removes the tombstone. A writer compares incarnation and
   range rather than the record's bytes, so a split's change does not stop it, and a
-  re-made index does. A tombstone stays for each name dropped and not made again. A
-  host's own `store::Leases` meets `fintan/{name}` as well as the shard names.
+  re-made index does. A tombstone stays for each name dropped and not made again.
+  (Superseded 2027-01-02: the name's count at `/incarnation/{name}`, kept through create and
+  drop; Decisions.) A host's own `store::Leases` meets `fintan/{name}` as well as the shard names.
 
 - The index record and shards (2026-12-14). The record at `/index/{name}` is its own sealed
   format, "FNTR" format 1: the schema's sealed bytes, the next shard number, and the shards,

@@ -150,9 +150,9 @@ class Indexes {
           IndexesBounds bounds = {});
 
   // Creates the index with this schema and this many shards, splitting the ids' hashes evenly, its record committed
-  // together with the name's count and the removal of any register left under its name; false, changing nothing, when this node already sees
-  // one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record refuses, and
-  // store::Unavailable while another node holds the index's lease.
+  // together with the name's count and the removal of any register left under its name; false, changing nothing, when
+  // this node already sees one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record
+  // refuses, and store::Unavailable while another node holds the index's lease.
   bool create(std::string_view name, const schema::Schema& schema, std::size_t shards = 1);
 
   // Removes the index's record and every register under its name in one commit, so the collector frees its objects,

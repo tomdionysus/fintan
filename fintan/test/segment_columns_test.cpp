@@ -368,6 +368,30 @@ TEST(SegmentColumns, OpenRefusesAColumnItsDescriptionDoesNotAllow) {
   expect_refused(keyword, at(at(ordinals, ordinals.size() - 16, u32(1)), ordinals.size() - 8, u32(1)), "an ordinal twice");
 }
 
+// A column with no rows holds a count of values of 0: nothing else ties it, and the next column is read from the bytes
+// after it. A second column follows the empty one, so the check of what is left cannot refuse it in its place.
+TEST(SegmentColumns, OpenRefusesACountOfValuesOnAColumnWithNoRows) {
+  Field a;
+  a.name = "a";
+  a.type = FieldType::kNumber;
+  Field b = a;
+  b.name = "b";
+  SegmentWriter writer(Schema({a, b}));
+  for (const auto& document : documents_of(numbers({{1}, {2}, {3}}))) {
+    Document only_b = document;
+    for (auto& value : only_b.values) value.first = "b";
+    writer.add(only_b);
+  }
+  const std::string bytes = writer.finish();
+  const std::string body = columns_of(bytes);
+  // a: sparse (0), no rows (1), the count of values (5); then b's column from 13, every document one value.
+  ASSERT_EQ(body[0], static_cast<char>(kSparse));
+  ASSERT_EQ(body.substr(1, 12), u32(0) + u64(0));
+  ASSERT_EQ(body[13], static_cast<char>(kAll));
+  EXPECT_NO_THROW(Segment::open(with_section(bytes, kColumns, body)));
+  expect_refused(bytes, at(body, 5, u64(5)), "a count of values on a column with no rows");
+}
+
 TEST(SegmentColumns, AWriteAndAMergeRefuseWhatPassesALimit) {
   const auto pairs = [](std::size_t n) { return numbers(std::vector<std::vector<double>>(n, {1, 2})); };
   EXPECT_NO_THROW(write(FieldType::kNumber, pairs(2), Limits{.block_values = 3}));  // starts 0, 2

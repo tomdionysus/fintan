@@ -86,6 +86,7 @@ std::vector<std::vector<T>> read_column(ByteReader& in, std::size_t documents, T
     }
     starts[count] = in.u64();
     if (count > 0 && starts[count] < starts[count - 1]) throw FormatError("segment: a column's starts fall");
+    if (count == 0 && starts[0] != 0) throw FormatError("segment: a column with no rows holds values");
     if (sparse)
       for (std::size_t r = 0; r < count; ++r)
         if (starts[r + 1] == starts[r]) throw FormatError("segment: a sparse column lists a document with no value");

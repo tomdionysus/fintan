@@ -2,13 +2,16 @@
 
 ## Resume here
 
-**2027-01-02, 13:12Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
+**2027-01-02, 13:17Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
 done: at replay, a float that is infinite at its precision goes to its type's nearest finite
 end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
-1. LDC's changes 1-7, 9 and 10 are in the format 3 document, with B11's text and table
-   carrying the mend, and sent to LDC with the two reds. Step 2's code waits for LDC's answer.
-2. Clear buildd's `/root/fintan-deb-0.1.0` (the README line and LLMS.yaml `distribution`
-   are in).
+1. Step 2, now open (LDC accepted the document with four changes, all in). First the fixture
+   from the tagged b3396be build, with how it was made beside it (no machine names, addresses
+   or paths), and the two reds, run once, each failing for its own reason. B11's whole-shard
+   rebuild with 300 in a byte and 1e39 in a float may be green since the mend: a guard, said
+   so. LDC gets the red commit and its log lines; then straight on to the code. Accepted on
+   its diff and one whole suite.
+2. The 0.1.0 follow-ups are done (README, LLMS.yaml `distribution`, buildd cleared).
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
    The code-query tool is told which release carries the fix.
 4. Steps 2-5 together, with numeric_type in the sort, then ceilings 1, 2, 5 and 6, and draft 4g.
@@ -27,7 +30,7 @@ In one screen:
   The code-query tool keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
 - **0.1.0's arm64 debs are signed and served** (LDC checked at 13:07Z on 2027-01-02: seven
   debs in the trixie index, each with the staged file's SHA-256). amd64 waits on hosted CI. The README's install line and LLMS.yaml
-  `distribution` are in; buildd's `/root/fintan-deb-0.1.0` is to be cleared. For 0.2.0, in this order: the
+  `distribution` are in, and buildd's staging directory is cleared. For 0.2.0, in this order: the
   host guide says how to make a cluster key file, and the bind error loses Boost's source
   location.
 - **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** Step 1 (the
@@ -309,6 +312,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **2027-01-02 (LDC), the format 3 text accepted with four changes; step 2 open.** One `u32` a
+  document in the starts (the "plus one" was the old layout). The record holds its incarnation
+  as a fixed `u64` after the format number, so a drop of an unknown format still writes the
+  tombstone from it; 0.1.0 cannot, so the guide says no `DELETE` or create to a 0.1.0 node in a
+  mixed cluster. Ceiling 1 sums the bounds in the score's own order and precision, as rounded
+  addition is monotone. The refetch is once per segment per open, held in memory.
 
 - **2027-01-02 (LDC), step 1 accepted with one mend.** At replay, a value that is infinite at
   its float precision goes to its type's nearest finite end, as whole numbers past 64 bits

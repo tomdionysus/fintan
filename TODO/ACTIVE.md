@@ -17,14 +17,19 @@
     `gate-0.1.0-tsan-plugin-red.log`). TSan plugin 35 of 35 with all four instrumented
     (`gate-0.1.0-tsan-plugin.log`); release plugin 35 of 35, -Werror, link line keeps
     --no-undefined (`gate-0.1.0-release-plugin.log`).
-  - Running: ASan plugin run in builda's ASan tree (nohup, rc to
-    `/root/fintan-asan/asan-plugin.rc`, log `gate-0.1.0-asan-plugin.log`; the red was GCC 14's
-    -Wstringop-overflow in Lugh, mended by -Wno-error=stringop-overflow, LDC). The script is
-    `/root/ci-plugin-asan2.sh`: the working tools/ci.sh plus three `*-plugin` arms.
+  - ASan plugin run (2027-01-02 11:20Z, `gate-0.1.0-asan-plugin-lsan-red.log` on builda): 35
+    of 35, no ASan or UBSan report, four instrumented lines; -Wno-error=stringop-overflow took
+    effect (ahead of -Werror in Lugh's FLAGS). Red on LeakSanitizer alone: 8 bytes per plugin
+    load, exit 134. Traced: Dannan's never-freed function-static `steady_time_source()`
+    (time_source.h:82), taken by Lugh 0.8.1's HttpsClient for its StreamConnector, loses its
+    root when dlclose unmaps the module; with dlclose a no-op the leak is gone.
+  - **Waiting on LDC's ruling**: (a, recommended) the sanitized plugin tests open the library
+    with RTLD_NODELETE, then rerun the 35; (b) an LSan suppression (too broad: frames are
+    unsymbolised); (c) Lugh's HttpsClient takes a clock and Dannan drops the static, after the
+    tag.
   - Next, in order:
-    1. ASan plugin green: 35 run, 0 skipped, four instrumented lines, and the compile line
-       shows the -Wno-error flag took effect. Commit tools/ci.sh exactly as run (its own
-       commit); send LDC both commits and the three plugin results.
+    1. The ruled mend and the ASan plugin rerun green. Commit tools/ci.sh exactly as run (its
+       own commit); send LDC both commits and the three plugin results.
     2. Merge feature/debian to develop, main forward to it, push.
     3. Tag `0.1.0`, annotated, on main; push; tell LDC and Argus (tag and sha) at once.
     4. Build the packages at REF=0.1.0 (trixie container, buildd, a separate out dir). On

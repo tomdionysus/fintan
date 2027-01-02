@@ -55,8 +55,9 @@ checks everything there):
   files no later step touches (record, manifest, schema). The segment's frozen bytes come after
   step 5, before steps 2-5 reach develop, and stay a condition of any 0.2.0 tag.
 - In the tree now: segment.h's column description and ColumnEncoding/kColumnBlock; writer.h's
-  Limits; writer.cpp's write_column and the columns section. Not yet: the -0.0 order in bounds,
-  the reader, norms, flush/merge asking first, tests.
+  Limits; writer.cpp's write_column and the columns section; encoding.h's bound_before (the
+  -0.0 order, shared by writer and reader). Not yet: the reader, norms, flush/merge asking
+  first, tests. Nothing of the columns is built yet.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**

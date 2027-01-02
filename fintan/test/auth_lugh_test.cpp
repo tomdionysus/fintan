@@ -23,6 +23,17 @@
 #include <variant>
 #include <vector>
 
+#if defined(__SANITIZE_ADDRESS__)
+#define FINTAN_KEEP_LUGH_PLUGIN_MAPPED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define FINTAN_KEEP_LUGH_PLUGIN_MAPPED 1
+#endif
+#endif
+#ifdef FINTAN_KEEP_LUGH_PLUGIN_MAPPED
+#include <dlfcn.h>
+#endif
+
 #include "dannan/contract/time_source.h"
 #include "dannan/listen/listener.h"
 #include "dannan/test/fixtures/recording_sink.h"
@@ -704,6 +715,23 @@ struct LughServer {
   dannan::listen::StreamListener listener;
 };
 
+#ifdef FINTAN_KEEP_LUGH_PLUGIN_MAPPED
+// Under the address sanitizer alone, the plugin is kept mapped after PluginLibrary closes it,
+// which it still does as in production. The Dannan this plugin's Lugh is built on (0.14) keeps
+// a function-static clock, never freed, that Lugh's HttpsClient takes for its connector; once
+// the module is unmapped its 8 bytes lose their root and LeakSanitizer reports them. What this
+// hides: a leak still reachable from the plugin's globals. It goes when the plugin is on a Lugh
+// built on Dannan 0.15 or later, which has no such static (the plan). The unload itself was
+// run under ASan with no report but that leak (gate-0.1.0-asan-plugin-lsan-red.log).
+// Each call adds a reference that is never dropped, so none is kept here.
+void keep_plugin_mapped() {
+  if (dlopen(FINTAN_LUGH_PLUGIN, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE) == nullptr) {
+    const char* why = dlerror();
+    ADD_FAILURE() << (why != nullptr ? why : "dlopen failed");
+  }
+}
+#endif
+
 struct Loaded {
   dannan::contract::SteadyTimeSource time;
   dannan::contract::SystemWallClock wall;
@@ -713,6 +741,9 @@ struct Loaded {
   std::unique_ptr<server::PluginAuthenticator> plugin;
 
   std::string start(const std::string& settings) {
+#ifdef FINTAN_KEEP_LUGH_PLUGIN_MAPPED
+    keep_plugin_mapped();
+#endif
     EXPECT_EQ(library.open(), "");
     plugin = std::make_unique<server::PluginAuthenticator>(library.entry(), settings,
                                                            server::PluginAuthenticator::Host{time, wall, io.get_executor(), {sink, "authenticator"}, 5s});

@@ -48,6 +48,31 @@ void join_type(std::string& standing, const std::string& type, const std::string
   }
 }
 
+// The sort type Elasticsearch's field data gives a number or date field: byte, short and integer sort as INT, long
+// and the dates as LONG.
+std::string_view sort_type(std::string_view type) {
+  if (type == "double") return "DOUBLE";
+  if (type == "float" || type == "half_float") return "FLOAT";
+  if (type == "integer" || type == "short" || type == "byte") return "INT";
+  return "LONG";
+}
+
+// One sort field's type over the indexes, as Elasticsearch's merge checks it: INT with LONG and FLOAT with DOUBLE are
+// merged, a whole-number type with a floating one is refused, and unsigned_long with any other is refused.
+void join_sort(std::string& standing, const std::string& type, const std::string& field) {
+  if (values_of(standing) == Values::kNumbers && values_of(type) == Values::kNumbers && standing != type) {
+    if (standing == "unsigned_long" || type == "unsigned_long")
+      throw EsError("illegal_argument_exception",
+                    "Can't do sort across indices, as a field has [unsigned_long] type in one index, and different type in another index!");
+    const auto held = sort_type(standing), next = sort_type(type);
+    const auto whole = [](std::string_view sort) { return sort == "INT" || sort == "LONG"; };
+    if (whole(held) != whole(next))
+      throw EsError("illegal_argument_exception", "Can't sort on field [" + field + "]; the field has incompatible sort types: [" + std::string(held) +
+                                                      "] and [" + std::string(next) + "] across shards!");
+  }
+  join_type(standing, type, "sort field [" + field + "]");
+}
+
 // The library's order within one index (fintan/segment/searcher.cpp), before the index's name and the id.
 int compare_values(const std::vector<query::SortKey>& keys, const std::vector<query::SortValue>& a, const std::vector<query::SortValue>& b) {
   for (std::size_t k = 0; k < keys.size(); ++k) {
@@ -126,7 +151,7 @@ Found merge_results(const std::vector<SearchedIndex>& parts, std::size_t from, s
   const auto& first = parts.front().search;
   for (std::size_t k = 0; k < first.sort_types.size(); ++k) {
     std::string type;
-    for (const auto& part : parts) join_type(type, part.search.sort_types[k], "sort field [" + first.request.sort[k].field + "]");
+    for (const auto& part : parts) join_sort(type, part.search.sort_types[k], first.request.sort[k].field);
   }
   out.shapes = first.shapes;
   for (std::size_t at = 0; at < out.shapes.size(); ++at) {

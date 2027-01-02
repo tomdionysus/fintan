@@ -27,8 +27,8 @@ namespace {
 Mapping with(std::initializer_list<std::string> names) {
   Mapping out;
   for (const auto& name : names)
-    out.fields.push_back(
-        MappedField{.name = name, .type = "keyword", .parent = "", .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false});
+    out.fields.push_back(MappedField{
+        .name = name, .type = "keyword", .parent = "", .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false, .coerce = true});
   return out;
 }
 

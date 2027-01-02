@@ -9,6 +9,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -151,8 +152,9 @@ TEST(ServerMerge, JoinsAFieldsTypesAndRefusesThoseWithNoOrderInCommon) {
     EXPECT_EQ(refused({part("a", body, "long"), part("b", body, "keyword")}), "illegal_argument_exception") << body;
     EXPECT_EQ(refused({part("a", body, "keyword"), part("b", body, ""), part("c", body, "date")}), "illegal_argument_exception") << body;
     EXPECT_EQ(refused({part("a", body, "boolean"), part("b", body, "keyword")}), "illegal_argument_exception") << body;
-    EXPECT_EQ(refused({part("a", body, "long"), part("b", body, "double"), part("c", body, "")}), "<taken>") << body;
   }
+  // An aggregation widens a whole-number type to a floating one.
+  EXPECT_EQ(refused({part("a", terms, "long"), part("b", terms, "double"), part("c", terms, "")}), "<taken>");
   const auto type = [&](const std::string& a, const std::string& b) {
     return merge_results({part("a", terms, a), part("b", terms, b)}, 0, 0).shapes[0].field_type;
   };
@@ -161,6 +163,37 @@ TEST(ServerMerge, JoinsAFieldsTypesAndRefusesThoseWithNoOrderInCommon) {
   EXPECT_EQ(type("double", "long"), "double");
   EXPECT_EQ(type("long", "integer"), "long");
   EXPECT_EQ(type("", ""), "");
+}
+
+// A sort across indexes merges the types Elasticsearch's merge does, and refuses the others in its words.
+TEST(ServerMerge, RefusesASortAcrossIncompatibleNumberTypesAsElasticsearchDoes) {
+  const std::string_view sort = R"({"sort": ["f"]})";
+  const auto reason = [&](const std::string& a, const std::string& b) -> std::string {
+    try {
+      merge_results({part("a", sort, a), part("b", sort, b), part("c", sort, "")}, 0, 10);
+    } catch (const EsError& e) {
+      return e.type() + ": " + e.what();
+    }
+    return "<taken>";
+  };
+  EXPECT_EQ(reason("long", "double"),
+            "illegal_argument_exception: Can't sort on field [f]; the field has incompatible sort types: [LONG] and [DOUBLE] across shards!");
+  EXPECT_EQ(reason("float", "integer"),
+            "illegal_argument_exception: Can't sort on field [f]; the field has incompatible sort types: [FLOAT] and [INT] across shards!");
+  EXPECT_EQ(reason("date", "half_float"),
+            "illegal_argument_exception: Can't sort on field [f]; the field has incompatible sort types: [LONG] and [FLOAT] across shards!");
+  const std::string across =
+      "illegal_argument_exception: Can't do sort across indices, as a field has [unsigned_long] type in one index, and different type in another index!";
+  EXPECT_EQ(reason("unsigned_long", "long"), across);
+  EXPECT_EQ(reason("byte", "unsigned_long"), across);
+  for (const auto& [a, b] : std::vector<std::pair<std::string, std::string>>{{"long", "integer"},
+                                                                             {"byte", "short"},
+                                                                             {"date", "long"},
+                                                                             {"date", "date_nanos"},
+                                                                             {"float", "double"},
+                                                                             {"half_float", "float"},
+                                                                             {"unsigned_long", "unsigned_long"}})
+    EXPECT_EQ(reason(a, b), "<taken>") << a << " " << b;
 }
 
 TEST(ServerMerge, AnIndexWithNoResultsStillGivesEachAggregationEmpty) {

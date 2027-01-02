@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <system_error>
+#include <variant>
 
 #include "fintan/analysis/analyser.h"
 
@@ -126,7 +127,8 @@ void parse_field(const json::value& definition, const std::string& path, const s
   }
   const auto kind = kind_of(type);
   if (!kind) refuse(kMapper, "No handler for type [" + type + "] declared on field [" + path + "]");
-  MappedField field{.name = path, .type = type, .parent = parent, .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false};
+  MappedField field{
+      .name = path, .type = type, .parent = parent, .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false, .coerce = true};
   std::optional<std::string> search_analyzer;
   const json::value* multi = nullptr;
   for (const auto& member : object) {
@@ -137,7 +139,10 @@ void parse_field(const json::value& definition, const std::string& path, const s
     if (key == "store") {
       if (!value.is_bool()) refuse(kMapper, "[store] on field [" + path + "] must be true or false");
       field.store = value.as_bool();
-    } else if (key == "index" || key == "doc_values" || (key == "coerce" && (*kind == Kind::kNumber || *kind == Kind::kInteger))) {
+    } else if (key == "coerce" && (*kind == Kind::kNumber || (*kind == Kind::kInteger && type != "unsigned_long"))) {
+      if (!value.is_bool()) refuse(kMapper, "[coerce] on field [" + path + "] must be true or false");
+      field.coerce = value.as_bool();
+    } else if (key == "index" || key == "doc_values") {
       if (!value.is_bool() || !value.as_bool()) refuse(kMapper, "[" + key + "] on field [" + path + "] is supported only as true");
     } else if (key == "fields") {
       if (!parent.empty()) refuse(kMapper, "multi-field [" + path + "] cannot hold fields of its own");
@@ -196,6 +201,7 @@ json::object leaf_json(const MappedField& field) {
   if (!field.normalizer.empty()) out["normalizer"] = field.normalizer;
   if (field.ignore_above) out["ignore_above"] = *field.ignore_above;
   if (field.store) out["store"] = true;
+  if (!field.coerce) out["coerce"] = false;
   return out;
 }
 
@@ -231,6 +237,114 @@ std::optional<double> parse_number(std::string_view text) {
   if (text.empty() || read.ec != std::errc() || read.ptr != text.data() + text.size() || !std::isfinite(value)) return std::nullopt;
   return value;
 }
+
+// Java's Double.toString, as Elasticsearch names a double in a refusal: 1.5, 300.0, 1.0E30, 1.0E-5.
+std::string java_double(double value) {
+  char buffer[64];
+  const double magnitude = std::fabs(value);
+  if (magnitude == 0 || (magnitude >= 1e-3 && magnitude < 1e7)) {
+    std::string out(buffer, std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed).ptr);
+    if (out.find('.') == std::string::npos) out += ".0";
+    return out;
+  }
+  const std::string text(buffer, std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific).ptr);
+  const auto e = text.find('e');
+  std::string mantissa = text.substr(0, e);
+  if (mantissa.find('.') == std::string::npos) mantissa += ".0";
+  return mantissa + "E" + std::to_string(std::stoi(text.substr(e + 1)));
+}
+
+// A value as Elasticsearch names it in a refusal: a string as written, an integer in decimal, a double as Java writes
+// it.
+std::string named(const json::value& value) {
+  if (value.is_string()) return std::string(value.as_string());
+  if (value.is_int64()) return std::to_string(value.as_int64());
+  if (value.is_uint64()) return std::to_string(value.as_uint64());
+  if (value.is_double()) return java_double(value.as_double());
+  return text_json(value);
+}
+
+constexpr double kTwoTo63 = 9223372036854775808.0;
+constexpr double kTwoTo64 = 18446744073709551616.0;
+
+// A whole-number type's range, least <= value < past, and its name in a refusal.
+struct Span {
+  double least;
+  double past;
+  std::string_view name;
+};
+
+std::optional<Span> span_of(std::string_view type) {
+  if (type == "byte") return Span{-128, 128, "a byte"};
+  if (type == "short") return Span{-32768, 32768, "a short"};
+  if (type == "integer") return Span{-2147483648.0, 2147483648.0, "an integer"};
+  if (type == "long") return Span{-kTwoTo63, kTwoTo63, "a long"};
+  if (type == "unsigned_long") return Span{0, kTwoTo64, "unsigned long"};
+  return std::nullopt;
+}
+
+// A JSON number, or a string holding one, as given: an integer exactly, any other as a double; `value` is it as a
+// double.
+struct Given {
+  std::variant<std::int64_t, std::uint64_t, double> number;
+  bool string = false;
+  double value = 0;
+
+  bool integer() const { return !std::holds_alternative<double>(number); }
+  bool fractional() const { return !integer() && value != std::trunc(value); }
+
+  // Whether its whole part is within the span, exactly for an integer.
+  bool within(const Span& span) const {
+    if (const auto* whole = std::get_if<std::int64_t>(&number)) {
+      if (span.past == kTwoTo63) return true;
+      if (span.past == kTwoTo64) return *whole >= 0;
+      return static_cast<double>(*whole) >= span.least && static_cast<double>(*whole) < span.past;
+    }
+    if (const auto* whole = std::get_if<std::uint64_t>(&number)) {
+      if (span.past == kTwoTo64) return true;
+      if (span.past == kTwoTo63) return *whole <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+      return static_cast<double>(*whole) < span.past;
+    }
+    const double whole = std::trunc(value);
+    return whole >= span.least && whole < span.past;
+  }
+};
+
+std::optional<Given> given_number(const json::value& value) {
+  if (value.is_int64()) return Given{value.as_int64(), false, static_cast<double>(value.as_int64())};
+  if (value.is_uint64()) return Given{value.as_uint64(), false, static_cast<double>(value.as_uint64())};
+  if (value.is_double()) return Given{value.as_double(), false, value.as_double()};
+  if (!value.is_string()) return std::nullopt;
+  const std::string_view text = value.as_string();
+  const auto whole = [&](auto out) -> std::optional<Given> {
+    const auto read = std::from_chars(text.data(), text.data() + text.size(), out);
+    if (text.empty() || read.ec != std::errc() || read.ptr != text.data() + text.size()) return std::nullopt;
+    return Given{out, true, static_cast<double>(out)};
+  };
+  if (auto out = whole(std::int64_t{0})) return out;
+  if (auto out = whole(std::uint64_t{0})) return out;
+  if (const auto number = parse_number(text)) return Given{*number, true, *number};
+  return std::nullopt;
+}
+
+// The Java class Elasticsearch's parser reads a type's value as, in a coerce refusal.
+std::string_view java_class(std::string_view type) {
+  if (type == "short") return "Short";
+  if (type == "long") return "Long";
+  if (type == "double") return "Double";
+  if (type == "float" || type == "half_float") return "Float";
+  return "Integer";
+}
+
+// Java's Instant.toString, as a date_nanos refusal names a date: the milliseconds left out when they are 0.
+std::string instant_text(std::int64_t milliseconds) {
+  auto text = format_date(milliseconds);
+  if (text.ends_with(".000Z")) text.replace(text.size() - 5, 5, "Z");
+  return text;
+}
+
+// The last millisecond date_nanos holds: 2262-04-11T23:47:16.854775807 is a long's nanoseconds.
+constexpr std::int64_t kLastNanosMillis = 9223372036854;
 
 std::int64_t days_from_civil(std::int64_t year, int month, int day) {
   year -= month <= 2;
@@ -347,9 +461,9 @@ class Walker {
       found = _by_name.find(path);
     }
     std::vector<std::pair<std::string, schema::Value>> values;
-    emit(*found->second, value, values);
+    emit(*found->second, value, _writing, values);
     if (const auto multi = _multi.find(path); multi != _multi.end())
-      for (const auto* field : multi->second) emit(*field, value, values);
+      for (const auto* field : multi->second) emit(*field, value, _writing, values);
     for (auto& each : values) _values.push_back(std::move(each));
   }
 
@@ -364,7 +478,8 @@ class Walker {
 
   void add_dynamic(const std::string& path, const json::value& value) {
     const auto field = [&](std::string type) {
-      return MappedField{.name = path, .type = std::move(type), .parent = "", .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false};
+      return MappedField{
+          .name = path, .type = std::move(type), .parent = "", .analyzer = "", .normalizer = "", .ignore_above = std::nullopt, .store = false, .coerce = true};
     };
     if (value.is_string()) {
       const std::string_view text = value.as_string();
@@ -373,7 +488,8 @@ class Walker {
         return;
       }
       add(field("text"));
-      add(MappedField{.name = path + ".keyword", .type = "keyword", .parent = path, .analyzer = "", .normalizer = "", .ignore_above = 256, .store = false});
+      add(MappedField{
+          .name = path + ".keyword", .type = "keyword", .parent = path, .analyzer = "", .normalizer = "", .ignore_above = 256, .store = false, .coerce = true});
     } else if (value.is_bool()) {
       add(field("boolean"));
     } else if (value.is_int64() || value.is_uint64()) {
@@ -391,9 +507,13 @@ class Walker {
     return number_text(value.as_double());
   }
 
-  static void emit(const MappedField& field, const json::value& value, std::vector<std::pair<std::string, schema::Value>>& out) {
+  static void emit(const MappedField& field, const json::value& value, bool writing, std::vector<std::pair<std::string, schema::Value>>& out) {
     const auto unreadable = [&](const std::string& why) -> void {
       refuse(kDocument, "failed to parse field [" + field.name + "] of type [" + field.type + "]: " + why + ", given " + text_json(value));
+    };
+    // Elasticsearch's own reason, under fintand's wrapper.
+    const auto refused = [&](const std::string& reason) -> void {
+      refuse(kDocument, "failed to parse field [" + field.name + "] of type [" + field.type + "]: " + reason);
     };
     switch (kind_or_refuse(field, kDocument)) {
       case Kind::kText:
@@ -432,22 +552,47 @@ class Walker {
         unreadable("only [true] or [false] are allowed");
         return;
       }
-      case Kind::kNumber:
-      case Kind::kInteger: {
-        std::optional<double> number;
-        if (value.is_int64())
-          number = static_cast<double>(value.as_int64());
-        else if (value.is_uint64())
-          number = static_cast<double>(value.as_uint64());
-        else if (value.is_double())
-          number = value.as_double();
-        else if (value.is_string())
-          number = parse_number(value.as_string());
-        if (!number || !std::isfinite(*number)) {
+      case Kind::kNumber: {
+        const auto given = given_number(value);
+        if (!given) {
           unreadable("not a number");
           return;
         }
-        out.emplace_back(field.name, kind_of(field.type) == Kind::kInteger ? std::trunc(*number) : *number);
+        if (writing && !field.coerce && given->string) refused(std::string(java_class(field.type)) + " value passed as String");
+        const double number = at_precision(field.type, given->value);
+        if (!std::isfinite(number)) refused("[" + field.type + "] supports only finite values, but got [" + (number > 0 ? "Infinity" : "-Infinity") + "]");
+        out.emplace_back(field.name, number);
+        return;
+      }
+      case Kind::kInteger: {
+        const auto given = given_number(value);
+        if (!given) {
+          unreadable("not a number");
+          return;
+        }
+        const bool unsigned_type = field.type == "unsigned_long";
+        // The checks run where a document enters (B11): a document taken once is indexed as it was taken, its value
+        // truncated and, past 64 bits, at the nearest end of the 64-bit type.
+        if (writing && unsigned_type) {
+          if (given->fractional()) refused("Value \"" + named(value) + "\" has a decimal part");
+          if (!given->within(*span_of("unsigned_long")))
+            refused("Value [" + named(value) + "] is out of range for unsigned long" + (given->integer() && !given->string ? "." : ""));
+        } else if (writing) {
+          if (!field.coerce && given->string) refused(std::string(java_class(field.type)) + " value passed as String");
+          if (!field.coerce && given->fractional())
+            refused(java_double(given->value) + " cannot be converted to " + std::string(java_class(field.type)) + " without data loss");
+          // A byte, short or integer is read as an int first, as Elasticsearch's parser reads it, and then named as
+          // that int; a long is named as given.
+          const bool as_int = field.type != "long";
+          if (as_int && !given->within(*span_of("integer"))) refused("Value [" + named(value) + "] is out of range for an integer");
+          const auto span = *span_of(field.type);
+          if (!given->within(span)) {
+            const auto shown = as_int ? std::to_string(static_cast<std::int64_t>(std::trunc(given->value))) : named(value);
+            refused("Value [" + shown + "] is out of range for " + std::string(span.name));
+          }
+        }
+        const double least = unsigned_type ? 0 : -kTwoTo63, most = unsigned_type ? kTwoTo64 : kTwoTo63;
+        out.emplace_back(field.name, std::clamp(std::trunc(given->value), least, most));
         return;
       }
       case Kind::kDate: {
@@ -471,6 +616,11 @@ class Walker {
         if (!ms) {
           unreadable("not a date in strict_date_optional_time||epoch_millis");
           return;
+        }
+        if (writing && field.type == "date_nanos") {
+          if (*ms < 0) refused("date[" + instant_text(*ms) + "] is before the epoch in 1970 and cannot be stored in nanosecond resolution");
+          if (*ms > kLastNanosMillis)
+            refused("date[" + instant_text(*ms) + "] is after 2262-04-11T23:47:16.854775807 and cannot be stored in nanosecond resolution");
         }
         out.emplace_back(field.name, schema::Time{*ms});
         return;
@@ -567,6 +717,12 @@ Mapping merge(const Mapping& standing, const Mapping& update) {
     if (found == out.fields.end()) {
       out.fields.push_back(field);
     } else if (*found != field) {
+      auto same = *found;
+      same.coerce = field.coerce;
+      if (same == field) {  // coerce may change, as Elasticsearch's is updateable
+        found->coerce = field.coerce;
+        continue;
+      }
       if (found->type != field.type) refuse(kIllegal, "mapper [" + field.name + "] cannot be changed from type [" + found->type + "] to [" + field.type + "]");
       refuse(kIllegal, "Mapper for [" + field.name + "] conflicts with existing mapper");
     }
@@ -616,7 +772,8 @@ Mapping decode_mapping(std::string_view bytes) {
                         .analyzer = text("analyzer"),
                         .normalizer = text("normalizer"),
                         .ignore_above = std::nullopt,
-                        .store = false};
+                        .store = false,
+                        .coerce = true};
       if (const auto* above = object.if_contains("ignore_above")) {
         if (!above->is_uint64() && !(above->is_int64() && above->as_int64() >= 0)) malformed();
         field.ignore_above = above->to_number<std::uint64_t>();
@@ -624,6 +781,10 @@ Mapping decode_mapping(std::string_view bytes) {
       if (const auto* store = object.if_contains("store")) {
         if (!store->is_bool()) malformed();
         field.store = store->as_bool();
+      }
+      if (const auto* coerce = object.if_contains("coerce")) {
+        if (!coerce->is_bool()) malformed();
+        field.coerce = coerce->as_bool();
       }
       if (field.name.empty() || !kind_of(field.type)) malformed();
       out.fields.push_back(std::move(field));
@@ -726,6 +887,79 @@ std::optional<std::int64_t> parse_date(std::string_view text, bool round_up) {
   if (month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) || hour > 23 || minute > 59 || second > 59) return std::nullopt;
   const std::int64_t seconds = days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - static_cast<std::int64_t>(offset) * 60;
   return seconds * 1000 + millis;
+}
+
+std::string format_date(std::int64_t milliseconds) {
+  auto days = milliseconds / 86400000;
+  auto rest = milliseconds % 86400000;
+  if (rest < 0) {
+    rest += 86400000;
+    --days;
+  }
+  // Howard Hinnant's civil_from_days.
+  days += 719468;
+  const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+  const auto day_of_era = days - era * 146097;
+  const auto year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+  const auto day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+  const auto shifted = (5 * day_of_year + 2) / 153;
+  const auto day = day_of_year - (153 * shifted + 2) / 5 + 1;
+  const auto month = shifted < 10 ? shifted + 3 : shifted - 9;
+  const auto year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+  // The year as strict_date_optional_time prints it: four digits at least, a plus sign past 9999, a minus sign before 0.
+  // A long's milliseconds reach years of nine digits, so out holds every date; it is sized for seven long longs at
+  // their widest all the same.
+  const char* const sign = year > 9999 ? "+" : year < 0 ? "-" : "";
+  char out[160];
+  std::snprintf(out, sizeof out, "%s%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", sign, static_cast<long long>(year < 0 ? -year : year),
+                static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / 3600000), static_cast<long long>(rest / 60000 % 60),
+                static_cast<long long>(rest / 1000 % 60), static_cast<long long>(rest % 1000));
+  return out;
+}
+
+double at_precision(std::string_view type, double value) {
+  if ((type != "float" && type != "half_float") || std::isnan(value)) return value;
+  // A float's nearest, without casting a double past the float's range: from FLT_MAX and half its last step on, the
+  // nearest is infinite (FLT_MAX's last digit is odd, so the tie goes up).
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  const double past_float = kFloatMax + std::ldexp(1.0, 103);
+  const double magnitude = std::fabs(value);
+  double rounded = magnitude >= past_float ? std::numeric_limits<double>::infinity()
+                   : magnitude > kFloatMax ? kFloatMax
+                                           : static_cast<double>(static_cast<float>(magnitude));
+  if (type == "half_float" && std::isfinite(rounded)) {
+    if (rounded >= 65520.0) {
+      rounded = std::numeric_limits<double>::infinity();
+    } else {
+      int exponent = 0;
+      std::frexp(rounded, &exponent);
+      const double step = std::ldexp(1.0, std::max(exponent - 1, -14) - 10);
+      rounded = std::nearbyint(rounded / step) * step;  // ties to even, in the default rounding mode
+    }
+  }
+  return std::copysign(rounded, value);
+}
+
+std::optional<QueryNumber> query_number(const MappedField& field, const json::value& value, bool bound) {
+  const auto given = given_number(value);
+  if (!given) return std::nullopt;
+  QueryNumber out;
+  if (kind_of(field.type) == Kind::kNumber) {
+    const double as_float = at_precision("float", given->value);
+    if (field.type != "double" && !std::isfinite(as_float))
+      refuse(kIllegal, "[" + field.type + "] supports only finite values, but got [" + (as_float > 0 ? "Infinity" : "-Infinity") + "]");
+    out.value = bound && field.type != "double" ? as_float : at_precision(field.type, given->value);
+    return out;
+  }
+  out.value = given->value;
+  out.fraction = given->fractional();
+  const bool unsigned_type = field.type == "unsigned_long";
+  const auto span = *span_of(unsigned_type ? "unsigned_long" : field.type == "long" ? "long" : "integer");
+  if (!given->within(span)) {
+    out.beyond = "Value [" + named(value) + "] is out of range for " + std::string(span.name);
+    out.refused = !unsigned_type;
+  }
+  return out;
 }
 
 }  // namespace fintan::server

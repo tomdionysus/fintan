@@ -186,6 +186,44 @@ TEST(ServerSearch, ReadsTheQueryDslByEachFieldsType) {
   EXPECT_EQ(translated(R"({"term": {"absent": 5}})"), "term(absent,5)");
 }
 
+// A number query under Elasticsearch 8.17.0's rules for the field's type: on a whole-number field a fraction or a value
+// past the type matches nothing in a term, is dropped from terms, and past the long's (or the int's) range is an error
+// in terms and range; a float's value is at the float's precision.
+TEST(ServerSearch, ReadsANumberQueryByItsFieldsType) {
+  const auto typed = parse_mapping(parsed(R"({"properties": {"b": {"type": "byte"}, "l": {"type": "long"}, "u": {"type": "unsigned_long"},
+    "f": {"type": "float"}, "h": {"type": "half_float"}, "d": {"type": "double"}}})"));
+  const auto read = [&](std::string_view text) { return describe(parse_query(parsed(text), typed)); };
+  const auto reason = [&](std::string_view text) -> std::string {
+    try {
+      parse_query(parsed(text), typed);
+    } catch (const EsError& error) {
+      return error.type() + ": " + error.what();
+    }
+    return "none";
+  };
+  const std::string none = "bool(must_not=[bool()])";
+  EXPECT_EQ(read(R"({"term": {"l": 1.5}})"), none);
+  EXPECT_EQ(read(R"({"term": {"l": 1e30}})"), none);
+  EXPECT_EQ(read(R"({"term": {"u": -1}})"), none);
+  EXPECT_EQ(read(R"({"term": {"b": 300}})"), "range(b,[300,300])");  // within an int: matches nothing a byte holds
+  EXPECT_EQ(read(R"({"match": {"l": 2.5}})"), none);
+  EXPECT_EQ(read(R"({"terms": {"l": [1, 1.5, 2]}})"), "bool(filter=[bool(should=[range(l,[1,1]),range(l,[2,2])];msm=1)])");
+  EXPECT_EQ(read(R"({"terms": {"l": [1.5]}})"), none);
+  EXPECT_EQ(read(R"({"terms": {"u": [-1, 3]}})"), "bool(filter=[bool(should=[range(u,[3,3])];msm=1)])");
+  EXPECT_EQ(reason(R"({"terms": {"l": [1e30]}})"), "illegal_argument_exception: Value [1.0E30] is out of range for a long");
+  EXPECT_EQ(reason(R"({"terms": {"b": ["3000000000"]}})"), "illegal_argument_exception: Value [3000000000] is out of range for an integer");
+  EXPECT_EQ(reason(R"({"range": {"l": {"gte": 1e30}}})"), "illegal_argument_exception: Value [1.0E30] is out of range for a long");
+  EXPECT_EQ(reason(R"({"range": {"l": {"lt": "1e30"}}})"), "illegal_argument_exception: Value [1e30] is out of range for a long");
+  EXPECT_EQ(read(R"({"range": {"u": {"gte": -5}}})"), "range(u,[-5,*))");
+  EXPECT_EQ(read(R"({"term": {"f": 0.1}})"), "range(f,[" + number(static_cast<double>(0.1f)) + "," + number(static_cast<double>(0.1f)) + "])");
+  EXPECT_EQ(read(R"({"term": {"h": 0.1}})"), "range(h,[0.0999755859375,0.0999755859375])");
+  EXPECT_EQ(read(R"({"range": {"h": {"gt": 0.1}}})"), "range(h,(" + number(static_cast<double>(0.1f)) + ",*))");
+  EXPECT_EQ(read(R"({"term": {"d": 0.1}})"), "range(d,[0.10000000000000001,0.10000000000000001])");
+  EXPECT_EQ(reason(R"({"term": {"f": 1e39}})"), "illegal_argument_exception: [float] supports only finite values, but got [Infinity]");
+  EXPECT_EQ(read(R"({"query_string": {"query": "l:[1 TO 5]"}})"), "range(l,[1,5])");
+  EXPECT_EQ(reason(R"({"query_string": {"query": "l:[1 TO 1e30]"}})"), "illegal_argument_exception: Value [1e30] is out of range for a long");
+}
+
 // Elasticsearch's wildcard field, and case_insensitive on the term-level queries: a wildcard field's value is one term,
 // as a keyword's, and its queries pass to the library, which matches them by trigrams and the stored values.
 TEST(ServerSearch, ReadsAWildcardFieldAndCaseInsensitiveQueries) {

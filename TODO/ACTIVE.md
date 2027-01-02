@@ -5,9 +5,8 @@
 **2027-01-02, 13:12Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
 done: at replay, a float that is infinite at its precision goes to its type's nearest finite
 end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
-1. LDC's changes 1-7, 9 and 10 go into the format 3 document, with B11's text and table
-   carrying the mend. LDC gets that diff with the two reds and the ES-message corrections
-   before any step-2 code.
+1. LDC's changes 1-7, 9 and 10 are in the format 3 document, with B11's text and table
+   carrying the mend, and sent to LDC with the two reds. Step 2's code waits for LDC's answer.
 2. The README line naming `libdannan-dev=0.14.2`, LLMS.yaml `distribution`, and clearing
    buildd's `/root/fintan-deb-0.1.0`.
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.

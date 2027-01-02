@@ -2,19 +2,30 @@
 
 ## Resume here
 
-**2027-01-02, after step 1 (99a6367, merged to develop at 5696b7d).** Next, in order:
-1. LDC's changes 1-7, 9 and 10 go into the format 3 document. LDC gets that diff with the two
-   reds and the ES-message corrections before any step-2 code.
+**2027-01-02, 13:12Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
+done: at replay, a float that is infinite at its precision goes to its type's nearest finite
+end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
+1. LDC's changes 1-7, 9 and 10 go into the format 3 document, with B11's text and table
+   carrying the mend. LDC gets that diff with the two reds and the ES-message corrections
+   before any step-2 code.
 2. The README line naming `libdannan-dev=0.14.2`, LLMS.yaml `distribution`, and clearing
    buildd's `/root/fintan-deb-0.1.0`.
-3. `_cat/indices` uuid "1" (Argus noted it): make it Elasticsearch's random UUID for each index.
-   Argus is told which release carries the fix.
+3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
+   The code-query tool is told which release carries the fix.
 4. Steps 2-5 together, with numeric_type in the sort, then ceilings 1, 2, 5 and 6, and draft 4g.
+   Owed in step 2 (LDC): B11's own red, as the design words it. A shard is rebuilt whole from
+   a library host's source holding 300 in a byte and 1e39 in a float; it then holds the
+   document and answers for it.
+- **Condition on the next tag (LDC):** develop now rounds floats at the query, while a segment
+  written before step 1 holds them as doubles, so a term of 0.1 on such a field misses until
+  a rebuild. Nothing is tagged from develop until format 3 refuses 0.1.0's files.
+- **Tom's rule:** no committed file names the code-query tool by its own name (except the
+  stemmer data). Check with `git grep -i` before each push.
 
 In one screen:
-- **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
+- **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and the code-query tool
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
-  Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
+  The code-query tool keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
 - **0.1.0's arm64 debs are signed and served** (LDC checked at 13:07Z on 2027-01-02: seven
   debs in the trixie index, each with the staged file's SHA-256). amd64 waits on hosted CI. Now due: LLMS.yaml `distribution`; the README's libfintan-dev line names
   `libdannan-dev=0.14.2`, with the exact pin as its reason in one sentence; then clear
@@ -27,9 +38,6 @@ In one screen:
   Left from step 1: a sort's `numeric_type` is still refused as an unknown option, so a sort across a
   whole-number index and a floating one is refused even when the client asks for a conversion.
   It comes with step 2 (Decisions).
-  Then changes 1-7,
-  9 and 10 into the document, and that diff with the two reds to LDC before step 2's code.
-  Then steps 2-5 together, ceilings 1 (the monotone score form), 2, 5 and 6, draft 4g.
 - **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at
   `/home/tom/tirml/fintan-trial1`; a slice of about 1.2-1.5 GB of NDJSON, not cut yet. Sent:
   2.5-4 GB on disk, data limit 20 GB, memory the limit (7.5 GB; segments decoded whole), its
@@ -39,12 +47,12 @@ In one screen:
   The full 25-30M index waits for format 3.
 - **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
   `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
-- **Argus accepted 0.1.0** (434 documents, the counts of all six acceptance patterns match
-  git grep's, warm greps 77-440 ms). Argus noted one oddity: `_cat/indices` gives the index's uuid as "1".
-  Elasticsearch gives each index a random base64 UUID, so this is to look at next to the README line.
+- **The code-query tool accepted 0.1.0** (434 documents, the counts of all six acceptance patterns match
+  git grep's, warm greps 77-440 ms). The code-query tool noted one oddity: `_cat/indices` gives the index's uuid as "1".
+  Elasticsearch gives each index a random base64 UUID (next step 3).
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
 - **Who waits:** LDC (the amended document and the two reds, before step 2);
-  Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
+  Tir ML (the trial config); the code-query tool (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.
 - **Lessons:**
@@ -304,6 +312,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02 (LDC), step 1 accepted with one mend.** At replay, a value that is infinite at
+  its float precision goes to its type's nearest finite end, as whole numbers past 64 bits
+  do. Dropping it lost the field and its multi-fields at a rebuild, with nothing said. numeric_type
+  waits for step 2, and the sort refusals stand.
+
 - **2027-01-02, step 1's sort: numeric_type waits for step 2.** The sort reader refuses any
   option it does not know, numeric_type included. Step 1 therefore refuses LONG against
   DOUBLE, and unsigned_long against any other type, in Elasticsearch's words. Before, such a
@@ -365,7 +378,7 @@ Owed to siblings (their trees, not edited from here):
 
 - 2027-01-02 (Tom): flatten the format numbers in format 3, after 0.1.0. No one else uses
   Fintan (checked: no tag or package; Anghammarad plans it at its step 12 and links nothing;
-  Epona only plans to; Argus's rig index rebuilds from git), so format 3 replaces formats 1 and
+  Epona only plans to; the code-query tool's rig index rebuilds from git), so format 3 replaces formats 1 and
   2 as the one format, with no reader for old bytes, and its format byte makes 0.1.0 segments
   refused, never misread. This supersedes "old data must keep working" for segment formats.
 - 2027-01-02 (LDC): the ASan step gives Lugh -Wno-error=stringop-overflow, not
@@ -400,8 +413,8 @@ Owed to siblings (their trees, not edited from here):
   2026-12-24. debian/ is in the tag, so the debs are built from the tagged tree.
 
 - 2027-01-01 (Tom): release 0.1.0 now, and format 3 after it. This reverses "wait for format
-  3": format 3 is two to three weeks, Argus needs a release, and the rounding past 2^53 is a
-  listed known difference that Argus never meets. From 0.1.0 on, formats 1 and 2 are released
+  3": format 3 is two to three weeks, the code-query tool needs a release, and the rounding past 2^53 is a
+  listed known difference that the code-query tool never meets. From 0.1.0 on, formats 1 and 2 are released
   formats, so format 3's release must read them and rebuild (A9).
 - 2027-01-01 (LDC): format 3 is accepted in shape, with A1-A10 to be written into the design
   before its layout is coded. Old indexes are rebuilt automatically (A9, LDC's to tell Tom),
@@ -415,7 +428,7 @@ Owed to siblings (their trees, not edited from here):
 - 2027-01-01 (LDC): a parameter that only a measurement uses stays off develop, on a named
   commit that measurements.md gives for reproducing the figures (752a9ab).
 - 2027-01-01 (Tom): no fintand release tag until format 3 is in, so that the first release
-  has no rounding of longs. Argus's 0.2.0 waits for that tag.
+  has no rounding of longs. The code-query tool's 0.2.0 waits for that tag.
 - 2027-01-01 (LDC): exact longs, skip data and per-block checksums are one segment format 3,
   designed together with formats 1 and 2 still read. Three format changes in turn would mean
   three migrations and three readers kept for ever.
@@ -428,7 +441,7 @@ Owed to siblings (their trees, not edited from here):
   source holds them (text fields too, source order), so serving it from the columns would
   answer differently; `fields` waits until it is served from the source as Elasticsearch
   does.
-- 2027-01-01, `took` is measured after the fetch (Argus's finding, LDC's red by an injected
+- 2027-01-01, `took` is measured after the fetch (the code-query tool's finding, LDC's red by an injected
   clock). Reason: Elasticsearch's took holds the query and fetch phases.
 - 2027-01-01, `put_many` runs without the stop that `get_many` has (LDC agreed). Reason:
   each put is its own edit's answer, so one failing fails only its edit; the others must

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -356,18 +357,21 @@ TEST(ServerMapping, RefusesNumbersPastTheirTypeAsElasticsearchDoes) {
 }
 
 // A stored source is indexed as it was taken (B11): no range checks, a whole number truncated and, past 64 bits, at
-// the nearest end of the type.
+// the nearest end of the type, and a float infinite at its precision at the type's nearest finite end, its
+// multi-fields kept beside it.
 TEST(ServerMapping, ReplaysNumbersPastTheirTypeWithoutRefusal) {
   const auto mapping = parse_mapping(parsed(R"({"properties": {"b": {"type": "byte"}, "l": {"type": "long"}, "u": {"type": "unsigned_long"},
-    "ic": {"type": "integer", "coerce": false}, "f": {"type": "float"}}})"));
-  const auto document = read_source(R"({"b": 300, "l": 1e30, "u": -5, "ic": 1.5, "f": 1e39})", mapping);
-  const std::vector<std::pair<std::string, Value>> want{
-      {"b", 300.0},
-      {"l", 9223372036854775808.0},
-      {"u", 0.0},
-      {"ic", 1.0},
+    "ic": {"type": "integer", "coerce": false}, "f": {"type": "float", "fields": {"k": {"type": "keyword"}}}, "h": {"type": "half_float"}}})"));
+  const auto document = read_source(R"({"b": 300, "l": 1e30, "u": -5, "ic": 1.5, "f": 1e39, "h": -65520})", mapping);
+  std::vector<std::string> names;
+  for (const auto& [name, value] : document.values) names.push_back(name);
+  EXPECT_EQ(names, (std::vector<std::string>{"b", "l", "u", "ic", "f", "f.k", "h"}));
+  const std::vector<std::pair<std::string, Value>> numbers{
+      {"b", 300.0}, {"l", 9223372036854775808.0}, {"u", 0.0}, {"ic", 1.0}, {"f", static_cast<double>(std::numeric_limits<float>::max())},
   };
-  EXPECT_EQ(document.values, want);
+  ASSERT_EQ(document.values.size(), 7u);
+  EXPECT_EQ(std::vector(document.values.begin(), document.values.begin() + 5), numbers);
+  EXPECT_EQ(document.values[6], (std::pair<std::string, Value>{"h", -65504.0}));
 }
 
 TEST(ServerMapping, ReadsAStoredSourceLeniently) {

@@ -559,7 +559,10 @@ class Walker {
           return;
         }
         if (writing && !field.coerce && given->string) refused(std::string(java_class(field.type)) + " value passed as String");
-        const double number = at_precision(field.type, given->value);
+        double number = at_precision(field.type, given->value);
+        // A document taken once keeps its value at replay (B11): past the type, at its nearest finite end.
+        if (!writing && !std::isfinite(number))
+          number = std::copysign(field.type == "half_float" ? 65504.0 : static_cast<double>(std::numeric_limits<float>::max()), number);
         if (!std::isfinite(number)) refused("[" + field.type + "] supports only finite values, but got [" + (number > 0 ? "Infinity" : "-Infinity") + "]");
         out.emplace_back(field.name, number);
         return;

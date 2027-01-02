@@ -47,7 +47,7 @@ Its key starts with `/` and names no index's record or tombstone.
 ## The record, "FNTR"
 
 The index's incarnation (which creation of the name it is), as a fixed `u64` straight after
-the format number, a place every later format keeps; then its schema (the schema's own
+the format number; then its schema (the schema's own
 sealed bytes), the next shard number, its shards, and the splits being built. Each shard is a
 number and an inclusive range of a 64-bit hash of the document id, the ranges covering
 every hash once, in order. The hash is fixed, as it decides where every document lives:
@@ -57,9 +57,12 @@ its parent and its two children, the lower half first. The record changes only u
 index's lease, `fintan/{name}`.
 
 A drop leaves `/dropped/{name}` holding the incarnation, and the next create of the name
-takes the one after, so a writer of the earlier index knows the new one is not its own. A drop
-reads the incarnation even from a record of a later format it cannot otherwise read. A 0.1.0
-record holds no such place, so its drop leaves the tombstone as it was.
+takes the one after, so a writer of the earlier index knows the new one is not its own. Every later
+format keeps four things in place: the magic, the format number, the `u64` incarnation
+straight after it, and the closing CRC-32C of all before it. So a drop reads the incarnation
+even from a record of a later format it cannot otherwise read, once its checksum holds. A
+record whose checksum fails, or a 0.1.0 record, which holds no such place, gives none, and
+its drop leaves the tombstone as it was.
 
 ## The manifest, "FNTM"
 

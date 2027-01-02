@@ -18,6 +18,10 @@
      `OldWriter` (pre-0.1.0 bytes read by today's reader) is retired with its data and maker
      (Decisions). step 1's `server/search.cpp` warning (missing `beyond`) is fixed. The whole
      suite with -Werror: 493 pass, 6 disabled, none failing.
+   - The record's incarnation: `Indexes.ADamagedRecordGivesNoIncarnationWhenDropped` (red at
+     abbca5b, mended after it) and the guard `ARecordOfALaterFormatGivesItsIncarnationToThe
+     NextCreation` (a sealed format 4 record of 7 comes back as 8; one break: format 3 only
+     gives 1).
    - Then: exact kLong and kUnsignedLong; the columns (A1, A2); shard codec 4; numeric_type
      in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
    - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
@@ -27,7 +31,14 @@
    - Their own tests, red first where today's code can show it: the status naming the index
      and shard, the `_shards` failure, fintand starting beside the old index and serving
      another, its DELETE, and the format 4 record of incarnation 7 that comes back as 8.
-   - Acceptance: the diff from 10e6a2f and one whole suite (-Werror), to LDC. "No refetch"
+   - **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
+     documents, requests and comparison against format 3's bytes: a schema (re-encoded to the
+     same bytes), a segment and a merged segment with a deletion, plus the new number types, a
+     record, a manifest and a deletes file. A maker makes them once, built against the commit
+     where format 3 is final (after exact longs, the columns and codec 4), not before.
+   - Acceptance: the diff from 10e6a2f and one whole suite (-Werror), to LDC, with the test count at
+     10e6a2f and at the end, and each test removed, renamed or replaced with what now holds
+     its promise. "No refetch"
      is counted in step 3, as the document's list says.
 2. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
    index. The code-query tool is told which release carries the fix.
@@ -327,10 +338,18 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
-- **2027-01-02, `OldWriter` retired.** It proved today's reader opens the writer of efde4e2's
-  schemas and segments (format 1). Under Tom's flattening, format 3 refuses every 0.1.0-era file
-  by name, so that test's promise is now the reverse, and `Format3Refusal` holds it. Its data
-  header and maker go with it.
+- **2027-01-02 (LDC), `OldWriter`'s old bytes retired, its second job kept.** Reading efde4e2's
+  format 1 bytes is no longer a promise: format 3 refuses them by name, and `Format3Refusal`
+  holds that. So those bytes, their maker and that reading of them went in 63dac98, with
+  `kFormatOneSegment` and its hex comparison in segment_segment_test. But the test also checked
+  that bytes frozen on disk answer every kind of query as the same documents written today, and
+  nothing now holds format 3's own bytes still. A change to writer and reader together would
+  pass the suite and break every stored index. So it comes back for format 3 (Resume item 1's
+  frozen bytes), a condition of step 2's acceptance and of any 0.2.0 tag.
+- **2027-01-02 (LDC), the record's incarnation is read only under its checksum.** A damaged
+  format 3 record gave drop whatever eight bytes stood after the format, and a large one wraps
+  the next create to 0. `record_incarnation` now checks the closing CRC-32C first. Every later
+  format keeps the magic, the format, the u64 incarnation after it and the closing CRC-32C.
 - **2027-01-02, B11's rebuild test is a guard.** It was green at first run, because step 1's
   mend already indexes a replayed source as it was accepted. LDC agreed beforehand that in
   that case it is a guard and no failure is staged. One break proves it.

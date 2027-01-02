@@ -2,12 +2,11 @@
 
 ## Resume here
 
-**2027-01-02, 16:40Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-22cc2e2; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
+**2027-01-02, 16:55Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+4282e4a; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
 unsigned_long). Next to LDC: the diff from 31bc6a7, with the columns and the items owed below.
-In the working tree, uncommitted: items a, b, c, d, e (codec) and f below. The suite was 500
-of 500 on neptune before the new tests of b, d and e; those are not built yet. Next: build,
-break each new test once, `tools/ci.sh check`, then commit.
+4282e4a holds items a, b, c, d, e's codec part and f (503 of 503 on neptune, 5 disabled;
+each new test failed under one break). Left of item 0: e's server part, g and h.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**
@@ -35,7 +34,7 @@ Next, in order:
       print how many files it checked (LDC's ruling of 2026-12-11; copy Dagda's tools/ci.sh,
       step check). Red: the step run in a tree without .git fails. Before step 2's acceptance,
       and that run's check shows its count.
-   Done in the tree: a (`query::check_numbers`, red seen: nothing threw), b
+   Done in 4282e4a: a (`query::check_numbers`, red seen: nothing threw), b
    (query_search_test.cpp), c (fields n and u; its red was the shard differential's stats sum,
    -1 against 0 at seed 506, which led to the exact whole sum in Decisions), d
    (`KeepsLongsAndUnsignedLongsExactAtTheEndsOfTheirTypes`), e's codec part, and f. Left of e: a

@@ -6,10 +6,12 @@
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
-- **The arm64 debs at the tag are staged** (COMPLETED) and LDC has the sums and results; Tom
-  signs and uploads, through LDC. Once served: LLMS.yaml `distribution`, and the README's
-  install line names `libdannan-dev=0.14.2` for libfintan-dev. For 0.2.0: the host guide says
-  how to make a cluster key file, and the bind error loses Boost's source location.
+- **The arm64 debs at the tag are staged and accepted by LDC**, who has told Tom they are
+  ready to sign. Once served: LLMS.yaml `distribution`; the README's libfintan-dev line names
+  `libdannan-dev=0.14.2`, with the exact pin as its reason in one sentence; then clear
+  buildd's `/root/fintan-deb-0.1.0` (keep its logs until then). For 0.2.0, in this order: the
+  host guide says how to make a cluster key file, and the bind error loses Boost's source
+  location.
 - **Then format 3, flattened (Tom, Decisions).** The amendment
   (`TODO/2027-01-01-format-3.md`, uncommitted) is rewritten: one format for every file with a
   format byte, 0.1.0's refused by name and left untouched, LDC's two reds, A9 and the gate
@@ -27,7 +29,7 @@
 - **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
   `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** LDC (the design id); Tom (signing and upload, through LDC);
+- **Who waits:** LDC (the design id); Tom (signing and upload, told by LDC);
   Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.

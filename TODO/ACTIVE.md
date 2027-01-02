@@ -418,6 +418,26 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02, norms are Lucene's one-byte code** (LDC, under Tom's "Elasticsearch first";
+  supersedes 2026-12-14's exact counts, whose only reason was agreeing with the reference
+  index). Conditions: (1) the average is sum of term frequencies / documents with a term, as
+  Lucene's sumTotalTermFreq / docCount, not the sum of distinct positions (they differ where
+  n-grams share a position); drop the sum of lengths if nothing else reads it, and rename the
+  manifest's and shard codec's total_length before codec 4 is frozen; a merge copies the byte,
+  never re-encodes. (2) dense norms carry a presence bit per document, then the bytes (spare
+  bits zero and checked), so an empty text value (code 0) stays apart from a missing field;
+  cases per encoding through write, merge and `exists`. (3) the count of values is dropped
+  unless another reader needs it. (4) red first: two lengths sharing a code score the same,
+  and a shared-position average; the code and decode table checked against Lucene's published
+  values (exact range, first inexact length, largest), read from the source 8.17.0 uses;
+  the reference index works out code and average from the definition. Claim ES's scores only
+  to rounding (Lucene scores in float). Keywords: check against the source first (norms,
+  repeats counted once, length 1 against an average), report to LDC before changing, a mend
+  in its own commit, red first. A change in behaviour: changelog and host guide; LDC tells
+  the code-query tool and Anghammarad.
+- **2027-01-02, 2^24 documents binds**: the code's kMaxSegmentDocuments is the limit, A2's
+  2^31 - 1 only the width's ceiling (say so in the spec); flush and merge ask against 2^24.
+
 - **2027-01-02, a whole field's stats sum is exact** (`query::WholeSum`, 128 bits, carried in
   `AggregationCounts::whole_sum` and the shard codec). Summed as doubles part by part, a long
   field's sum near 2^63 depended on the split into segments (-1 against 0 in the shard
@@ -1287,6 +1307,7 @@ Owed to siblings (their trees, not edited from here):
   not a caller's mistake). Format 1 is strict: every section present, in order, tiling
   the bytes, with no unknown kinds; a later format is a new number. Norms are exact term
   counts, not Lucene's one-byte approximation, so a segment scores as the reference index.
+  (Norms part SUPERSEDED 2027-01-02: Lucene's one-byte code, Elasticsearch first; below.)
 - Aggregations (2026-12-14), as Elasticsearch's terms, histogram (min_doc_count 0),
   date histogram (fixed interval only) and stats: over every document the query matches,
   not the window; a document counts once per bucket, stats take every value; a terms

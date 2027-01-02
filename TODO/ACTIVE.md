@@ -2,99 +2,54 @@
 
 ## Resume here
 
-**2027-01-02, 17:40Z.** Step 2 of format 3 is in progress on `feature/format-3`. The columns
-are committed with e's server part, g's fuzzer seed and ci.sh's listed() mend: 511/511 (5
-disabled), each of the 9 new tests failed once under its own break, ci.sh check clean
-(228/215), the name grep clean, LLMS passes. The fuzzing build (-Werror, libFuzzer) built and
-ran 60 s, 363,585 runs, no crash, but only 83 edges: from an empty corpus nothing passes the
-checksum. Follow-up: a seed corpus for libFuzzer runs, or a target that makes the CRC good.
-
-Next, in this order (LDC waits on all of it for step 2):
-1. Tell LDC: the columns commit, with the counts above.
-2. Keywords: checked against Lucene 9.12.0 and ES v8.17.0 and reported to LDC (17:50Z);
-   awaiting its word on order. The source: keyword omits norms (Defaults.FIELD_TYPE
-   setOmitNorms(true); `norms` default false), IndexOptions.DOCS (freq 1; confirm
-   TextParams.keywordIndexOptions' default before coding); with no norms LeafSimScorer uses
-   norm 1, so score = w - w / (1 + cache[1]), cache[1] = 1 / (k1 * ((1 - b) + b / avgdl)),
-   avgdl = sumTotalTermFreq / docCount = distinct values per document holding the field.
-   Fintan today: plain k1, repeats counted. The mend: its own commit, red first; keywords
-   write no norms, presence from the column. Lucene's code: NUM_FREE_VALUES 24 (0-23 exact),
-   then 24 + longToInt4(i - 24) (4 significant bits); 40 and 41 share byte 40; decode by
-   byte4ToInt; text length = getLength - getNumOverlap (Fintan's length already), average
-   = sumTotalTermFreq / docCount (counts overlaps: changes). Score in float upstream.
-3. Norms as Lucene's one-byte code (Decisions, 2027-01-02): the code and its table from
-   Lucene's source, reds first, the average as the sum of frequencies, the presence bit, the
-   value count dropped, the total_length renames; the changelog and the host guide.
-4. Flush and merge ask against the limits and 2^24 before they add (LDC), each with a test at
-   a small width, before steps 2 to 5 reach develop.
-5. Freeze at step 2 only what is final: shard codec 4, the record, the manifest, the schema.
-
+**2027-01-02, 18:05Z.** Step 2 of format 3 is in progress on `feature/format-3`. LDC
+ACCEPTED the columns (f9690dd: 511/511, 5 disabled) with one mend, and approved the keyword
+plan, before the norms. Nothing goes to LDC until the norms are done, unless something
+surprises.
 
 Next, in order:
-0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**
-   a. NaN: a library host's Range with a NaN bound reaches compare_whole, which casts NaN to an
-      integer (undefined). Refuse it at the search's entry as std::invalid_argument, red first.
-   b. A table test of query::compare: each pair of types; 2^53+1 against the double 2^53; 2^63-1
-      and 2^64-1 against the doubles 2^63 and 2^64; -2^63 against its double; a fraction either
-      side of a negative whole number; -1 against an unsigned 0. Each both ways round.
-   c. generator.h gains a kLong and a kUnsignedLong field: several values in some documents,
-      values past 2^53 and at the ends, with queries, sorts, terms and stats on them. The seeds
-      and counts stay as they are, with no sweep.
-   d. segment_merge_test: a merge of segments holding a long and an unsigned long, multi-valued
-      and at their ends (the test at :120 covers times only).
-   e. Tests for a terms query and terms keys past 2^53; merge_terms where one index's keys are
-      doubles; the shard codec's round trip of an int64 and a uint64 in a Bound, a sort value
-      and a bucket key.
-   f. CHANGELOG and the host guide: a kTime field's sort value, cursor value, doc value and
-      terms key are now int64, where they were doubles (std::get<double> throws at run time);
-      Segment::times and values(time) are gone; Bound::value is a Number. LDC tells the
-      code-query tool.
-   g. segment_fuzz.cpp: its seed input gains a kLong and a kUnsignedLong field. It must build
-      and run in the acceptance, with fuzzing on.
-   h. tools/ci.sh's check step (line 111) lists files with `git ls-files` inside $(...), so in a
-      tree with no repository it checks nothing and passes. It must fail on an empty list and
-      print how many files it checked (LDC's ruling of 2026-12-11; copy Dagda's tools/ci.sh,
-      step check). Red: the step run in a tree without .git fails. Before step 2's acceptance,
-      and that run's check shows its count.
-   h, i and j are done: ci.sh check fails without .git, prints its count and covers new
-   files; `segment::gather` refuses a NaN bound (red: only its cases failed); the histogram
-   picks n and u at 2^61 or 2^40, a span past query::kMaxBuckets refused alike. LDC accepted
-   4282e4a, the exact sum, and the codec staying at 4 until frozen bytes hold it.
-   Done in 4282e4a: a (`query::check_numbers`, red seen: nothing threw), b
-   (query_search_test.cpp), c (fields n and u; its red was the shard differential's stats sum,
-   -1 against 0 at seed 506, which led to the exact whole sum in Decisions), d
-   (`KeepsLongsAndUnsignedLongsExactAtTheEndsOfTheirTypes`), e's codec part, and f. Left of e: a
-   terms query and terms keys past 2^53 at the server, and merge_terms with one index's keys
-   doubles (server_merge_test).
-1. The columns (A1, A2): fixed-width i64/u64 columns (section 2), shard codec 3 refused
-   by name (A10), and `numeric_type` in the sort (today refused as an unknown option).
-   Also compile segment_fuzz.cpp (fuzzing is off on neptune) in the -Werror acceptance run.
-2. Change 3's own tests, red first where today's code can show it: the status naming the
-   index and shard, the `_shards` failure, fintand starting beside the old index and serving
-   another, and its DELETE.
-3. **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
-   documents, requests and comparison, against format 3's bytes: a schema re-encoded to the
-   same bytes, a segment, a merged segment with a deletion, the new number types, a record, a
-   manifest and a deletes file. A maker makes them once, at the commit where format 3 is final
-   (after 1).
-4. **Acceptance to LDC:** the diff from 10e6a2f; one whole suite with -Werror; the test counts
-   at 10e6a2f and at the end, with each test removed, renamed or replaced and what now holds
-   its promise. That list includes OldWriter's 2; `kFormatOneSegment` with
-   `FormatOneIsWritten`, `ATermPast255...MakesFormatTwo` and `AFormatItCannotHold`, replaced
-   by `EverySegmentIsFormat3` and `AFormatItDoesNotKnowIsRefusedAsSuch`; and
-   `ADamagedRecordGivesNoIncarnationWhenDropped` with
-   `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation`, replaced by
-   `ARecordItCannotReadIsDroppedAndTheNameCountedOn`. "No refetch" is counted in step 3.
-5. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
-   index. Tell the code-query tool which release carries the fix.
-6. Steps 3-5 of format 3, then ceilings 1, 2, 5 and 6, then draft 4g.
-7. After format 3 (Tir ML, for Cornelius's keyword memory, one index per user): measure the
-   many-small-indexes shape, meaning the per-index store overhead and the cost of opening a
-   cold index at about 1,000 and at 10,000 indexes. Tell Tir ML when Tom rules on design 9.5
-   (`_delete_by_query`).
-- **Condition on the next tag (LDC):** develop now rounds floats at the query, while a segment
-  written before step 1 holds them as doubles, so a term of 0.1 on such a field misses until
-  a rebuild. Nothing is tagged from develop until format 3 refuses 0.1.0's files.
+1. **The mend, red first:** read_column takes a nonzero u64 count of values on a column with no
+   rows (sparse with 0 listed, or dense over 0 documents) and parses the next column from the
+   bytes after. Refuse a count that is not 0 there. The red needs a second column after the
+   empty one: with one field, "fits in what is left" hides it.
+2. **Fuzz seeds:** give libFuzzer segment_sealed's own in-code seeds as its starting corpus
+   (written out from the code, not committed). One short run; report the edges beside the 83
+   and name the target (the 60 s run was fintan_fuzz_segment).
+3. **Keywords, own commit, red first:** freq 1 (index_options "docs", confirmed in
+   TextParams.keywordIndexOptions), no norms (norm 1), avgdl = distinct values per document
+   holding the field (Lucene's reader gives sumTotalTermFreq = sumDocFreq under DOCS; per-term
+   totalTermFreq is -1). score = w - w / (1 + cache[1]), cache[1] = 1 / (k1 * ((1 - b) + b /
+   avgdl)). Reds: a repeated value scores as once; a multi-valued field's average. Guard:
+   single-valued fields keep today's scores. The column's count of values is that sum (under
+   `all`, the document count), so store no manifest figure unless needed. Changelog and host
+   guide.
+4. **Norms** as Lucene's one-byte code (Decisions, 2027-01-02): NUM_FREE_VALUES 24 (0-23
+   exact), then 24 + longToInt4(i - 24); decode by byte4ToInt; 40 and 41 share a code. Table
+   from the published code in the test. Length = positions holding a term (Fintan's today);
+   average = sum of term frequencies / documents with the field. Presence bit, value count
+   dropped, total_length renamed before codec 4 freezes. Changelog and host guide.
+5. Flush and merge ask against the limits and 2^24 before they add, each with a small-width
+   test (until then finish() throws on documents add() took), before develop.
+6. Change 3's tests: the status naming the index and shard, the `_shards` failure, fintand
+   beside the old index, DELETE. Left of 4282e4a's e: a terms query and terms keys past 2^53
+   at the server, merge_terms with one index's keys doubles.
+7. Steps 3 to 5 (lazy open, reading in place with range skipping and its empty-block red),
+   then the segment's frozen bytes (old_writer_test's shape against format 3; a condition of
+   any 0.2.0 tag). At step 2 freeze only codec 4, the record, the manifest and the schema.
+   `numeric_type` in the sort comes with the columns.
+8. **Acceptance to LDC:** the diff from 10e6a2f; one whole suite with -Werror (fuzz built); the
+   test counts at 10e6a2f and at the end, with each test removed, renamed or replaced and what
+   holds its promise (OldWriter's 2; `kFormatOneSegment` with `FormatOneIsWritten`,
+   `ATermPast255...MakesFormatTwo`, `AFormatItCannotHold` -> `EverySegmentIsFormat3`,
+   `AFormatItDoesNotKnowIsRefusedAsSuch`; `ADamagedRecordGivesNoIncarnationWhenDropped`,
+   `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation` ->
+   `ARecordItCannotReadIsDroppedAndTheNameCountedOn`).
+9. `_cat/indices` uuid "1" becomes a random UUID per index; tell the code-query tool the release.
+10. Ceilings 1, 2, 5 and 6, then draft 4g.
+11. After format 3 (Tir ML): the many-small-indexes measurement at about 1,000 and 10,000
+    indexes; tell Tir ML when Tom rules on design 9.5 (`_delete_by_query`).
+- **Condition on the next tag (LDC):** nothing is tagged from develop until format 3 refuses
+  0.1.0's files.
 - **Tom's rule:** no committed file names the code-query tool by its own name (except the
   stemmer data). Check with `git grep -i` before each push.
 
@@ -389,6 +344,14 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02, keywords score as Lucene's DOCS field without norms** (LDC, approved before
+  the norms; Elasticsearch first). Source: KeywordFieldMapper 8.17.0 sets omitNorms and
+  IndexOptions.DOCS, `index_options` defaults to "docs"; LeafSimScorer uses norm 1 without
+  norms; under DOCS the reader gives sumTotalTermFreq = sumDocFreq. So freq 1, length 1, and
+  the average is distinct values per document holding the field. No manifest figure unless a
+  reader needs one (the column's count is that sum). Also: a column with no rows must hold a
+  count of 0 (LDC's mend of f9690dd), and libFuzzer starts from segment_sealed's seeds in
+  step 2, with no committed corpus if they can be written out from code.
 - **2027-01-02, norms are Lucene's one-byte code** (LDC, under Tom's "Elasticsearch first";
   supersedes 2026-12-14's exact counts, whose only reason was agreeing with the reference
   index). Conditions: (1) the average is sum of term frequencies / documents with a term, as

@@ -1473,3 +1473,18 @@ remotes at Tom's word.
   trigrams then check the stored values (the reference checks every document directly);
   `case_insensitive` on those four queries, for text and keyword too; sort and aggregation
   refused. Gate: fintan_tests 472 of 472 on buildd.
+
+## 2027-01-02: format 3 step 2, the columns and LDC's 31bc6a7 items
+
+- 4282e4a (accepted by LDC): `query::check_numbers` refuses NaN bounds; query::compare's table
+  test; generator fields n and u (kLong, kUnsignedLong; the red was the stats sum at seed 506,
+  which led to the exact whole sum); segment merge at the ends of the whole types; the codec's
+  int64 and uint64 round trip; changelog and host guide on int64 time values. ci.sh check fails
+  without .git and prints its count; segment::gather refuses a NaN bound; the histogram picks
+  n and u at 2^61 or 2^40.
+- f9690dd (accepted by LDC, one mend owed): the columns, encodings all, dense and sparse, in
+  blocks of 128 with starts, per-block bounds and a count; segment::Limits; read_column checks
+  every count against the bytes left; bound_before orders -0.0 first. 511/511 (5 disabled),
+  each of the 9 new tests failed once under its own break; ci.sh check 228/215; fuzz build ran
+  60 s, 363,585 runs, no crash, 83 edges.
+- Keywords and norms checked against Lucene 9.12.0 and ES v8.17.0 (reported to LDC).

@@ -105,6 +105,42 @@ query::Request everything() {
   return request;
 }
 
+// The fixture's schema, as make_store_0_1_0.cpp made it.
+fintan::schema::Schema old_schema() {
+  using fintan::schema::Field;
+  using fintan::schema::FieldType;
+  return fintan::schema::Schema({Field{"body", FieldType::kText, true, {}, false}, Field{"tag", FieldType::kKeyword, true, {}, false}});
+}
+
+// Replaces a register the fixture holds with value, naming refs.
+void replace(FakeCluster& cluster, const std::string& key, const std::string& value, const std::vector<std::string>& refs) {
+  std::vector<std::pair<std::string, FakeRegister>> registers;
+  for (const auto& held : old::kRegisters)
+    if (held.key == key)
+      registers.emplace_back(key, FakeRegister{value, refs});
+    else
+      registers.emplace_back(held.key, FakeRegister{held.value, held.refs});
+  cluster.hold(old::kObjects, registers);
+}
+
+// Red 2's ten ticks over the store as the cluster holds it: a search refused naming expected, before and after, no
+// source asked and every object and register as it was.
+void expect_left_as_it_was(FakeCluster& cluster, const std::string& expected) {
+  const auto before = whole(cluster);
+  FakeSource source;
+  old_history(source);
+  FakeNode node(cluster, "n1");
+  Indexes indexes(node, node, node, at_once, source);
+  expect_refused([&] { indexes.search("old", everything()); }, expected);
+  for (int turn = 0; turn < 10; ++turn) {
+    indexes.changed("old");
+    indexes.tick(turn * 10000);
+  }
+  expect_refused([&] { indexes.search("old", everything()); }, expected);
+  EXPECT_TRUE(source.asked.empty()) << "the source was asked, as a rebuild asks it";
+  EXPECT_EQ(whole(cluster), before);
+}
+
 }  // namespace
 
 TEST(Format3Refusal, RefusesASegmentOfFormat1) {
@@ -151,4 +187,39 @@ TEST(Format3Refusal, LeavesTheOldStoreAsItWas) {
   expect_refused([&] { indexes.search("old", everything()); }, "written by Fintan 0.1.0");
   EXPECT_TRUE(source.asked.empty()) << "the source was asked, as a rebuild asks it";
   EXPECT_EQ(whole(cluster), before);
+}
+
+// Guards beside it: a format 3 record over 0.1.0's manifest, which is refused by name, as the manifest of format 1.
+TEST(Format3Refusal, AFormat3RecordOverTheOldManifestLeavesItAsItWas) {
+  FakeCluster cluster;
+  hold_old_store(cluster);
+  replace(cluster, old::kRecordKey, fintan::index::encode_record(fintan::index::make_record(old_schema(), 1)), {});
+  expect_left_as_it_was(cluster, refusal("manifest", 1));
+}
+
+// And a format 3 record and manifest naming 0.1.0's format 1 segment with its deletes, which are refused by name.
+TEST(Format3Refusal, AFormat3ManifestNamingTheOldSegmentLeavesItAsItWas) {
+  FakeCluster cluster;
+  fintan::index::Manifest manifest;
+  manifest.lease = fintan::index::WriterLease{"n0", 1, 0};
+  manifest.generation = 1;
+  manifest.cursor = "7";
+  fintan::index::SegmentEntry entry;
+  entry.objects = {old::kFormat1Segment};
+  entry.deletes = old::kDeletes;
+  entry.documents = old::kDeletesDocuments;
+  entry.deleted = 1;
+  entry.fields.resize(2);
+  entry.bytes = object(old::kFormat1Segment).size();
+  manifest.segments.push_back(entry);
+  std::vector<std::pair<std::string, FakeRegister>> registers;
+  for (const auto& held : old::kRegisters)
+    if (held.key == old::kManifestKey)
+      registers.emplace_back(held.key, FakeRegister{fintan::index::encode(manifest), {old::kFormat1Segment, old::kDeletes}});
+    else if (held.key == old::kRecordKey)
+      registers.emplace_back(held.key, FakeRegister{fintan::index::encode_record(fintan::index::make_record(old_schema(), 1)), {}});
+    else
+      registers.emplace_back(held.key, FakeRegister{held.value, held.refs});
+  cluster.hold(old::kObjects, registers);
+  expect_left_as_it_was(cluster, "of format 1, written by Fintan 0.1.0");
 }

@@ -1488,3 +1488,11 @@ remotes at Tom's word.
   each of the 9 new tests failed once under its own break; ci.sh check 228/215; fuzz build ran
   60 s, 363,585 runs, no crash, 83 edges.
 - Keywords and norms checked against Lucene 9.12.0 and ES v8.17.0 (reported to LDC).
+- The mend of f9690dd: open refuses a nonzero count of values on a column with no rows
+  (`OpenRefusesACountOfValuesOnAColumnWithNoRows`, a second column after the empty one; red
+  seen: nothing threw). 512/512, 5 disabled.
+- The fuzz run from the seeds: fintan_fuzz_segment (one binary running both targets, `segment`
+  and `segment_sealed`, on every input), its starting corpus the six seeds the two targets give
+  in code, written out by a throwaway program linked to segment_fuzz.cpp.o that walks
+  dannan::fuzz::targets() (nothing committed). 60 s: 197,341 runs, no crash, 1,136 edges at the
+  end (1,101 at INITED) against 83 from an empty corpus; 124 new units.

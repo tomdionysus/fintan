@@ -8,13 +8,7 @@ plan, before the norms. Nothing goes to LDC until the norms are done, unless som
 surprises.
 
 Next, in order:
-1. **The mend, red first:** read_column takes a nonzero u64 count of values on a column with no
-   rows (sparse with 0 listed, or dense over 0 documents) and parses the next column from the
-   bytes after. Refuse a count that is not 0 there. The red needs a second column after the
-   empty one: with one field, "fits in what is left" hides it.
-2. **Fuzz seeds:** give libFuzzer segment_sealed's own in-code seeds as its starting corpus
-   (written out from the code, not committed). One short run; report the edges beside the 83
-   and name the target (the 60 s run was fintan_fuzz_segment).
+1. Done (see COMPLETED): the mend, and the fuzz run from segment_sealed's seeds.
 3. **Keywords, own commit, red first:** freq 1 (index_options "docs", confirmed in
    TextParams.keywordIndexOptions), no norms (norm 1), avgdl = distinct values per document
    holding the field (Lucene's reader gives sumTotalTermFreq = sumDocFreq under DOCS; per-term

@@ -6,47 +6,18 @@
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
-- **The arm64 debs at the tag are staged and accepted by LDC**, who has told Tom they are
-  ready to sign. Once served: LLMS.yaml `distribution`; the README's libfintan-dev line names
+- **0.1.0's arm64 debs are signed and served** (LDC checked at 13:07Z on 2027-01-02: seven
+  debs in the trixie index, each with the staged file's SHA-256). amd64 waits on hosted CI. Now due: LLMS.yaml `distribution`; the README's libfintan-dev line names
   `libdannan-dev=0.14.2`, with the exact pin as its reason in one sentence; then clear
   buildd's `/root/fintan-deb-0.1.0` (keep its logs until then). For 0.2.0, in this order: the
   host guide says how to make a cluster key file, and the bind error loses Boost's source
   location.
-- **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** In hand: step 1,
-  the whole-number and time types (`kLong`, `kUnsignedLong`, the range checks at the API,
-  B11 with change 8's nearest end past 64 bits, B12, the `date_nanos` refusals), on
-  `feature/format-3`; section 1's rows now carry 8.17.0's own messages (fcb3b20). No code
-  yet. The plan for the code, worked out against the source:
-  - `MappedField` gains `bool coerce = true` (every initialiser names it): parse_field takes
-    `coerce` as a bool on number types but not `unsigned_long` (unknown parameter there);
-    leaf_json writes `coerce: false`; decode_mapping reads it; merge lets coerce change.
-  - Move `format_date` from search.h/.cpp to mapping.h/.cpp, beside `parse_date` (search.h
-    includes mapping.h). The date_nanos refusal names Java's Instant (no ".000").
-  - `Walker::emit` takes `_writing`. Numbers are read exactly (int64, uint64, a string as int64,
-    uint64 or double). Writing: the range checks (byte: int's range first, "for an
-    integer", then "Value [<int>] is out of range for a byte"; short, integer, long, their
-    own; unsigned_long "... for unsigned long." with the period for a JSON integer only, and
-    `Value "1.5" has a decimal part` always), coerce false ("Integer/Short/Long/Float/Double
-    value passed as String", "1.5 cannot be converted to Integer without data loss"), the
-    date_nanos range. Replay: no checks, truncated, clamped to the 64-bit type's ends.
-    Floating: `at_precision` (float: via float, guarded past FLT_MAX; half_float: float first,
-    then nearest half, >= 65520 infinite); not finite gives "[float] supports only finite
-    values, but got [Infinity]" (replay drops it, as the walker drops any refused value).
-    Refusals read "failed to parse field [f] of type [t]: " and then Elasticsearch's reason.
-  - Queries (search.cpp): a public `query_number(field, value, bound)` in mapping.h. term and
-    match: a fraction or out of range matches nothing. terms: fractions dropped, out of range
-    400 (unsigned_long: dropped). range and query_string ranges: out of range 400
-    (unsigned_long clamps); fractions need no code on whole data. float and half_float: a term
-    at the type's precision, a range bound at a float's (as HalfFloatPoint's nextUp/nextDown
-    make exact bounds); not finite as a float, 400. Value rendering: a string as written, an
-    integer in decimal, a JSON double as Java's Double.toString (1.0E30).
-  - Sort (merge.cpp join_type, line 46): long against double refused, "Can't sort on field
-    [X]; the field has incompatible sort types: [LONG] and [DOUBLE] across shards!", unless
-    numeric_type; unsigned_long against any other, "Can't do sort across indices, as a field
-    has [unsigned_long] type in one index, and different type in another index!". Check
-    whether the sort request carries numeric_type yet; aggregations keep today's widening.
-  - Reds first in fintan/test/server_mapping_test.cpp and server_search_test.cpp; then the
-    B11 replay red (read_source keeps 300 in a byte, 1e30 in a long as the int64 end).
+- **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** Step 1 (the
+  whole-number and time types at the API, B11's replay, the query and sort rules, all in
+  Elasticsearch 8.17.0's words) is done on `feature/format-3`, and its record is in COMPLETED.
+  Left from step 1: a sort's `numeric_type` is still refused as an unknown option, so a sort across a
+  whole-number index and a floating one is refused even when the client asks for a conversion.
+  It comes with step 2 (Decisions).
   Then changes 1-7,
   9 and 10 into the document, and that diff with the two reds to LDC before step 2's code.
   Then steps 2-5 together, ceilings 1 (the monotone score form), 2, 5 and 6, draft 4g.
@@ -59,8 +30,11 @@
   The full 25-30M index waits for format 3.
 - **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
   `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
+- **Argus accepted 0.1.0** (434 documents, the counts of all six acceptance patterns match
+  git grep's, warm greps 77-440 ms). Argus noted one oddity: `_cat/indices` gives the index's uuid as "1".
+  Elasticsearch gives each index a random base64 UUID, so this is to look at next to the README line.
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** LDC (the amended document and the two reds, before step 2); Tom (signing and upload, told by LDC);
+- **Who waits:** LDC (the amended document and the two reds, before step 2);
   Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.
@@ -320,6 +294,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **2027-01-02, step 1's sort: numeric_type waits for step 2.** The sort reader refuses any
+  option it does not know, numeric_type included. Step 1 therefore refuses LONG against
+  DOUBLE, and unsigned_long against any other type, in Elasticsearch's words. Before, such a
+  sort was quietly widened to floating, which no Elasticsearch server does. numeric_type
+  (long, double, date, date_nanos) changes what each index sorts by, so it is added with step
+  2's exact kLong. Aggregations keep their widening, as Elasticsearch merges them.
 
 - 2027-01-02 (the 8.17.0 source, read for step 1): where the design's step-1 rows differed from
   Elasticsearch, Elasticsearch wins (Tom: Elasticsearch first). The top-level type is

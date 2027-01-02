@@ -56,6 +56,7 @@ struct MappedField {
   std::string normalizer;                     // a keyword field's; empty for none
   std::optional<std::uint64_t> ignore_above;  // a keyword field's: longer values, in code points, are not indexed
   bool store = false;
+  bool coerce = true;  // a number field's, but not unsigned_long's: false refuses a fraction or a string at the API
 
   bool operator==(const MappedField&) const = default;
 };
@@ -121,5 +122,29 @@ schema::Document read_source(std::string_view source, const Mapping& mapping);
 // an inclusive upper bound or an exclusive lower one, a missing month or day is still 1 but a missing hour, minute,
 // second or fraction is 23, 59, 59 or 999.
 std::optional<std::int64_t> parse_date(std::string_view text, bool round_up = false);
+
+// Milliseconds since the Unix epoch as Elasticsearch writes a date: yyyy-MM-ddTHH:mm:ss.SSSZ, in UTC, the year with a
+// plus sign past 9999 and a minus sign before 0000 (strict_date_optional_time), over a long's whole range.
+std::string format_date(std::int64_t milliseconds);
+
+// A floating field's value at its type's precision, widened back: a float's nearest, a half_float's nearest half from
+// the float's (as Elasticsearch rounds it, through a float), a double as it is. Infinite where the type cannot hold it:
+// 1e39 in a float, 65520 in a half_float.
+double at_precision(std::string_view type, double value);
+
+// A query's number on a number field, read as Elasticsearch reads it. On a whole-number field, `fraction` when it has a
+// decimal part, and `beyond` the reason when it is out of the range Elasticsearch reads it in (a long's for long, an
+// int's for integer, short and byte, whose queries read an int first, 0 to 2^64 - 1 for unsigned_long): "Value [1e30]
+// is out of range for a long"; `refused` when a terms or range query refuses that (unsigned_long's drop or clamp it).
+// On a floating field, the value at the type's precision for a term, at a float's for a range `bound` (which
+// HalfFloatPoint's exact bounds amount to); throws EsError (illegal_argument_exception) when it is not finite so. None
+// when the value is not a number.
+struct QueryNumber {
+  double value = 0;
+  bool fraction = false;
+  std::optional<std::string> beyond;
+  bool refused = false;
+};
+std::optional<QueryNumber> query_number(const MappedField& field, const dannan::json::value& value, bool bound);
 
 }  // namespace fintan::server

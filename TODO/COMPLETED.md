@@ -2,6 +2,29 @@
 
 The record, newest first.
 
+## 2027-01-02: format 3 step 1, the number and time types in Elasticsearch 8.17.0's words
+
+- At the API, a byte, short, integer, long or unsigned_long value outside its type's range is
+  refused. So is a fraction or a string under `coerce: false`, a float or half_float that is
+  infinite at its precision, and a date_nanos before 1970 or after 2262-04-11T23:47:16.854775807.
+  Each refusal is `document_parsing_exception`, with Elasticsearch's own reason after fintand's
+  "failed to parse field [f] of type [t]: ".
+- `coerce` is parsed (not on unsigned_long), written back, read back, and may change in a merge.
+- Replay (B11) checks nothing. It truncates, and clamps to the 64-bit type's ends.
+- float and half_float values are kept at their own precision.
+- Queries:
+  - term and match: a fraction, or a value past the type, matches nothing.
+  - terms: fractions are dropped, and a value past the long's range (the int's, on the
+    smaller types) is a 400. unsigned_long drops such a value.
+  - range and query_string ranges: an out-of-range bound is a 400.
+- A sort across indexes refuses LONG against DOUBLE, and unsigned_long against any other type.
+  Aggregations still widen.
+- Tests:
+  - Four new tests, each red on its own break, run once.
+  - The whole suite on buildc: 488 of 488 (6 disabled).
+  - On the way, a range on a field one index lacks dereferenced a null field, caught by
+    `Several.AggregatesAsOneIndexHoldingEveryDocument`.
+
 ## 2027-01-02: the 0.1.0 arm64 packages staged for signing
 
 - Built at the tag in a fresh trixie container on buildd: 519 of 519 tests in the build (6

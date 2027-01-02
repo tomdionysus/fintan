@@ -179,12 +179,6 @@ std::string term_text(const json::value& value, std::string_view field) {
   throw parsing("[" + std::string(field) + "]: a string, number or boolean value, not [" + text_of(value) + "]");
 }
 
-double number_value(const json::value& value, std::string_view field) {
-  const auto out = number_of(value);
-  if (!out) throw unsupported("failed to read [" + text_of(value) + "] as a number for the field [" + std::string(field) + "]");
-  return *out;
-}
-
 // A date's milliseconds since the Unix epoch, from strict_date_optional_time or epoch_millis, in that order as
 // Elasticsearch's default format reads a string. Rounded up, a partial date stands for its last millisecond, as
 // parse_date rounds it.
@@ -209,13 +203,39 @@ std::string boolean_text(const json::value& value, std::string_view field) {
   throw unsupported("Can't parse boolean value [" + term_text(value, field) + "] of the field [" + std::string(field) + "], expected [true] or [false]");
 }
 
+// A number field's value as a query holds it, under Elasticsearch's rules for the field's type: see query_number.
+QueryNumber query_value(const Mapping& mapping, const std::string& field, const json::value& value, bool bound) {
+  const auto* mapped = field_in(mapping, field);
+  // A field the index lacks matches nothing whatever the value: it is read as a plain number.
+  std::optional<QueryNumber> out;
+  if (mapped != nullptr)
+    out = query_number(*mapped, value, bound);
+  else if (const auto number = number_of(value))
+    out = QueryNumber{.value = *number};
+  if (!out) throw unsupported("failed to read [" + text_of(value) + "] as a number for the field [" + field + "]");
+  return *out;
+}
+
+// A range's bound on a number field: past a whole-number type's range it is an error, as in Elasticsearch, but for
+// unsigned_long's, which holds every value on its side.
+double range_number(const Mapping& mapping, const std::string& field, const json::value& value) {
+  const auto out = query_value(mapping, field, value, true);
+  if (out.beyond && out.refused) throw unsupported(*out.beyond);
+  return out.value;
+}
+
+query::Query nothing();
+
 query::Query equal(const std::string& field, double value) { return query::Query{query::Range{field, query::Bound{value, true}, query::Bound{value, true}}}; }
 
 // The query asking a field for one value, not analysed: a term, or on a number or date field an equality range.
 query::Query value_query(const Mapping& mapping, const std::string& field, const json::value& value) {
   switch (kind_of(mapping, field)) {
-    case Kind::kNumber:
-      return equal(field, number_value(value, field));
+    case Kind::kNumber: {
+      // A fraction or a value past a whole-number type matches nothing, as Elasticsearch's term does.
+      const auto number = query_value(mapping, field, value, false);
+      return number.fraction || number.beyond ? nothing() : equal(field, number.value);
+    }
     case Kind::kDate:
       return query::Query{query::Range{field, query::Bound{date_value(value, field), true}, query::Bound{date_value(value, field, true), true}}};
     case Kind::kBoolean:
@@ -649,7 +669,18 @@ class QueryReader {
     if (values == nullptr) throw parsing("[terms] query requires a field");
     if (!values->is_array()) throw unsupported("a [terms] lookup is not supported by fintand yet: give the values as an array");
     query::Bool any{.must = {}, .filter = {}, .should = {}, .must_not = {}, .minimum_should_match = 1};
-    for (const auto& value : values->as_array()) any.should.push_back(value_query(_mapping, field, value));
+    const bool number = kind_of(_mapping, field) == Kind::kNumber;
+    for (const auto& value : values->as_array()) {
+      if (!number) {
+        any.should.push_back(value_query(_mapping, field, value));
+        continue;
+      }
+      // Elasticsearch drops a fraction from the list, and refuses a value past the long's range (the int's, on
+      // integer, short and byte); unsigned_long drops it.
+      const auto given = query_value(_mapping, field, value, false);
+      if (given.beyond && given.refused) throw unsupported(*given.beyond);
+      if (!given.fraction && !given.beyond) any.should.push_back(equal(field, given.value));
+    }
     if (any.should.empty()) return nothing();
     return query::Query{query::Bool{.must = {}, .filter = {query::Query{std::move(any)}}, .should = {}, .must_not = {}, .minimum_should_match = {}}};
   }
@@ -719,7 +750,7 @@ class QueryReader {
       throw unsupported("a [range] query on the " + field_in(_mapping, field)->type + " field [" + field + "] is not supported by fintand yet");
     // A date bound rounds up where it is an inclusive upper bound or an exclusive lower one.
     const auto bound = [&](const json::value& value, bool inclusive, bool upper) {
-      return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : number_value(value, field), inclusive};
+      return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : range_number(_mapping, field, value), inclusive};
     };
     query::Range out{.field = field, .lower = {}, .upper = {}};
     for (const auto& [name, value] : options) {
@@ -1186,7 +1217,7 @@ class QueryReader {
         const auto bound = [&](const std::optional<std::string>& text, bool inclusive, bool upper) -> std::optional<query::Bound> {
           if (!text) return std::nullopt;
           const auto value = json_string(*text);
-          return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : number_value(value, field), inclusive};
+          return query::Bound{kind == Kind::kDate ? date_value(value, field, inclusive == upper) : range_number(_mapping, field, value), inclusive};
         };
         return query::Query{query::Range{field, bound(piece.lower, piece.lower_inclusive, false), bound(piece.upper, piece.upper_inclusive, true)}};
       }
@@ -2062,34 +2093,6 @@ std::pair<std::string, json::object> aggregation_json(const AggregationShape& sh
 }
 
 }  // namespace
-
-std::string format_date(std::int64_t milliseconds) {
-  auto days = milliseconds / 86400000;
-  auto rest = milliseconds % 86400000;
-  if (rest < 0) {
-    rest += 86400000;
-    --days;
-  }
-  // Howard Hinnant's civil_from_days.
-  days += 719468;
-  const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
-  const auto day_of_era = days - era * 146097;
-  const auto year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
-  const auto day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-  const auto shifted = (5 * day_of_year + 2) / 153;
-  const auto day = day_of_year - (153 * shifted + 2) / 5 + 1;
-  const auto month = shifted < 10 ? shifted + 3 : shifted - 9;
-  const auto year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
-  // The year as strict_date_optional_time prints it: four digits at least, a plus sign past 9999, a minus sign before 0.
-  // A long's milliseconds reach years of nine digits, so out holds every date; it is sized for seven long longs at
-  // their widest all the same.
-  const char* const sign = year > 9999 ? "+" : year < 0 ? "-" : "";
-  char out[160];
-  std::snprintf(out, sizeof out, "%s%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", sign, static_cast<long long>(year < 0 ? -year : year),
-                static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / 3600000), static_cast<long long>(rest / 60000 % 60),
-                static_cast<long long>(rest / 1000 % 60), static_cast<long long>(rest % 1000));
-  return out;
-}
 
 std::string format_date_value(double milliseconds) {
   constexpr double kPast = 9223372036854775808.0;  // 2^63, the first double past a long

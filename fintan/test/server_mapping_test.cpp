@@ -83,8 +83,8 @@ TEST(ServerMapping, ParsesAMappingInItsOrder) {
   const auto mapping = parse_mapping(parsed(kBody));
   EXPECT_EQ(mapping.dynamic, Dynamic::kStrict);
   EXPECT_EQ(names_of(mapping), (std::vector<std::string>{"title", "title.keyword", "tag", "count", "at", "flag", "user.name"}));
-  EXPECT_EQ(mapping.fields[1], (MappedField{"title.keyword", "keyword", "title", "", "", 256, false}));
-  EXPECT_EQ(mapping.fields[2], (MappedField{"tag", "keyword", "", "", "lowercase", 5, true}));
+  EXPECT_EQ(mapping.fields[1], (MappedField{"title.keyword", "keyword", "title", "", "", 256, false, true}));
+  EXPECT_EQ(mapping.fields[2], (MappedField{"tag", "keyword", "", "", "lowercase", 5, true, true}));
 
   const auto fields = fields_of(mapping);
   ASSERT_EQ(fields.size(), 7u);
@@ -230,7 +230,7 @@ TEST(ServerMapping, DynamicMappingAddsFields) {
   for (const auto& field : decoded.added) added.push_back(field.name + ":" + field.type);
   EXPECT_EQ(added, (std::vector<std::string>{"s:text", "s.keyword:keyword", "n:long", "f:float", "b:boolean", "d:date", "o.x:text", "o.x.keyword:keyword",
                                              "arr:long", "s2:text", "s2.keyword:keyword"}));
-  EXPECT_EQ(decoded.added[1], (MappedField{"s.keyword", "keyword", "s", "", "", 256, false}));
+  EXPECT_EQ(decoded.added[1], (MappedField{"s.keyword", "keyword", "s", "", "", 256, false, true}));
   const std::vector<std::pair<std::string, Value>> want{
       {"s", std::string("hello")},
       {"s.keyword", std::string("hello")},
@@ -286,6 +286,88 @@ TEST(ServerMapping, RefusesValuesItsFieldsCannotRead) {
   const auto long_tag = decode_source(parsed(R"({"title": ")" + std::string(300, 'a') + R"("})"), mapping);
   ASSERT_EQ(long_tag.document.values.size(), 1u);
   EXPECT_EQ(long_tag.document.values[0].first, "title");
+}
+
+// Elasticsearch 8.17.0's refusals of a value its field's type cannot hold, under fintand's wrapper.
+TEST(ServerMapping, RefusesNumbersPastTheirTypeAsElasticsearchDoes) {
+  const auto mapping = parse_mapping(parsed(R"({"properties": {
+    "b": {"type": "byte"}, "s": {"type": "short"}, "i": {"type": "integer"}, "l": {"type": "long"},
+    "u": {"type": "unsigned_long"}, "f": {"type": "float"}, "h": {"type": "half_float"}, "d": {"type": "double"},
+    "ic": {"type": "integer", "coerce": false}, "lc": {"type": "long", "coerce": false}, "n": {"type": "date_nanos"}}})"));
+  const auto reason = [&](std::string_view source) -> std::string {
+    try {
+      decode_source(parsed(source), mapping);
+    } catch (const EsError& error) {
+      return error.type() + ": " + error.what();
+    }
+    return "none";
+  };
+  const auto refused = [](std::string_view field, std::string_view type, std::string_view why) {
+    return "document_parsing_exception: failed to parse field [" + std::string(field) + "] of type [" + std::string(type) + "]: " + std::string(why);
+  };
+  EXPECT_EQ(reason(R"({"b": 300})"), refused("b", "byte", "Value [300] is out of range for a byte"));
+  EXPECT_EQ(reason(R"({"b": 300.7})"), refused("b", "byte", "Value [300] is out of range for a byte"));
+  EXPECT_EQ(reason(R"({"b": "1e30"})"), refused("b", "byte", "Value [1e30] is out of range for an integer"));
+  EXPECT_EQ(reason(R"({"s": 40000})"), refused("s", "short", "Value [40000] is out of range for a short"));
+  EXPECT_EQ(reason(R"({"i": 2147483648})"), refused("i", "integer", "Value [2147483648] is out of range for an integer"));
+  EXPECT_EQ(reason(R"({"l": 9223372036854775808})"), refused("l", "long", "Value [9223372036854775808] is out of range for a long"));
+  EXPECT_EQ(reason(R"({"u": -1})"), refused("u", "unsigned_long", "Value [-1] is out of range for unsigned long."));
+  EXPECT_EQ(reason(R"({"u": "-1"})"), refused("u", "unsigned_long", "Value [-1] is out of range for unsigned long"));
+  EXPECT_EQ(reason(R"({"u": 1.5})"), refused("u", "unsigned_long", "Value \"1.5\" has a decimal part"));
+  EXPECT_EQ(reason(R"({"ic": 1.5})"), refused("ic", "integer", "1.5 cannot be converted to Integer without data loss"));
+  EXPECT_EQ(reason(R"({"lc": "2"})"), refused("lc", "long", "Long value passed as String"));
+  EXPECT_EQ(reason(R"({"f": 1e39})"), refused("f", "float", "[float] supports only finite values, but got [Infinity]"));
+  EXPECT_EQ(reason(R"({"h": 65520})"), refused("h", "half_float", "[half_float] supports only finite values, but got [Infinity]"));
+  EXPECT_EQ(reason(R"({"n": "1969-12-31T23:59:59Z"})"),
+            refused("n", "date_nanos", "date[1969-12-31T23:59:59Z] is before the epoch in 1970 and cannot be stored in nanosecond resolution"));
+  EXPECT_EQ(reason(R"({"n": "2262-04-12T00:00:00Z"})"),
+            refused("n", "date_nanos", "date[2262-04-12T00:00:00Z] is after 2262-04-11T23:47:16.854775807 and cannot be stored in nanosecond resolution"));
+
+  // What each type keeps of what it takes.
+  const auto taken = decode_source(parsed(R"({"b": -128, "i": "7", "l": 9223372036854775807, "u": 18446744073709551615, "f": 0.1, "h": 0.1, "d": 0.1,
+                                              "ic": 3, "n": "2262-04-11T23:47:16.854Z"})"),
+                                   mapping);
+  const std::vector<std::pair<std::string, Value>> kept{
+      {"b", -128.0},
+      {"i", 7.0},
+      {"l", 9223372036854775807.0},
+      {"u", 18446744073709551615.0},
+      {"f", static_cast<double>(0.1f)},
+      {"h", 0.0999755859375},  // the nearest half_float
+      {"d", 0.1},
+      {"ic", 3.0},
+      {"n", Time{9223372036854}},
+  };
+  EXPECT_EQ(taken.document.values, kept);
+
+  // coerce is written back, read back, and may change under a merge.
+  const auto round = decode_mapping(encode_mapping(mapping));
+  EXPECT_EQ(round, mapping);
+  const auto written = json::value(to_json(mapping));
+  const auto* properties = written.as_object().if_contains("properties");
+  ASSERT_NE(properties, nullptr);
+  const auto* ic = properties->as_object().if_contains("ic");
+  ASSERT_NE(ic, nullptr);
+  EXPECT_EQ(*ic, parsed(R"({"type": "integer", "coerce": false})"));
+  const auto loosened = merge(mapping, parse_mapping(parsed(R"({"properties": {"ic": {"type": "integer"}}})")));
+  EXPECT_EQ(refusal([&] { decode_source(parsed(R"({"ic": 1.5})"), loosened); }), "none");
+  EXPECT_EQ(refusal([&] { parse_mapping(parsed(R"({"properties": {"u": {"type": "unsigned_long", "coerce": false}}})")); }), "mapper_parsing_exception");
+  EXPECT_EQ(refusal([&] { parse_mapping(parsed(R"({"properties": {"i": {"type": "integer", "coerce": "no"}}})")); }), "mapper_parsing_exception");
+}
+
+// A stored source is indexed as it was taken (B11): no range checks, a whole number truncated and, past 64 bits, at
+// the nearest end of the type.
+TEST(ServerMapping, ReplaysNumbersPastTheirTypeWithoutRefusal) {
+  const auto mapping = parse_mapping(parsed(R"({"properties": {"b": {"type": "byte"}, "l": {"type": "long"}, "u": {"type": "unsigned_long"},
+    "ic": {"type": "integer", "coerce": false}, "f": {"type": "float"}}})"));
+  const auto document = read_source(R"({"b": 300, "l": 1e30, "u": -5, "ic": 1.5, "f": 1e39})", mapping);
+  const std::vector<std::pair<std::string, Value>> want{
+      {"b", 300.0},
+      {"l", 9223372036854775808.0},
+      {"u", 0.0},
+      {"ic", 1.0},
+  };
+  EXPECT_EQ(document.values, want);
 }
 
 TEST(ServerMapping, ReadsAStoredSourceLeniently) {

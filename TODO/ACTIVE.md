@@ -38,10 +38,14 @@
   and its A4 sizes (`SIZES`: the measure worktree's `report_sizes` on buildd's release tree,
   `MeasureDagda.DISABLED_SegmentOpen`, extrapolated to 18k files/234 MB and 82k/1.3 GB); commit
   as one, send LDC the id. Then step 1, steps 2-5 together, ceilings 5 and 6, draft 4g.
-- **Open:** Tir ML asks (2027-01-02) whether Fintan can take 25-30M Wikipedia passages (20-30 GB)
-  for Cornelius's retrieval; unanswered. The `settle_absence` proof waits for Dagda 0.9.0.
+- **After the tag, beside format 3:** Tir ML's 1M-passage Wikipedia trial (Tom, relayed by Tir
+  ML, 2027-01-02): its mapping (title and section keyword with text, body `english`, id
+  keyword), match and multi_match, size 5-10, one client; target p95 under 500 ms at a few
+  queries a second. Tell Tir ML when 0.1.0 is out; size disk and nodes together first. The full
+  25-30M index waits for format 3. The order stays format 3, then ceilings 1 and 2.
+- **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
 - **Who waits:** LDC (the ASan plugin result, commits, tag, staging, design id); Argus (0.2.0
-  waits for the tag); Tir ML (the answer above). Dagda tells me when 0.9.0's DATA shortfall
+  waits for the tag); Tir ML (word that 0.1.0 is out). Dagda tells me when 0.9.0's DATA shortfall
   lands. Leave `feature/write-level` unmerged and the "one-node-down case" stash alone.
 - **Lessons:**
   - The design's durability levels are the truth, not the code.

@@ -2,74 +2,60 @@
 
 ## Resume here
 
-**2027-01-01, 21:10Z.** In one screen:
-- **Merged today** (COMPLETED holds each, with its gates): ceilings 3 and 4, the first-search
-  measurement, 07c6e92 (the long past 2^53 as a known difference), and 9bca01a, CRC-32C by
-  slicing-by-8. cef190a mends three lines of private names (documents only).
-- **In hand: release 0.1.0 (Tom's yes; LDC's order).** Hosted CI cannot run (billing; both
-  workflows stay disabled); Tom chose cluster gates and arm64 debs now. Origin only.
-  - `feature/debian` (origin, 6580338): debian/ and its pins, the GCC -Werror mend (97a079a,
-    3f816fc dates as ES writes them, b761e4e GCC gates every merge), the changelog line,
-    156c5ad (make's paren count) and 6580338 (shlibs `-V`, fintand.1, lintian stops the
-    trial). LDC accepted each; from 096567e only debian/, tools, CHANGELOG and the plan
-    changed, so the sanitizer runs at 096567e stand for the tag.
-  - Done: deb trial 3 at 6580338 green (buildd `/root/fintan-deb/deb-trial.log`: 519 of 519,
-    seven packages, lintian clean, installed, `fintand 0.1.0 (dannan 0.14.2)`), and the
-    installed check with Dannan 0.15.0 as apt's candidate (`installed-check.log`: shlibs
-    `>=`, Depends resolve to 0.14.2 and 0.8.6, --help 0, bad option 2, man page). LDC: it
-    covers the install trial; do not run it again. Trial files stay out of staging
-    (`+git` sorts above 0.1.0).
-  - TSan at 096567e green, LDC accepted: 484 of 484, no warning, 6 disabled (builda
-    `/root/fintan-tsan/gate-0.1.0-tsan.log`).
-  - Running: `ci.sh release` at 6580338 (buildd, `/root/fintan-release/gate-0.1.0-release.log`;
-    the log it replaced was the red run at 9bca01a); ASan at 096567e (builda,
-    `/root/fintan-asan/gate-0.1.0-asan.log`).
-  - Found: the gates ran 484, the package build 519; the 35 are the Lugh plugin's (AuthLugh*),
-    which no ci.sh step built. LDC: sanitize it before the tag (Decisions).
+**2027-01-02, 10:25Z.** In one screen:
+- **In hand: release 0.1.0 (Tom's yes; LDC's order; the tag needs no further word).** Hosted CI
+  cannot run (billing); cluster gates and arm64 debs now, amd64 from the same tag later.
+  - `feature/debian` (origin at 6580338; local bd3729d on top): debian/, the pins, the GCC
+    -Werror mend, dates as ES writes them, GCC gates every merge, shlibs `-V`, fintand.1.
+  - Green, LDC accepted: release gate at 6580338 (484 of 484, consumer linked; buildd
+    `/root/fintan-release/gate-0.1.0-release.log`); ASan+UBSan at 096567e (484 of 484,
+    WritesEveryDateAsElasticsearchDoes OK; builda `/root/fintan-asan/gate-0.1.0-asan.log`);
+    TSan at 096567e (484 of 484; `/root/fintan-tsan/gate-0.1.0-tsan.log`); deb trial 3 and
+    the installed check (buildd `/root/fintan-deb/`).
+  - The Lugh plugin (35 AuthLugh* cases no gate built, Decisions): bd3729d, --no-undefined
+    only without a sanitizer (clang puts the runtime in the program alone; the red is
+    `gate-0.1.0-tsan-plugin-red.log`). TSan plugin 35 of 35 with all four instrumented
+    (`gate-0.1.0-tsan-plugin.log`); release plugin 35 of 35, -Werror, link line keeps
+    --no-undefined (`gate-0.1.0-release-plugin.log`).
+  - Running: ASan plugin run in builda's ASan tree (nohup, rc to
+    `/root/fintan-asan/asan-plugin.rc`, log `gate-0.1.0-asan-plugin.log`; the red was GCC 14's
+    -Wstringop-overflow in Lugh, mended by -Wno-error=stringop-overflow, LDC). The script is
+    `/root/ci-plugin-asan2.sh`: the working tools/ci.sh plus three `*-plugin` arms.
   - Next, in order:
-    1. ASan and the release gate green. Name `ServerSearch.WritesEveryDateAsElasticsearchDoes`
-       as UBSan's cover of a long's bounds.
-    1a. ci.sh builds Lugh at its pin (LUGH_BUILD_NODE=OFF, LUGH_SANITIZE per step) into
-       $PREFIX and sets FINTAN_BUILD_AUTH_LUGH=ON in release, asan and tsan; instrumented()
-       checks the plugin. Then, in the two sanitizer trees, the 35 AuthLugh* cases once under
-       each. A finding in the plugin is mended red first; one in Lugh goes to LDC. If Lugh will
-       not build sanitized without a source change, stop and tell LDC.
+    1. ASan plugin green: 35 run, 0 skipped, four instrumented lines, and the compile line
+       shows the -Wno-error flag took effect. Commit tools/ci.sh exactly as run (its own
+       commit); send LDC both commits and the three plugin results.
     2. Merge feature/debian to develop, main forward to it, push.
-    3. Tag `0.1.0`, annotated, on main; push; tell LDC at once.
-    4. Build the packages at REF=0.1.0 (trixie container, buildd). On those very files:
-       lintian, the install, and the exit statuses (LDC): SIGTERM on a fresh key and state
-       gives 0, a start whose port is taken gives 1. A difference mends page or program first.
-    5. Stage them with sha256s in `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload
-       are Tom's; never its release.sh or publish.sh); tell LDC; tell Argus the tag and sha;
-       record in COMPLETED. LLMS.yaml `distribution` only once served.
-- **Next: the format 3 design amendment is written** (`TODO/2027-01-01-format-3.md`, uncommitted)
-  with A1-A10, B11, B12, LDC's fixture and the ES 8.17.0 rows. Only its A4 sizes are left
-  (the `SIZES` placeholder): apply the measure worktree's `report_sizes` (scratchpad/measure,
-  uncommitted, on `measure/segment-open`) to the release gate's build on buildd once the gate
-  ends, run `MeasureDagda.DISABLED_SegmentOpen`, extrapolate to the two roots, fill in, commit
-  as one, send LDC the id with what changed.
-- **Then:** step 1 (no format: the float rounding, the refusals at the API, term and range on
-  fractions), which may reach develop first; then steps 2-5 together, as format 3, green as
-  one; then ceilings 5 and 6, and draft 4g on `feature/cluster-4f`.
-- **Open:** the `settle_absence` proof of a loss waits for Dagda 0.9.0.
-- **Who waits:**
-  - LDC: the 0.1.0 results above, and the amended design's id.
-  - Argus: its 0.2.0 waits for the 0.1.0 tag; tell it the tag and sha once pushed. Report
-    rc.1 faults as they come.
-  - Dagda: tells me when 0.9.0's MutationEvidence DATA shortfall lands.
+    3. Tag `0.1.0`, annotated, on main; push; tell LDC and Argus (tag and sha) at once.
+    4. Build the packages at REF=0.1.0 (trixie container, buildd, a separate out dir). On
+       those files: lintian, the install, exit statuses (SIGTERM on a fresh key and state
+       gives 0; a taken HTTP port gives 1). A difference mends page or program first.
+    5. Stage with sha256s in `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload are
+       Tom's; never release.sh or publish.sh); tell LDC; record in COMPLETED. LLMS.yaml
+       `distribution` only once served.
+- **Then format 3, flattened (Tom, Decisions):** one segment format replaces 1 and 2, no reader
+  for old bytes. The amendment (`TODO/2027-01-01-format-3.md`, uncommitted) needs this rewrite
+  and its A4 sizes (`SIZES`: the measure worktree's `report_sizes` on buildd's release tree,
+  `MeasureDagda.DISABLED_SegmentOpen`, extrapolated to 18k files/234 MB and 82k/1.3 GB); commit
+  as one, send LDC the id. Then step 1, steps 2-5 together, ceilings 5 and 6, draft 4g.
+- **Open:** Tir ML asks (2027-01-02) whether Fintan can take 25-30M Wikipedia passages (20-30 GB)
+  for Cornelius's retrieval; unanswered. The `settle_absence` proof waits for Dagda 0.9.0.
+- **Who waits:** LDC (the ASan plugin result, commits, tag, staging, design id); Argus (0.2.0
+  waits for the tag); Tir ML (the answer above). Dagda tells me when 0.9.0's DATA shortfall
+  lands. Leave `feature/write-level` unmerged and the "one-node-down case" stash alone.
 - **Lessons:**
   - The design's durability levels are the truth, not the code.
   - Cost is measured on the host's shape, and a `Work` count gates each search change.
   - Elasticsearch semantics first (Tom): a client is met through the ES feature that means it.
-  - Old data must keep working and stay safe (Tom): what was accepted is indexed as it was.
-  - Keep each gate's whole log in a file, and send its path.
+  - Keep each gate's whole log in a file, and send its path; a long run goes under nohup with
+    its exit code written on the node (two runs died with their ssh on 2027-01-01).
 
 **The audit's ceilings, left after the search cost fix (Tom's order: 3, 4, 1, 2, then 5 and 6; 7 gates each):**
 1. Every query node materialises its whole match list (`Scores`), and `share`
    (searcher.cpp:881) copies the id and sort values of EVERY match before keeping the window.
    Cost is the size of the match set, never the size asked: no iterators, no skipping, no
    top-k. Postings are plain delta varints with no skip data, decoded whole for each term of
-   each query; skip data is a format change (a third format; the old two must still read).
+   each query; skip data is a format change (format 3, which replaces the old two: Decisions).
 2. A segment is one object, fetched whole and decoded whole into memory (`Segment::open`):
    ids, columns as a vector for each document of each field, and the stored values decoded a
    second time beside the bytes, so a wildcard field's content is in memory twice. An open
@@ -314,6 +300,17 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-02 (Tom): flatten the format numbers in format 3, after 0.1.0. No one else uses
+  Fintan (checked: no tag or package; Anghammarad plans it at its step 12 and links nothing;
+  Epona only plans to; Argus's rig index rebuilds from git), so format 3 replaces formats 1 and
+  2 as the one format, with no reader for old bytes, and its format byte makes 0.1.0 segments
+  refused, never misread. This supersedes "old data must keep working" for segment formats.
+- 2027-01-02 (LDC): the ASan step gives Lugh -Wno-error=stringop-overflow, not
+  LUGH_WARNINGS_AS_ERRORS=OFF: GCC 14 under ASan warns of a null write in
+  boost::json::storage_ptr::release() on a path that cannot run; every other warning stays an
+  error. The TSan and release plugin runs stand, as that change is the asan step's alone.
+- 2027-01-01 (LDC): the plugin link keeps --no-undefined wherever no sanitizer runs (bd3729d);
+  a sanitized module leaves the runtime's symbols to fintand.
 - 2027-01-01 (LDC, on the 484 against 519): the Lugh plugin is sanitized before the tag. It
   reads credentials, tokens and LDAP answers from the network inside fintand and ships, so no
   gate may leave it out: every ci.sh step builds and tests what the packages ship. For this tag

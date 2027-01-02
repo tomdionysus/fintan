@@ -2,58 +2,42 @@
 
 ## Resume here
 
-**2027-01-02, 10:25Z.** In one screen:
-- **In hand: release 0.1.0 (Tom's yes; LDC's order; the tag needs no further word).** Hosted CI
-  cannot run (billing); cluster gates and arm64 debs now, amd64 from the same tag later.
-  - `feature/debian` (origin at 6580338; local bd3729d on top): debian/, the pins, the GCC
-    -Werror mend, dates as ES writes them, GCC gates every merge, shlibs `-V`, fintand.1.
-  - Green, LDC accepted: release gate at 6580338 (484 of 484, consumer linked; buildd
-    `/root/fintan-release/gate-0.1.0-release.log`); ASan+UBSan at 096567e (484 of 484,
-    WritesEveryDateAsElasticsearchDoes OK; builda `/root/fintan-asan/gate-0.1.0-asan.log`);
-    TSan at 096567e (484 of 484; `/root/fintan-tsan/gate-0.1.0-tsan.log`); deb trial 3 and
-    the installed check (buildd `/root/fintan-deb/`).
-  - The Lugh plugin (35 AuthLugh* cases no gate built, Decisions): bd3729d, --no-undefined
-    only without a sanitizer (clang puts the runtime in the program alone; the red is
-    `gate-0.1.0-tsan-plugin-red.log`). TSan plugin 35 of 35 with all four instrumented
-    (`gate-0.1.0-tsan-plugin.log`); release plugin 35 of 35, -Werror, link line keeps
-    --no-undefined (`gate-0.1.0-release-plugin.log`).
-  - ASan plugin run (2027-01-02 11:20Z, `gate-0.1.0-asan-plugin-lsan-red.log` on builda): 35
-    of 35, no ASan or UBSan report, four instrumented lines; -Wno-error=stringop-overflow took
-    effect (ahead of -Werror in Lugh's FLAGS). Red on LeakSanitizer alone: 8 bytes per plugin
-    load, exit 134. Traced: Dannan's never-freed function-static `steady_time_source()`
-    (time_source.h:82), taken by Lugh 0.8.1's HttpsClient for its StreamConnector, loses its
-    root when dlclose unmaps the module; with dlclose a no-op the leak is gone.
-  - LDC ruled (a): under ASan alone, `auth_lugh_test.cpp`'s fixture opens the plugin itself
-    with RTLD_NODELETE before PluginLibrary opens it; production is unchanged. Rerun: 35 of 35, rc 0,
-    no sanitizer report (`gate-0.1.0-asan-plugin.log`; the real-dlclose red kept as
-    `gate-0.1.0-asan-plugin-lsan-red.log`). Lugh's HttpsClient taking a clock goes to Lugh through LDC.
-  - **Later, when the plugin is on a Lugh built on Dannan 0.15 or later:** remove
-    `keep_plugin_mapped()` from `auth_lugh_test.cpp` (Dannan 0.15 has no static clock).
-  - Next, in order:
-    1. The ruled mend and the ASan plugin rerun green. Commit tools/ci.sh exactly as run (its
-       own commit); send LDC both commits and the three plugin results.
-    2. Merge feature/debian to develop, main forward to it, push.
-    3. Tag `0.1.0`, annotated, on main; push; tell LDC and Argus (tag and sha) at once.
-    4. Build the packages at REF=0.1.0 (trixie container, buildd, a separate out dir). On
-       those files: lintian, the install, exit statuses (SIGTERM on a fresh key and state
-       gives 0; a taken HTTP port gives 1). A difference mends page or program first.
-    5. Stage with sha256s in `tomcully-apt/incoming/fintan/0.1.0/` (signing and upload are
-       Tom's; never release.sh or publish.sh); tell LDC; record in COMPLETED. LLMS.yaml
-       `distribution` only once served.
-- **Then format 3, flattened (Tom, Decisions):** one segment format replaces 1 and 2, no reader
-  for old bytes. The amendment (`TODO/2027-01-01-format-3.md`, uncommitted) needs this rewrite
-  and its A4 sizes (`SIZES`: the measure worktree's `report_sizes` on buildd's release tree,
-  `MeasureDagda.DISABLED_SegmentOpen`, extrapolated to 18k files/234 MB and 82k/1.3 GB); commit
-  as one, send LDC the id. Then step 1, steps 2-5 together, ceilings 5 and 6, draft 4g.
-- **After the tag, beside format 3:** Tir ML's 1M-passage Wikipedia trial (Tom, relayed by Tir
-  ML, 2027-01-02): its mapping (title and section keyword with text, body `english`, id
-  keyword), match and multi_match, size 5-10, one client; target p95 under 500 ms at a few
-  queries a second. Tell Tir ML when 0.1.0 is out; size disk and nodes together first. The full
-  25-30M index waits for format 3. The order stays format 3, then ceilings 1 and 2.
+**2027-01-02, 11:55Z.** In one screen:
+- **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
+  told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
+- **In hand: the arm64 debs at REF=0.1.0**, building in a trixie container on buildd
+  (`/root/fintan-deb-0.1.0/`, nohup, rc to `deb.rc`, log `deb-0.1.0.log`; claim until
+  13:41Z). Then, on those files:
+  1. lintian (in the script), the install, `check-installed.sh` (copied there), and the exit
+     statuses: SIGTERM on a fresh key and state gives 0, a taken HTTP port gives 1. The
+     single-node config: cluster.key, cluster.state, cluster.listen,
+     cluster.custody.passphrase_env, storage.copies 1, storage.data.path and limit,
+     http.listen, auth.local_token true. A difference mends page or program first.
+  2. Stage the .debs, .buildinfo and .changes with sha256s in
+     `tomcully-apt/incoming/fintan/0.1.0/`, no +git files (they sort above 0.1.0). Signing
+     and upload are Tom's; never release.sh or publish.sh. Send LDC the path, the names and
+     sums, and the results. LLMS.yaml `distribution` only once served.
+- **Then format 3, flattened (Tom, Decisions).** The amendment
+  (`TODO/2027-01-01-format-3.md`, uncommitted) is rewritten: one format for every file with a
+  format byte, 0.1.0's refused by name and left untouched, LDC's two reds, A9 and the gate
+  withdrawn. Still to fill in: the A4 SIZES (the measure worktree's `report_sizes` on
+  buildd's release tree, `MeasureDagda.DISABLED_SegmentOpen`, extrapolated to 18k files at
+  234 MB and 82k at 1.3 GB). Commit as one, send LDC the id (A1-A10, B11, B12). Then step 1,
+  steps 2-5 together, ceilings 1, 2, 5 and 6, draft 4g.
+- **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at
+  `/home/tom/tirml/fintan-trial1`; a slice of about 1.2-1.5 GB of NDJSON, not cut yet. Sent:
+  2.5-4 GB on disk, data limit 20 GB, memory the limit (7.5 GB; segments decoded whole), its
+  own claim, several shards. Next: when the exact counts come, send the fintand config and
+  the index settings (its mapping: title and section keyword with text, body `english`, id
+  keyword) before anything is written. Target: p95 under 500 ms at a few queries a second.
+  The full 25-30M index waits for format 3.
+- **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
+  `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** LDC (the ASan plugin result, commits, tag, staging, design id); Argus (0.2.0
-  waits for the tag); Tir ML (word that 0.1.0 is out). Dagda tells me when 0.9.0's DATA shortfall
-  lands. Leave `feature/write-level` unmerged and the "one-node-down case" stash alone.
+- **Who waits:** LDC (staging, then the design id); Tom (signing and upload, through LDC);
+  Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
+  0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
+  case" stash alone.
 - **Lessons:**
   - The design's durability levels are the truth, not the code.
   - Cost is measured on the host's shape, and a `Work` count gates each search change.
@@ -310,6 +294,19 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2027-01-02 (LDC, ruling (a)): the ASan plugin red, a LeakSanitizer report of Dannan 0.14's
+  never-freed function-static clock orphaned when dlclose unmaps the plugin, is met in
+  fintan/test alone: under ASan the fixture opens the plugin itself with RTLD_NODELETE, and
+  PluginLibrary closes as in production. Not a suppression, which could only match too
+  broadly. It goes once the plugin is on a Lugh built on Dannan 0.15. Any other leak is a
+  finding.
+- 2027-01-02 (Tom, relayed by Tir ML): the order stays format 3, then ceilings 1 and 2; a 1M
+  Wikipedia trial after 0.1.0; the full index waits for format 3, so it is built once.
+- 2027-01-02 (the flattening, in the design): the one format number is 3 for every file with
+  a format byte, segment, record, manifest, deleted documents and schema, so an error names
+  one format and one release. A9's automatic rebuild and A10's gate are withdrawn, as nothing
+  old is read.
 
 - 2027-01-02 (Tom): flatten the format numbers in format 3, after 0.1.0. No one else uses
   Fintan (checked: no tag or package; Anghammarad plans it at its step 12 and links nothing;

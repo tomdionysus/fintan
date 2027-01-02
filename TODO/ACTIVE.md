@@ -2,12 +2,31 @@
 
 ## Resume here
 
-**2027-01-02, 16:00Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-31bc6a7; develop at a179036). LDC has accepted everything through ec8167d. Since then, not yet
-accepted: exact long and unsigned_long (31bc6a7: 499 of 499 on neptune Release, 5 disabled),
-reported to LDC at 16:00Z.
+**2027-01-02, 16:10Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+6490c84; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
+unsigned_long). Next to LDC: the diff from 31bc6a7, with the columns and the items owed below.
 
 Next, in order:
+0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**
+   a. NaN: a library host's Range with a NaN bound reaches compare_whole, which casts NaN to an
+      integer (undefined). Refuse it at the search's entry as std::invalid_argument, red first.
+   b. A table test of query::compare: each pair of types; 2^53+1 against the double 2^53; 2^63-1
+      and 2^64-1 against the doubles 2^63 and 2^64; -2^63 against its double; a fraction either
+      side of a negative whole number; -1 against an unsigned 0. Each both ways round.
+   c. generator.h gains a kLong and a kUnsignedLong field: several values in some documents,
+      values past 2^53 and at the ends, with queries, sorts, terms and stats on them. The seeds
+      and counts stay as they are, with no sweep.
+   d. segment_merge_test: a merge of segments holding a long and an unsigned long, multi-valued
+      and at their ends (the test at :120 covers times only).
+   e. Tests for a terms query and terms keys past 2^53; merge_terms where one index's keys are
+      doubles; the shard codec's round trip of an int64 and a uint64 in a Bound, a sort value
+      and a bucket key.
+   f. CHANGELOG and the host guide: a kTime field's sort value, cursor value, doc value and
+      terms key are now int64, where they were doubles (std::get<double> throws at run time);
+      Segment::times and values(time) are gone; Bound::value is a Number. LDC tells the
+      code-query tool.
+   g. segment_fuzz.cpp: its seed input gains a kLong and a kUnsignedLong field. It must build
+      and run in the acceptance, with fuzzing on.
 1. The columns (A1, A2): fixed-width i64/u64 columns (section 2), shard codec 3 refused
    by name (A10), and `numeric_type` in the sort (today refused as an unknown option).
    Also compile segment_fuzz.cpp (fuzzing is off on neptune) in the -Werror acceptance run.

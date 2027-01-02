@@ -59,6 +59,10 @@ library alone. [`docs/host-guide.md`](docs/host-guide.md) is the host's guide: w
 ports, the document source, ticking, acknowledging, searching and status.
 [`docs/formats.md`](docs/formats.md) maps what Fintan keeps in the store.
 
+**0.1.0's indexes are not read by the next minor release.** It replaces the stored formats
+with one new format, refuses an index of 0.1.0 with an error naming its format, and leaves
+the old files untouched. Keep every index rebuildable from its source.
+
 ### The Lugh plugin
 
 With `lugh-dev` 0.8.0 as well, `-DFINTAN_BUILD_AUTH_LUGH=ON` builds `fintand_auth_lugh.so`,

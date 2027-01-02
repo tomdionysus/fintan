@@ -98,15 +98,6 @@ std::string encode_record(const IndexRecord& record) {
   return out.take();
 }
 
-std::optional<std::uint64_t> record_incarnation(std::string_view bytes) {
-  if (bytes.size() < kMagic.size() + 2 + 8 + kChecksum || bytes.substr(0, kMagic.size()) != kMagic) return std::nullopt;
-  const auto body = bytes.substr(0, bytes.size() - kChecksum);
-  if (ByteReader(bytes.substr(body.size())).u32() != segment::crc32c(body)) return std::nullopt;
-  ByteReader in(bytes.substr(kMagic.size(), 2 + 8));
-  if (in.u16() < segment::kFileFormat) return std::nullopt;
-  return in.u64();
-}
-
 IndexRecord decode_record(std::string_view bytes) {
   check(bytes.size() >= kMagic.size() + 2 + kChecksum, "too short");
   const auto body = bytes.substr(0, bytes.size() - kChecksum);

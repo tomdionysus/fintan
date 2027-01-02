@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-02, 14:00Z.** Step 1 and its mend are on develop. Step 2 is in progress on
+**2027-01-02, 15:10Z.** Step 1 and its mend are on develop. Step 2 is in progress on
 `feature/format-3`. Next, in order:
 1. Step 2. LDC accepted the reds, 10e6a2f (the 0.1.0 fixture `fintan/test/data/store_0_1_0.h`
    with its maker, `FakeCluster::hold`, and `format3_refusal_test.cpp`: six refusals by kind
@@ -13,15 +13,20 @@
    - **Stage A, committed:** `segment::kFileFormat` = 3 and
      `check_format(kind, format, old)` (encoding.h/.cpp) give section 6's refusal for 0.1.0's
      formats and "<kind>: format N is not known" for others. Every file writes 3. The record
-     holds a fixed u64 incarnation after the format, read by `record_incarnation()` for drop.
-     All seven Format3Refusal cases pass, and so do the 112 of the touched suites.
+     holds a fixed u64 incarnation after the format (no longer read apart: see the name's
+     count below). All seven Format3Refusal cases pass, and so do the 112 of the touched suites.
      `OldWriter` (pre-0.1.0 bytes read by today's reader) is retired with its data and maker
-     (Decisions). step 1's `server/search.cpp` warning (missing `beyond`) is fixed. The whole
+     (Decisions). Step 1's `server/search.cpp` warning (missing `beyond`) is fixed. The whole
      suite with -Werror: 493 pass, 6 disabled, none failing.
-   - The record's incarnation: `Indexes.ADamagedRecordGivesNoIncarnationWhenDropped` (red at
-     abbca5b, mended after it) and the guard `ARecordOfALaterFormatGivesItsIncarnationToThe
-     NextCreation` (a sealed format 4 record of 7 comes back as 8; one break: format 3 only
-     gives 1).
+   - The name's count (c683d55 the red, the mend after): `/incarnation/{name}` holds the last
+     incarnation given, written by create in the record's commit and left by drop, which no
+     longer reads the record. `record_incarnation` is gone (Decisions).
+     `IndexesWriting.AWriterOfAnIndexMadeAgainPastADamagedRecordCommitsNothingBack` and
+     `Indexes.ARecordItCannotReadIsDroppedAndTheNameCountedOn` hold it. The touched suites pass
+     (90); the whole suite was not run after it (the claim lapsed), so it runs at acceptance.
+   - LDC's two guards beside red 2 are in (b3b7833), each proved by one break. Under guard B's
+     break (check_format taking format 1) the search answered; no source was asked even
+     then, so that break does not show its "no source asked" half.
    - Then: exact kLong and kUnsignedLong; the columns (A1, A2); shard codec 4; numeric_type
      in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
    - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
@@ -346,10 +351,15 @@ Owed to siblings (their trees, not edited from here):
   nothing now holds format 3's own bytes still. A change to writer and reader together would
   pass the suite and break every stored index. So it comes back for format 3 (Resume item 1's
   frozen bytes), a condition of step 2's acceptance and of any 0.2.0 tag.
-- **2027-01-02 (LDC), the record's incarnation is read only under its checksum.** A damaged
-  format 3 record gave drop whatever eight bytes stood after the format, and a large one wraps
-  the next create to 0. `record_incarnation` now checks the closing CRC-32C first. Every later
-  format keeps the magic, the format, the u64 incarnation after it and the closing CRC-32C.
+- **2027-01-02, the name's count stands beside the record.** (LDC asked for the choice; I took
+  it.) First `record_incarnation` was made to check the CRC (15de025). But create removed the
+  tombstone, so while an index stood only its record held its number. A damaged record
+  dropped made the next index 1 again, and a writer still open at 1 wrote into it (red
+  c683d55). Now `/incarnation/{name}` is written by create in the record's commit and kept
+  through drop. Drop does not read the record, so later formats promise nothing about where
+  the incarnation sits. The key was renamed from `/dropped/` because a name never dropped now
+  has one. 0.1.0's `/dropped/` is not read: a 0.1.0 writer refuses a format 3 record, so it
+  cannot take a new index for its own.
 - **2027-01-02, B11's rebuild test is a guard.** It was green at first run, because step 1's
   mend already indexes a replayed source as it was accepted. LDC agreed beforehand that in
   that case it is a guard and no failure is staged. One break proves it.

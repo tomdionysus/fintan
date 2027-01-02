@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,9 +24,7 @@
 // The bytes: "FNTR", u16 format 3 (segment::kFileFormat), u64 the incarnation, the schema's own sealed bytes
 // (fintan/schema/codec.h), varint the next shard number, varint the count of shards, then per shard varint its number and u64 the first and last hashes of its
 // range, little endian; varint the count of splits, then per split varint the parent's number and each child's number, first and last hashes, the lower half
-// first; the whole sealed with a CRC-32C. Every later format keeps four things where they are: the magic, the format,
-// the u64 incarnation straight after it and the closing CRC-32C of all before it, so a release reads the incarnation of a
-// record written by a later one.
+// first; the whole sealed with a CRC-32C.
 //
 // A split is building: its children are written beside their parent, which serves until the record switches to them.
 // Readers and the host's acknowledgement pass the children over until then.
@@ -86,10 +83,5 @@ std::string encode_record(const IndexRecord& record);
 // incarnation of 0; or a split whose parent is not a shard, or split twice, or whose children are not its range's
 // halves, low then high, each of at least one hash, or are numbered as any other shard or at next_shard or past it.
 IndexRecord decode_record(std::string_view bytes);
-
-// The incarnation of a record of format 3 or any later one, which all hold it as a u64 straight after the format, read
-// without the rest once the closing CRC-32C holds, so a drop keeps the count for a record it cannot read. None for Fintan
-// 0.1.0's record, which has no such place, for a record whose checksum fails, or for bytes that are not a record.
-std::optional<std::uint64_t> record_incarnation(std::string_view bytes);
 
 }  // namespace fintan::index

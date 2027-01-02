@@ -18,7 +18,7 @@
 
 // The cluster's UUID, the root answer's `cluster_uuid` (ACTIVE, Decisions): one for the cluster's life, as
 // Elasticsearch keeps one, so not Dannan's cluster id, which a key rotation changes. It is the register kClusterRegister
-// in the index space, which no index record, tombstone or manifest key is (fintan/index/indexes.h). The first node to
+// in the index space, which no index record, name's count or manifest key is (fintan/index/indexes.h). The first node to
 // find it missing makes it, under the owners' lease kClusterLease, which no index's owner lease is (an index name never
 // starts with '_'); every node reads it.
 

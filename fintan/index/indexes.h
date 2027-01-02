@@ -34,9 +34,9 @@
 // small indexes does not hold them all open.
 //
 // A record changes only under the index's own lease, `fintan/{name}`, taken for the change and let go after, so changes
-// from many nodes follow one another. A drop leaves a tombstone at `/dropped/{name}` holding the record's incarnation,
-// and the next create of the name takes the one after it, so a writer of the earlier index lets go even when the new
-// record is otherwise alike.
+// from many nodes follow one another. The name's count, at `/incarnation/{name}`, holds the last incarnation given it:
+// each create takes the one after and writes it in the record's own commit, and a drop leaves it, so a writer of the
+// earlier index lets go even when the new record is otherwise alike, and even when the earlier record was damaged.
 //
 // Writers are on demand, one per shard. The host says an index has changed; at its next tick this node takes the lease
 // of each of the index's shards it can (`fintan/{name}/{shard}`, through store::Leases: Dagda's, or the host's own),
@@ -47,9 +47,9 @@
 
 namespace fintan::index {
 
-// The prefix every index record's key shares, and every dropped index's tombstone's.
+// The prefix every index record's key shares, and every name's count's.
 inline constexpr std::string_view kRecordPrefix = "/index/";
-inline constexpr std::string_view kTombstonePrefix = "/dropped/";
+inline constexpr std::string_view kIncarnationPrefix = "/incarnation/";
 
 // The longest index name, in bytes.
 inline constexpr std::size_t kMaxIndexName = 255;
@@ -150,13 +150,13 @@ class Indexes {
           IndexesBounds bounds = {});
 
   // Creates the index with this schema and this many shards, splitting the ids' hashes evenly, its record committed
-  // together with the removal of any register left under its name; false, changing nothing, when this node already sees
+  // together with the name's count and the removal of any register left under its name; false, changing nothing, when this node already sees
   // one. Throws std::invalid_argument for a name check_index_name refuses, or shards make_record refuses, and
   // store::Unavailable while another node holds the index's lease.
   bool create(std::string_view name, const schema::Schema& schema, std::size_t shards = 1);
 
   // Removes the index's record and every register under its name in one commit, so the collector frees its objects,
-  // leaving its tombstone; false when this node sees no such index. Throws as create does.
+  // leaving the name's count; false when this node sees no such index. Throws as create does.
   bool drop(std::string_view name);
 
   // Grows the index's schema to this whole field list, as an Elasticsearch mapping update gives it (Schema::evolve):

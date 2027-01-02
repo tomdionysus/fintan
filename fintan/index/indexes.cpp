@@ -26,13 +26,13 @@ constexpr std::string_view kRefused = "\\/*?\"<>|,#: ";
 
 std::string record_key(std::string_view name) { return std::string(kRecordPrefix) + std::string(name); }
 
-std::string tombstone_key(std::string_view name) { return std::string(kTombstonePrefix) + std::string(name); }
+std::string count_key(std::string_view name) { return std::string(kIncarnationPrefix) + std::string(name); }
 
-// The highest incarnation of the name dropped, in decimal.
-std::uint64_t decode_tombstone(std::string_view bytes) {
+// The last incarnation given the name, in decimal.
+std::uint64_t decode_count(std::string_view bytes) {
   std::uint64_t incarnation = 0;
   const auto [end, error] = std::from_chars(bytes.data(), bytes.data() + bytes.size(), incarnation);
-  if (error != std::errc{} || end != bytes.data() + bytes.size()) throw segment::FormatError("fintan::index tombstone: not an incarnation");
+  if (error != std::errc{} || end != bytes.data() + bytes.size()) throw segment::FormatError("fintan::index count: not an incarnation");
   return incarnation;
 }
 
@@ -112,10 +112,8 @@ bool Indexes::create(std::string_view name, const schema::Schema& schema, std::s
   const bool created = change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
     if (_registers.read(record_key(name))) return std::nullopt;
     std::vector<store::RegisterOp> ops;
-    if (const auto dropped = _registers.read(tombstone_key(name))) {
-      made.incarnation = decode_tombstone(*dropped) + 1;
-      ops.push_back(store::RegisterOp::remove(tombstone_key(name)));
-    }
+    if (const auto given = _registers.read(count_key(name))) made.incarnation = decode_count(*given) + 1;
+    ops.push_back(store::RegisterOp::put(count_key(name), std::to_string(made.incarnation), {}));
     ops.push_back(store::RegisterOp::put(record_key(name), encode_record(made), {}));
     for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
     return ops;
@@ -129,14 +127,10 @@ bool Indexes::drop(std::string_view name) {
   const bool dropped = change_record(name, [&]() -> std::optional<std::vector<store::RegisterOp>> {
     const auto bytes = _registers.read(record_key(name));
     if (!bytes) return std::nullopt;
-    std::uint64_t incarnation = 0;
-    if (const auto earlier = _registers.read(tombstone_key(name))) incarnation = decode_tombstone(*earlier);
-    // A record this release cannot read is dropped all the same: its incarnation kept where its format holds one, the
-    // tombstone as it was for 0.1.0's, which holds none (the format 3 design, section 6).
-    if (const auto held = record_incarnation(*bytes)) incarnation = std::max(incarnation, *held);
+    // The record is not read, so one this release cannot read, or a damaged one, is dropped all the same; the name's
+    // count stands beside it and stays.
     std::vector<store::RegisterOp> ops;
     ops.push_back(store::RegisterOp::remove(record_key(name)));
-    ops.push_back(store::RegisterOp::put(tombstone_key(name), std::to_string(incarnation), {}));
     for (auto& [key, value] : _registers.list(shards_prefix(name))) ops.push_back(store::RegisterOp::remove(std::move(key)));
     return ops;
   });

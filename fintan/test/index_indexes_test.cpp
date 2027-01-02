@@ -136,43 +136,33 @@ TEST(Indexes, CreatesListsAndDropsIndexes) {
   EXPECT_FALSE(indexes.search("mail", everything()));
 }
 
-// A record of a later format this release cannot read still gives up its incarnation when dropped, as every format from 3
-// on holds it as a u64 straight after the format number: the name's next creation is the one after it, so a writer of the
-// later release's index knows the new one is not its own (the format 3 design, section 6).
-TEST(Indexes, ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation) {
+// A record this release cannot read, of a later format or damaged, is dropped all the same, and the name's next creation
+// is one past its count, which stands beside the record: the record's bytes are not asked for it.
+TEST(Indexes, ARecordItCannotReadIsDroppedAndTheNameCountedOn) {
   FakeCluster cluster;
   FakeSource source;
   FakeNode node(cluster, "n1");
   Indexes indexes(node, node, node, at_once, source);
+  const std::string record_at = std::string(fintan::index::kRecordPrefix) + "mail";
+  const std::string count_at = std::string(fintan::index::kIncarnationPrefix) + "mail";
   ASSERT_TRUE(indexes.create("mail", schema()));
-  auto bytes = *node.read(std::string(fintan::index::kRecordPrefix) + "mail");
-  ASSERT_EQ(bytes.substr(4, 10), std::string("\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00", 10));
-  bytes[4] = 4;
-  bytes[6] = 7;
-  bytes = resealed(bytes);
-  node.commit({fintan::store::RegisterOp::put(std::string(fintan::index::kRecordPrefix) + "mail", bytes, {})});
-
+  auto later = *node.read(record_at);
+  ASSERT_EQ(later.substr(4, 10), std::string("\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00", 10));
+  later[4] = 4;
+  later[6] = 7;
+  node.commit({fintan::store::RegisterOp::put(record_at, resealed(later), {})});
   EXPECT_TRUE(indexes.drop("mail"));
+  EXPECT_EQ(node.read(count_at), std::optional<std::string>("1"));
   ASSERT_TRUE(indexes.create("mail", schema()));
-  const auto status = indexes.status("mail");
-  ASSERT_TRUE(status);
-  EXPECT_EQ(status->incarnation, 8u);
-}
+  EXPECT_EQ(indexes.status("mail")->incarnation, 2u);
 
-// A damaged record gives no incarnation: one whose incarnation no longer matches its checksum is dropped with the tombstone
-// as it was, so the name's next creation does not count on from eight bytes nobody wrote.
-TEST(Indexes, ADamagedRecordGivesNoIncarnationWhenDropped) {
-  FakeCluster cluster;
-  FakeSource source;
-  FakeNode node(cluster, "n1");
-  Indexes indexes(node, node, node, at_once, source);
-  ASSERT_TRUE(indexes.create("mail", schema()));
-  auto bytes = *node.read(std::string(fintan::index::kRecordPrefix) + "mail");
-  bytes[13] = '\xff';
-  node.commit({fintan::store::RegisterOp::put(std::string(fintan::index::kRecordPrefix) + "mail", bytes, {})});
-
+  auto damaged = *node.read(record_at);
+  damaged[13] = '\xff';
+  node.commit({fintan::store::RegisterOp::put(record_at, damaged, {})});
   EXPECT_TRUE(indexes.drop("mail"));
-  EXPECT_EQ(node.read(std::string(fintan::index::kTombstonePrefix) + "mail"), std::optional<std::string>("0"));
+  EXPECT_EQ(node.read(count_at), std::optional<std::string>("2"));
+  ASSERT_TRUE(indexes.create("mail", schema()));
+  EXPECT_EQ(indexes.status("mail")->incarnation, 3u);
 }
 
 TEST(Indexes, SearchesAnIndexsStandingManifest) {
@@ -228,10 +218,10 @@ TEST(Indexes, CountsEachCreationOfAName) {
   ASSERT_TRUE(indexes.create("mail", schema()));
   EXPECT_EQ(incarnation("mail"), 1u);
   ASSERT_TRUE(indexes.drop("mail"));
-  EXPECT_EQ(*node.read("/dropped/mail"), "1");
+  EXPECT_EQ(*node.read("/incarnation/mail"), "1");
   ASSERT_TRUE(indexes.create("mail", schema()));
   EXPECT_EQ(incarnation("mail"), 2u);
-  EXPECT_FALSE(node.read("/dropped/mail"));  // the create takes the tombstone up
+  EXPECT_EQ(*node.read("/incarnation/mail"), "2");  // written with the record, and kept through its drop
   ASSERT_TRUE(indexes.drop("mail"));
   EXPECT_FALSE(indexes.drop("mail"));
   ASSERT_TRUE(indexes.create("mail", schema(), 3));

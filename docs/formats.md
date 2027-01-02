@@ -15,7 +15,7 @@ refused as not known.
 | Thing | Kept as | Key or id | Format | Header |
 |---|---|---|---|---|
 | An index's record | a register | `/index/{name}` | "FNTR" | `fintan/index/record.h` |
-| A dropped index's tombstone | a register | `/dropped/{name}` | its incarnation | `fintan/index/indexes.h` |
+| A name's count | a register | `/incarnation/{name}` | the last incarnation given the name | `fintan/index/indexes.h` |
 | A shard's manifest | a register per writer | `{name}/{shard}/{epoch}/{holder}` | "FNTM" | `fintan/index/manifest.h` |
 | A segment | one object, or chunk objects past the store's bound | SHA-256 of its bytes (Dagda) | "FNTS" | `fintan/segment/segment.h` |
 | A segment's deleted documents | an object | SHA-256 of its bytes (Dagda) | "FNTD" | `fintan/index/manifest.h` |
@@ -30,7 +30,7 @@ frees a segment once no manifest names it; Fintan tracks nothing itself.
 
 fintand keeps one register of its own in the index space, `/cluster`: the cluster's UUID,
 made once by the first node under the owners' lease `_cluster` and read by every node.
-Its key starts with `/` and names no index's record or tombstone.
+Its key starts with `/` and names no index's record or name's count.
 
 ## Common ground
 
@@ -56,13 +56,14 @@ within a record, so a split's children never meet their parent's registers. A sp
 its parent and its two children, the lower half first. The record changes only under the
 index's lease, `fintan/{name}`.
 
-A drop leaves `/dropped/{name}` holding the incarnation, and the next create of the name
-takes the one after, so a writer of the earlier index knows the new one is not its own. Every later
-format keeps four things in place: the magic, the format number, the `u64` incarnation
-straight after it, and the closing CRC-32C of all before it. So a drop reads the incarnation
-even from a record of a later format it cannot otherwise read, once its checksum holds. A
-record whose checksum fails, or a 0.1.0 record, which holds no such place, gives none, and
-its drop leaves the tombstone as it was.
+The name's count, `/incarnation/{name}`, holds the last incarnation given the name, in
+decimal. Each create takes the one after it and writes the count in the record's own commit,
+and a drop removes the record and leaves the count. So a writer of the earlier index knows the
+new one is not its own, whatever state the earlier record was in: a drop does not read the
+record, and one damaged or of a later format is dropped and counted on all the same. 0.1.0 kept
+the number in a tombstone, `/dropped/{name}`, removed at each create; this release does not
+read it, and a 0.1.0 writer refuses a format 3 record, so it cannot take a new index for its
+own.
 
 ## The manifest, "FNTM"
 

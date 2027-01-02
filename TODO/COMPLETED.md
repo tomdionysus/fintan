@@ -3,6 +3,10 @@
 The record, newest first.
 
 ## 2027-01-02: format 3 step 1, the number and time types in Elasticsearch 8.17.0's words
+- The mend (LDC, on acceptance): at replay a float infinite at its precision goes to its type's
+  nearest finite end, its multi-fields kept; before, the field was dropped. The replay test
+  gained a half_float and a multi-field, red on the old code (f, f.k and h missing), then green;
+  whole suite 488 of 488 (6 disabled) on buildc.
 
 - At the API, a byte, short, integer, long or unsigned_long value outside its type's range is
   refused. So is a fraction or a string under `coerce: false`, a float or half_float that is
@@ -85,8 +89,8 @@ The record, newest first.
   - The server: strings or `{"field": x}`. A pattern, `format` or a wildcard field is "not
     yet", and a text field gets Elasticsearch's fielddata error. The reply's `"fields"` asks
     nothing of the store.
-  - `took` is asked after the fetch, as Elasticsearch's holds its fetch phase (Argus's finding).
-- Measured (docs/measurements.md): 171 hits of Argus's shape take 2.02 ms from the index,
+  - `took` is asked after the fetch, as Elasticsearch's holds its fetch phase (the code-query tool's finding).
+- Measured (docs/measurements.md): 171 hits of the code-query tool's shape take 2.02 ms from the index,
   against 69 ms fetched on one node (115 ms on three).
 - Gates:
   - `SegmentFields.*` (4): by count, 8 values read for a page of 3 from 50.

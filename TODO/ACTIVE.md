@@ -5,17 +5,19 @@
 **2027-01-02, 13:17Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
 done: at replay, a float that is infinite at its precision goes to its type's nearest finite
 end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
-1. Step 2, now open (LDC accepted the document with four changes, all in). In progress, on
-   `feature/format-3`, uncommitted: the fixture is made (`fintan/test/data/store_0_1_0.h`, by
-   `make_store_0_1_0.cpp` built against the tagged library on buildc; record, manifest, a
-   format-1 segment with a delete bitmap, a format-2 segment), `FakeCluster::hold` and
-   `objects()` added, and the reds written in `fintan/test/format3_refusal_test.cpp` (six
-   refusals by kind, and the store left as it was with no source asked). Next: run them once
-   on buildc, each failing for its own reason (the old file is read), commit as the red commit,
-   and send LDC the commit and its log lines. Then straight on to the code. B11's whole-shard
-   rebuild red (300 in a byte, 1e39 in a float) is still to write: a guard if already green.
-   The "no refetch" half of red 2 is measurable only with step 3's refetch; say so to LDC.
-   Accepted on its diff and one whole suite.
+1. Step 2, in progress on `feature/format-3` (LDC accepted the document with four changes,
+   all in). The red commit is 10e6a2f, pushed and not merged, and LDC has it with its log. It
+   holds the fixture `fintan/test/data/store_0_1_0.h` (made by `make_store_0_1_0.cpp` against
+   the tagged library: record, manifest, a format-1 segment with a bitmap, a format-2
+   segment), `FakeCluster::hold` and `objects()`, and `format3_refusal_test.cpp`: six
+   refusals by kind and the store left as it was, all seven red because today's code reads
+   the old files. The digest half of red 2 is already a guard. "No refetch" is step 3's to
+   count. Next: B11's whole-shard rebuild red (300 in a byte, 1e39 in a float; a guard if
+   green), then the code: every format byte to 3 with the refusal message of section 6, the
+   record's fixed u64 incarnation after the format (drop reads it from any later format), the
+   exact kLong and kUnsignedLong types, the columns (A1, A2), shard codec 4, numeric_type in
+   the sort, `ServerApi.DISABLED_ALongPast2To53IsExact` enabled, and fintand's start and DELETE
+   beside a 0.1.0 index. Accepted on its diff and one whole suite.
 2. The 0.1.0 follow-ups are done (README, LLMS.yaml `distribution`, buildd cleared).
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
    The code-query tool is told which release carries the fix.

@@ -44,7 +44,10 @@ interfaces, the standards it follows, its dependencies and its documents.
 
 ## Building
 
-On Debian 13 with `libdannan-dev` and `libdagda-dev` from the tomcully.com apt source:
+On Debian 13 (arm64), `apt install libfintan-dev` from the tomcully.com apt source installs the
+library with `libdannan-dev=0.14.2` and `libdagda-dev=0.8.6`: it names those versions exactly,
+as Fintan is built and tested against those pins alone. To build from source, with the same two
+packages:
 
 ```bash
 cmake -S . -B build -G Ninja -DFINTAN_BUILD_TESTING=ON

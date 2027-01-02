@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-02, 12:50Z.** In one screen:
+**2027-01-02, 14:10Z.** In one screen:
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
@@ -15,7 +15,39 @@
 - **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** In hand: step 1,
   the whole-number and time types (`kLong`, `kUnsignedLong`, the range checks at the API,
   B11 with change 8's nearest end past 64 bits, B12, the `date_nanos` refusals), on
-  `feature/format-3`; section 1's rows now carry 8.17.0's own messages. Then changes 1-7,
+  `feature/format-3`; section 1's rows now carry 8.17.0's own messages (fcb3b20). No code
+  yet. The plan for the code, worked out against the source:
+  - `MappedField` gains `bool coerce = true` (every initialiser names it): parse_field takes
+    `coerce` as a bool on number types but not `unsigned_long` (unknown parameter there);
+    leaf_json writes `coerce: false`; decode_mapping reads it; merge lets coerce change.
+  - Move `format_date` from search.h/.cpp to mapping.h/.cpp, beside `parse_date` (search.h
+    includes mapping.h). The date_nanos refusal names Java's Instant (no ".000").
+  - `Walker::emit` takes `_writing`. Numbers are read exactly (int64, uint64, a string as int64,
+    uint64 or double). Writing: the range checks (byte: int's range first, "for an
+    integer", then "Value [<int>] is out of range for a byte"; short, integer, long, their
+    own; unsigned_long "... for unsigned long." with the period for a JSON integer only, and
+    `Value "1.5" has a decimal part` always), coerce false ("Integer/Short/Long/Float/Double
+    value passed as String", "1.5 cannot be converted to Integer without data loss"), the
+    date_nanos range. Replay: no checks, truncated, clamped to the 64-bit type's ends.
+    Floating: `at_precision` (float: via float, guarded past FLT_MAX; half_float: float first,
+    then nearest half, >= 65520 infinite); not finite gives "[float] supports only finite
+    values, but got [Infinity]" (replay drops it, as the walker drops any refused value).
+    Refusals read "failed to parse field [f] of type [t]: " and then Elasticsearch's reason.
+  - Queries (search.cpp): a public `query_number(field, value, bound)` in mapping.h. term and
+    match: a fraction or out of range matches nothing. terms: fractions dropped, out of range
+    400 (unsigned_long: dropped). range and query_string ranges: out of range 400
+    (unsigned_long clamps); fractions need no code on whole data. float and half_float: a term
+    at the type's precision, a range bound at a float's (as HalfFloatPoint's nextUp/nextDown
+    make exact bounds); not finite as a float, 400. Value rendering: a string as written, an
+    integer in decimal, a JSON double as Java's Double.toString (1.0E30).
+  - Sort (merge.cpp join_type, line 46): long against double refused, "Can't sort on field
+    [X]; the field has incompatible sort types: [LONG] and [DOUBLE] across shards!", unless
+    numeric_type; unsigned_long against any other, "Can't do sort across indices, as a field
+    has [unsigned_long] type in one index, and different type in another index!". Check
+    whether the sort request carries numeric_type yet; aggregations keep today's widening.
+  - Reds first in fintan/test/server_mapping_test.cpp and server_search_test.cpp; then the
+    B11 replay red (read_source keeps 300 in a byte, 1e30 in a long as the int64 end).
+  Then changes 1-7,
   9 and 10 into the document, and that diff with the two reds to LDC before step 2's code.
   Then steps 2-5 together, ceilings 1 (the monotone score form), 2, 5 and 6, draft 4g.
 - **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at

@@ -2,15 +2,17 @@
 
 ## Resume here
 
-**2027-01-02, 11:55Z.** In one screen:
+**2027-01-02, 12:15Z.** In one screen:
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
-- **In hand: the arm64 debs at REF=0.1.0**, building in a trixie container on buildd
-  (`/root/fintan-deb-0.1.0/`, nohup, rc to `deb.rc`, log `deb-0.1.0.log`; claim until
-  13:41Z). Then, on those files:
-  1. lintian (in the script), the install, `check-installed.sh` (copied there), and the exit
-     statuses: SIGTERM on a fresh key and state gives 0, a taken HTTP port gives 1. The
-     single-node config: cluster.key, cluster.state, cluster.listen,
+  Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
+- **In hand: the arm64 debs at REF=0.1.0** are built on buildd (`/root/fintan-deb-0.1.0/`,
+  `deb.rc` 0): 519 of 519 tests in the build (6 disabled), lintian clean, installed, `fintand
+  --version` gives `fintand 0.1.0 (dannan 0.14.2)`; seven .debs, .buildinfo and .changes in
+  `out/`. Left, on those files:
+  1. `check-installed.sh` in a fresh trixie container (`-v /root/fintan-deb-0.1.0:/work`), and
+     the exit statuses: SIGTERM on a fresh key and state gives 0, a taken HTTP port gives 1.
+     The single-node config: cluster.key, cluster.state, cluster.listen,
      cluster.custody.passphrase_env, storage.copies 1, storage.data.path and limit,
      http.listen, auth.local_token true. A difference mends page or program first.
   2. Stage the .debs, .buildinfo and .changes with sha256s in

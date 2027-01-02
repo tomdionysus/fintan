@@ -58,8 +58,8 @@ int main() {
   test::FakeSource source;
   test::InlineBackground at_once;
   index::Indexes indexes(node, node, node, at_once, source);
-  const schema::Schema schema({schema::Field{"body", schema::FieldType::kText, true, {}, false},
-                               schema::Field{"tag", schema::FieldType::kKeyword, true, {}, false}});
+  const schema::Schema schema(
+      {schema::Field{"body", schema::FieldType::kText, true, {}, false}, schema::Field{"tag", schema::FieldType::kKeyword, true, {}, false}});
   require(indexes.create("old", schema), "create");
 
   // The first flush: five documents, a segment of format 1.
@@ -67,7 +67,8 @@ int main() {
   indexes.changed("old");
   indexes.tick(0);
   indexes.tick(1000);
-  // The second: "a" deleted from the first segment (a fifth, under the merge policy's 30%, so it stays a bitmap), and "d" with a tag past 255 bytes, so a segment of format 2.
+  // The second: "a" deleted from the first segment (a fifth, under the merge policy's 30%, so it stays a bitmap), and "d" with a tag past 255 bytes, so a
+  // segment of format 2.
   source.remove("old", "a", 2);
   source.changes["old"].push_back(index::Change{"d", 1, schema::Document{"d", 1, {{"tag", std::string(300, 'x')}}}});
   indexes.changed("old");

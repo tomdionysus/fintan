@@ -89,6 +89,15 @@ std::map<std::string, std::string> whole(const FakeCluster& cluster) {
   return out;
 }
 
+// The host's source as it stood when 0.1.0 wrote the fixture (make_store_0_1_0.cpp), and one change past the manifest's
+// cursor, so a writer that got past the refusal would have something to write.
+void old_history(FakeSource& source) {
+  for (const auto* id : {"a", "b", "c", "e", "f"}) source.put("old", id);
+  source.remove("old", "a", 2);
+  source.changes["old"].push_back(fintan::index::Change{"d", 1, fintan::schema::Document{"d", 1, {{"tag", std::string(300, 'x')}}}});
+  source.put("old", "g");
+}
+
 query::Request everything() {
   query::Request request;
   request.query.node = query::Bool{};
@@ -122,14 +131,16 @@ TEST(Format3Refusal, RefusesASchemaOfFormat1) {
   expect_refused([] { fintan::schema::decode(old::kSchema); }, refusal("schema", 1));
 }
 
-// The refusal changes nothing: a search fails visibly, the writer's ticks start no rebuild (which would ask the source
-// from its start), and every object and register is as 0.1.0 left it, none added.
+// The refusal changes nothing: a search fails visibly, the writer's ticks neither catch up nor start a rebuild (either
+// would ask the source), and every object and register is as 0.1.0 left it, none added, though the source holds a
+// change past the manifest's cursor for a writer that got past the refusal to write.
 TEST(Format3Refusal, LeavesTheOldStoreAsItWas) {
   FakeCluster cluster;
   hold_old_store(cluster);
   const auto before = whole(cluster);
   ASSERT_EQ(before.size(), old::kObjects.size() + old::kRegisters.size());
   FakeSource source;
+  old_history(source);
   FakeNode node(cluster, "n1");
   Indexes indexes(node, node, node, at_once, source);
   expect_refused([&] { indexes.search("old", everything()); }, "written by Fintan 0.1.0");

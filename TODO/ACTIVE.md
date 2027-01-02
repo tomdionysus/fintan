@@ -17,7 +17,16 @@ end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Ne
    record's fixed u64 incarnation after the format (drop reads it from any later format), the
    exact kLong and kUnsignedLong types, the columns (A1, A2), shard codec 4, numeric_type in
    the sort, `ServerApi.DISABLED_ALongPast2To53IsExact` enabled, and fintand's start and DELETE
-   beside a 0.1.0 index. Accepted on its diff and one whole suite.
+   beside a 0.1.0 index. Accepted on its diff from 10e6a2f and one whole suite (-Werror), to LDC.
+   LDC's changes on the reds (accepted 10e6a2f), no new round: (1) red 2's source now holds the
+   history and one change past the cursor, so the digest can fail; run it once at 10e6a2f's
+   code, expected to fail there, and say why if not. (2) Once format 3 writes, two guards
+   beside it, same source, ticks and digest: a format 3 record over the fixture's manifest,
+   and a format 3 record and manifest naming the format 1 segment with its deletes; each
+   refused by name, no source asked, nothing changed; each proved by one break. (3) Own tests,
+   red first where today's code can show it: the status naming index and shard, the `_shards`
+   failure, fintand starting beside the old index and serving another, its DELETE, and the
+   format 4 record of incarnation 7 coming back as 8.
 2. The 0.1.0 follow-ups are done (README, LLMS.yaml `distribution`, buildd cleared).
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
    The code-query tool is told which release carries the fix.

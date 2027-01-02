@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-02, 12:40Z.** In one screen:
+**2027-01-02, 12:50Z.** In one screen:
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
@@ -12,12 +12,11 @@
   buildd's `/root/fintan-deb-0.1.0` (keep its logs until then). For 0.2.0, in this order: the
   host guide says how to make a cluster key file, and the bind error loses Boost's source
   location.
-- **Format 3, flattened (Tom, Decisions): the amendment is committed (490ed31) and with LDC
-  for its ruling.** A4 measured: at most 1.34% added on the 4,000-file segment, 82% of it skip
-  entries; 3.5 MB on 234 MB, 16 MB on 1.3 GB. On the ruling: step 1 (the whole-number and
-  time types), steps 2-5 together (starting with the two reds on a store the tagged 0.1.0
-  wrote), ceilings 1, 2, 5 and 6, draft 4g. The measure worktree's `report_sizes` stays
-  uncommitted on `measure/segment-open`; the run is measured again after step 5.
+- **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** In hand: step 1,
+  the whole-number and time types (`kLong`, `kUnsignedLong`, the range checks at the API,
+  B11 with change 8's nearest end past 64 bits, B12), on `feature/format-3`. Then changes 1-7,
+  9 and 10 into the document, and that diff with the two reds to LDC before step 2's code.
+  Then steps 2-5 together, ceilings 1 (the monotone score form), 2, 5 and 6, draft 4g.
 - **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at
   `/home/tom/tirml/fintan-trial1`; a slice of about 1.2-1.5 GB of NDJSON, not cut yet. Sent:
   2.5-4 GB on disk, data limit 20 GB, memory the limit (7.5 GB; segments decoded whole), its
@@ -28,7 +27,7 @@
 - **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
   `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** me on LDC (the format 3 ruling); Tom (signing and upload, told by LDC);
+- **Who waits:** LDC (the amended document and the two reds, before step 2); Tom (signing and upload, told by LDC);
   Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.
@@ -289,6 +288,37 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- 2027-01-02 (LDC, on 490ed31): format 3 ACCEPTED with ten changes; step 1 starts at once.
+  A4 stands as measured (1.34% on that segment); A9 withdrawn and A10 codec 4 alone are
+  right. Before step 2's code, in the document, then sent to LDC with the two reds:
+  1. a skipped block is never decoded, so a wrong skip bound or column bound is not caught at
+     read: the page checksum covers damage and the writer's correctness covers us; merge and
+     verify compare every entry with its block, and the writer's bounds are tested directly;
+  2. a dense column block may hold documents without a value: a range covering the block still
+     reads the starts (red: a dense block, one document without the field, a whole-block range);
+  3. an old format is a different error from A6's damaged page, never refetched and never
+     rebuilt (the second red: after the refusal, with the shard's background work given its
+     turns, no rebuild started and the digest unchanged);
+  4. term entries' fixed-width offsets cost 18 bytes a term, 18 MB a million: a base per block
+     in the block index and varint steps in the entries, or a reason for fixed width; the
+     extrapolation is called an estimate, and after step 5 measured on a real source tree too;
+  5. a page that passes its checksum but holds a wrong structure fails visibly, is refetched at
+     most once, and never rebuilds in a loop;
+  6. fintand with a 0.1.0 index in its store starts and serves the others, and DELETE removes
+     the old index although its record and manifest are refused: one test each;
+  7. read the tagged 0.1.0 for what it does with a shard whose manifest is format 3: refuse only,
+     or treat it as lost and write over it; if the latter, the guide says to stop every node
+     before starting a new one, and why;
+  8. (step 1) B11's replay of a value past 64 bits (1e30 in a long, -1 in an unsigned_long)
+     is the nearest end of the 64-bit type, never a cast of an out-of-range double; 300 in a
+     byte stays 300;
+  9. a block's last document's starts end at the next block's base; say where the position
+     stream begins in the postings section;
+  10. from the 8.17.0 source, what date_nanos and float refuse at the API (dates outside the
+      nanosecond range, values not finite as a float), as rows.
+  For ceiling 1: the bound holds only if the score never falls in floating point as the
+  frequency rises or the length drops; tf / (tf + c) does not guarantee that after rounding.
+  Write the score in a form that does, and test the bound against every document of a block.
 - 2027-01-02 (LDC, ruling (a)): the ASan plugin red, a LeakSanitizer report of Dannan 0.14's
   never-freed function-static clock orphaned when dlclose unmaps the plugin, is met in
   fintan/test alone: under ASan the fixture opens the plugin itself with RTLD_NODELETE, and

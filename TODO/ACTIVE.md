@@ -2,45 +2,24 @@
 
 ## Resume here
 
-**2027-01-02, 15:30Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-9d46dc9; develop at a179036). LDC has accepted everything through ec8167d: the 0.1.0 fixture
-and refusals (10e6a2f, 42640c5), the B11 guard (a76e878), stage A (63dac98: every file writes
-format 3, `check_format` gives section 6's refusal, `OldWriter` retired), the name's count
-beside the record (red c683d55, mend bca0c6f, `/incarnation/{name}`), its two guards
-(b3b7833) and the design texts (ec8167d). Stage A's whole suite with -Werror: 493 pass,
-6 disabled. The whole suite has not run since bca0c6f; it runs at acceptance.
+**2027-01-02, 16:00Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+31bc6a7; develop at a179036). LDC has accepted everything through ec8167d. Since then, not yet
+accepted: exact long and unsigned_long (31bc6a7: 499 of 499 on neptune Release, 5 disabled),
+reported to LDC at 16:00Z.
 
 Next, in order:
-1. **Exact kLong and kUnsignedLong: green (499 of 499, 5 disabled, neptune Release), committed.**
-   Written, library and server: `FieldType::kLong` (5) and `kUnsignedLong` (6); `schema::Value`
-   gains int64 and uint64 (`whole()`, `sortable()`, `unsortable()` in document.h); the segment
-   column `integers()` replaces `times()`; `query::Number` with an exact `compare`
-   (fintan/query/search.cpp), `Bound::value` a Number, `SortValue` gains int64 and uint64. The
-   searcher, the reference index and the fuzzer use them. The server: mapping sends
-   long, integer, short and byte to kLong and unsigned_long to kUnsignedLong, exactly
-   (`Given::as_long`, `as_unsigned_long`); `QueryNumber::value` is a Number, so term, terms and
-   range bounds are exact (a fraction needs no rounding, the compare is exact); dates as int64;
-   `cursor_value` reads a search_after exactly, a fraction truncated on a whole or date field;
-   sort, field and key JSON give the integers; the merge compares through `query::compare`
-   and joins terms keys as doubles when one index's are; shard codec version 4.
-   Tests: `ServerApi.ALongPast2To53IsExact` enabled, and
-   `ServerApi.WholeNumbersAtTheEndsOfTheirTypesAreExact` added (-2^63, 2^53, 2^53 + 1, 2^63 - 1,
-   and 0 to 2^64 - 1 on unsigned_long; one shard and three).
-   The new test's break (a long's sort value given as a double) failed it at the sort
-   value, once. The fuzzers are not built on neptune (FINTAN_BUILD_FUZZING OFF):
-   segment_fuzz.cpp's change is compiled first in the -Werror acceptance run, with fuzzing on.
-   Next: tell LDC, then item 2.
-2. Then the columns (A1, A2), shard codec 4, and `numeric_type` in the sort (today it is
-   refused as an unknown option).
-3. Change 3's own tests, red first where today's code can show it: the status naming the
+1. The columns (A1, A2): fixed-width i64/u64 columns (section 2), shard codec 3 refused
+   by name (A10), and `numeric_type` in the sort (today refused as an unknown option).
+   Also compile segment_fuzz.cpp (fuzzing is off on neptune) in the -Werror acceptance run.
+2. Change 3's own tests, red first where today's code can show it: the status naming the
    index and shard, the `_shards` failure, fintand starting beside the old index and serving
    another, and its DELETE.
-4. **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
+3. **Frozen bytes (LDC's condition, before any 0.2.0 tag):** bring back old_writer_test's
    documents, requests and comparison, against format 3's bytes: a schema re-encoded to the
    same bytes, a segment, a merged segment with a deletion, the new number types, a record, a
    manifest and a deletes file. A maker makes them once, at the commit where format 3 is final
-   (after 1 and 2).
-5. **Acceptance to LDC:** the diff from 10e6a2f; one whole suite with -Werror; the test counts
+   (after 1).
+4. **Acceptance to LDC:** the diff from 10e6a2f; one whole suite with -Werror; the test counts
    at 10e6a2f and at the end, with each test removed, renamed or replaced and what now holds
    its promise. That list includes OldWriter's 2; `kFormatOneSegment` with
    `FormatOneIsWritten`, `ATermPast255...MakesFormatTwo` and `AFormatItCannotHold`, replaced
@@ -48,10 +27,10 @@ Next, in order:
    `ADamagedRecordGivesNoIncarnationWhenDropped` with
    `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation`, replaced by
    `ARecordItCannotReadIsDroppedAndTheNameCountedOn`. "No refetch" is counted in step 3.
-6. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
+5. `_cat/indices` uuid "1": make it Elasticsearch's random UUID for each index, kept with the
    index. Tell the code-query tool which release carries the fix.
-7. Steps 3-5 of format 3, then ceilings 1, 2, 5 and 6, then draft 4g.
-8. After format 3 (Tir ML, for Cornelius's keyword memory, one index per user): measure the
+6. Steps 3-5 of format 3, then ceilings 1, 2, 5 and 6, then draft 4g.
+7. After format 3 (Tir ML, for Cornelius's keyword memory, one index per user): measure the
    many-small-indexes shape, meaning the per-index store overhead and the cost of opening a
    cold index at about 1,000 and at 10,000 indexes. Tell Tir ML when Tom rules on design 9.5
    (`_delete_by_query`).

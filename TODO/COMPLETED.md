@@ -2,6 +2,18 @@
 
 The record, newest first.
 
+## 2027-01-02: exact long and unsigned_long (31bc6a7, reported to LDC; not yet accepted)
+- `FieldType::kLong` (5) and `kUnsignedLong` (6). `schema::Value`, the segment's columns
+  (`Segment::integers`), `query::Bound` (`query::Number`) and `SortValue` hold int64 and
+  uint64, compared exactly (fintan/query/search.cpp). An unsigned long is held shifted by 2^63
+  in memory (Decision 2027-01-02). The mapping, term, terms, range, search_after, JSON out,
+  the merge and shard codec 4 carry them; histograms and stats stay doubles.
+- `ServerApi.ALongPast2To53IsExact` enabled (red in 07c6e92);
+  `WholeNumbersAtTheEndsOfTheirTypesAreExact` new (one shard and three), its break failing it
+  once. Eight tests now expect exact integers where they expected doubles.
+- Gate: 499 of 499 on neptune Release, 5 disabled. segment_fuzz.cpp is not compiled yet
+  (fuzzing off).
+
 ## 2027-01-02: format 3 step 2, the first part (accepted by LDC through ec8167d)
 - 10e6a2f and 42640c5: the 0.1.0 fixture (`fintan/test/data/store_0_1_0.h` and its maker),
   `FakeCluster::hold` and `format3_refusal_test.cpp`: six refusals by kind, with the store left

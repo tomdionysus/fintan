@@ -24,7 +24,6 @@ using segment::ByteWriter;
 using segment::FormatError;
 
 constexpr std::string_view kMagic = "FNTS";
-constexpr std::uint16_t kFormat = 1;
 constexpr std::size_t kChecksum = 4;
 
 // A field's flags, one byte; any other bit is refused.
@@ -93,7 +92,7 @@ Field decode_field(ByteReader& in) {
 std::string encode(const Schema& schema) {
   ByteWriter out;
   out.raw(kMagic);
-  out.u16(kFormat);
+  out.u16(segment::kFileFormat);
   out.varint(schema.version());
   out.varint(schema.fields().size());
   for (const auto& field : schema.fields()) encode_field(out, field);
@@ -108,7 +107,7 @@ Schema decode(std::string_view bytes) {
   check(tail.u32() == segment::crc32c(body), "checksum mismatch");
   ByteReader in(body);
   check(in.raw(kMagic.size()) == kMagic, "bad magic");
-  check(in.u16() == kFormat, "unknown format");
+  segment::check_format("schema", in.u16());
   const auto version = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
   const auto count = in.count(kMaxFields);
   std::vector<Field> fields;

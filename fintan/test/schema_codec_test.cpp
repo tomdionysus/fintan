@@ -55,7 +55,7 @@ struct Body {
 
   Body(std::uint64_t version, std::uint64_t fields) {
     out.raw("FNTS");
-    out.u16(1);
+    out.u16(fintan::segment::kFileFormat);
     out.varint(version);
     out.varint(fields);
   }

@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,6 +25,14 @@ class FormatError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
+
+// The one format of every file Fintan writes with a format number: the segment, a segment's deleted documents, the
+// manifest, the index record and the schema (the format 3 design, section 6).
+inline constexpr std::uint16_t kFileFormat = 3;
+
+// Throws FormatError unless `format` is kFileFormat. A format Fintan 0.1.0 wrote for this kind of file, one of `old`, is
+// refused by name, with the kind, the format, the release and what to do; any other format as not known.
+void check_format(std::string_view kind, std::uint16_t format, std::initializer_list<std::uint16_t> old = {1});
 
 // CRC-32C (Castagnoli, reflected, as iSCSI and ext4), continuing from crc; crc32c("123456789") is 0xE3069283.
 std::uint32_t crc32c(std::string_view bytes, std::uint32_t crc = 0);

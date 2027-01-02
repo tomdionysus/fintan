@@ -131,11 +131,9 @@ bool Indexes::drop(std::string_view name) {
     if (!bytes) return std::nullopt;
     std::uint64_t incarnation = 0;
     if (const auto earlier = _registers.read(tombstone_key(name))) incarnation = decode_tombstone(*earlier);
-    try {
-      incarnation = std::max(incarnation, decode_record(*bytes).incarnation);
-    } catch (const segment::FormatError&) {
-      // a record not of its format is dropped all the same, the tombstone as it was
-    }
+    // A record this release cannot read is dropped all the same: its incarnation kept where its format holds one, the
+    // tombstone as it was for 0.1.0's, which holds none (the format 3 design, section 6).
+    if (const auto held = record_incarnation(*bytes)) incarnation = std::max(incarnation, *held);
     std::vector<store::RegisterOp> ops;
     ops.push_back(store::RegisterOp::remove(record_key(name)));
     ops.push_back(store::RegisterOp::put(tombstone_key(name), std::to_string(incarnation), {}));

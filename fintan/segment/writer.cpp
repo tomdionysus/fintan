@@ -179,12 +179,8 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
   const Terms& terms = contents.terms;
   const std::size_t count = contents.documents.size();
   ByteWriter out;
-  bool long_format = false;
-  for (const auto& field : fields) long_format |= field.analyser.max_token_length != analysis::kDefaultTokenLength;
-  for (const auto& field_terms : terms)
-    for (const auto& [term, holders] : field_terms) long_format |= term.size() > kFormatOneTermBytes;
   out.raw(kMagic);
-  out.u16(long_format ? kFormatLong : kFormat);
+  out.u16(kFileFormat);
   out.u32(schema.version());
   std::vector<std::pair<std::size_t, std::size_t>> sections;  // offset, length, in kind order
   const auto section = [&](const ByteWriter& body) {

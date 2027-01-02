@@ -18,7 +18,6 @@ add_executable(fintan_tests
   index_shard_dagda_test.cpp
   index_shard_test.cpp
   measure_dagda_test.cpp
-  old_writer_test.cpp
   query_term_match_test.cpp
   query_trigram_test.cpp
   reference_reference_index_aggregation_test.cpp

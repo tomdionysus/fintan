@@ -299,7 +299,7 @@ TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
     EXPECT_EQ(ids_of(warm.search("mail", everything())).size(), 4u);
     incarnation = warm.status("mail").value().incarnation;
   }
-  // The later of the two segments, made format 3 with its checksum made good.
+  // The later of the two segments, made format 4 with its checksum made good.
   std::size_t latest = 0;
   cluster.rewrite([&](std::string_view id, const std::string& bytes) -> std::optional<std::string> {
     try {
@@ -313,7 +313,7 @@ TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
   cluster.rewrite([&](std::string_view id, const std::string& bytes) -> std::optional<std::string> {
     if (id != "obj-" + std::to_string(latest)) return std::nullopt;
     std::string out = bytes;
-    out[4] = 3;
+    out[4] = 4;
     out[5] = 0;
     fintan::segment::ByteWriter checksum;
     checksum.u32(fintan::segment::crc32c(std::string_view(out).substr(0, out.size() - 8)));
@@ -325,7 +325,7 @@ TEST(Indexes, ASegmentItCannotOpenFailsTheSearchWhole) {
     const auto results = cold.search("mail", everything());
     ADD_FAILURE() << "answered with " << ids_of(results).size() << " documents";
   } catch (const fintan::segment::FormatError& error) {
-    EXPECT_NE(std::string(error.what()).find("format 3 is not known"), std::string::npos) << error.what();
+    EXPECT_NE(std::string(error.what()).find("format 4 is not known"), std::string::npos) << error.what();
   }
   EXPECT_THROW(cold.gather("mail", incarnation, {0}, everything().query), fintan::segment::FormatError);
 }

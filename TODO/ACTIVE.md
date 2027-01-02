@@ -10,15 +10,14 @@
    past the cursor: at today's code its digest fails too. B11's whole-shard rebuild is in
    a76e878 (`ServerApi.AShardRebuiltWholeIndexesItsSourceAsItWasAccepted`); it was green at
    first run, so it is a guard, proved by one break (replay checking values as the API does).
-   - **In the working tree, not yet built (Stage A):** `segment::kFileFormat` = 3 and
-     `check_format(kind, format, old)` in encoding.h/.cpp, which gives section 6's refusal for
-     0.1.0's formats and "<kind>: format N is not known" for others. The segment writer always
-     writes 3 (kFormat, kFormatLong and kFormatOneTermBytes removed); the manifest, deleted
-     documents, schema and record write 3. The record holds a fixed u64 incarnation after
-     the format (`record_incarnation()`, which drop uses). The tests moved to 3:
-     `EverySegmentIsFormat3` and `AFormatItDoesNotKnowIsRefusedAsSuch` replace the old
-     format 1/2 tests, and index_indexes/manifest/schema_codec follow. Next: build, run
-     Format3Refusal.* and the whole suite, fix `docs/formats.md`, and commit.
+   - **Stage A, committed:** `segment::kFileFormat` = 3 and
+     `check_format(kind, format, old)` (encoding.h/.cpp) give section 6's refusal for 0.1.0's
+     formats and "<kind>: format N is not known" for others. Every file writes 3. The record
+     holds a fixed u64 incarnation after the format, read by `record_incarnation()` for drop.
+     All seven Format3Refusal cases pass, and so do the 112 of the touched suites.
+     `OldWriter` (pre-0.1.0 bytes read by today's reader) is retired with its data and maker
+     (Decisions). step 1's `server/search.cpp` warning (missing `beyond`) is fixed. The whole
+     suite with -Werror: 493 pass, 6 disabled, none failing.
    - Then: exact kLong and kUnsignedLong; the columns (A1, A2); shard codec 4; numeric_type
      in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
    - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
@@ -328,6 +327,10 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02, `OldWriter` retired.** It proved today's reader opens the writer of efde4e2's
+  schemas and segments (format 1). Under Tom's flattening, format 3 refuses every 0.1.0-era file
+  by name, so that test's promise is now the reverse, and `Format3Refusal` holds it. Its data
+  header and maker go with it.
 - **2027-01-02, B11's rebuild test is a guard.** It was green at first run, because step 1's
   mend already indexes a replayed source as it was accepted. LDC agreed beforehand that in
   that case it is a guard and no failure is staged. One break proves it.

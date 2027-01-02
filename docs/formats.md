@@ -2,11 +2,13 @@
 
 What Fintan keeps in the store, and how each kind of bytes is laid out. The byte layout of
 each format is written beside its code, in the header named, and that is the reference;
-this page is the map. Every format is format 1, and changed in place while the design settled,
-until 0.1.0 released them. The segment also has format 2, written only when a segment needs it
-(below). The next minor release replaces them all with one new format and does not read
-these: it refuses an index of 0.1.0, naming its format, and leaves its files as they were, so
-an index kept with 0.1.0 is rebuilt from its source.
+this page is the map. Every file with a format number is format 3, the one format, changed in
+place until a release fixes it. Fintan 0.1.0 wrote format 1 (and a segment format 2 when it
+needed one). This release does not read those files. It refuses each one, naming the kind of
+file, its format and that release ("segment of format 1, written by Fintan 0.1.0, is not read
+by this release; rebuild the index from its source"), and leaves the files byte for byte as
+they were, so the host rebuilds such an index from its source. Any other format number is
+refused as not known.
 
 ## What lives where
 
@@ -44,8 +46,9 @@ Its key starts with `/` and names no index's record or tombstone.
 
 ## The record, "FNTR"
 
-The index's schema (the schema's own sealed bytes), its incarnation (which creation of the
-name it is), the next shard number, its shards, and the splits being built. Each shard is a
+The index's incarnation (which creation of the name it is), as a fixed `u64` straight after
+the format number, a place every later format keeps; then its schema (the schema's own
+sealed bytes), the next shard number, its shards, and the splits being built. Each shard is a
 number and an inclusive range of a 64-bit hash of the document id, the ranges covering
 every hash once, in order. The hash is fixed, as it decides where every document lives:
 FNV-1a 64 over the id's bytes, then SplitMix64's finaliser. Shard numbers are never reused
@@ -54,7 +57,9 @@ its parent and its two children, the lower half first. The record changes only u
 index's lease, `fintan/{name}`.
 
 A drop leaves `/dropped/{name}` holding the incarnation, and the next create of the name
-takes the one after, so a writer of the earlier index knows the new one is not its own.
+takes the one after, so a writer of the earlier index knows the new one is not its own. A drop
+reads the incarnation even from a record of a later format it cannot otherwise read. A 0.1.0
+record holds no such place, so its drop leaves the tombstone as it was.
 
 ## The manifest, "FNTM"
 
@@ -78,7 +83,7 @@ A header (magic, format, the schema version written under), sections, a director
 sections (kind, offset, length), and a footer (the directory's offset, the CRC, and the
 magic again). Seven sections, each present once, in order, tiling the bytes:
 
-1. **fields**: each field's name, type and flags (stored, folded, and in format 2 a token
+1. **fields**: each field's name, type and flags (stored, folded, and a token
    length other than 255), stemming, edge n-grams and that token length, so a segment reads
    without its schema;
 2. **documents**: ids in byte order, prefix-compressed, with their versions; a document's
@@ -108,13 +113,9 @@ objects of at most that size, in order, and its manifest entry names them all, s
 register's refs keep every chunk alive. Positions follow the reference index: each value of
 a field starts 100 past the last position of the one before.
 
-Format 1 holds terms of at most 255 bytes and fields of the default token length, and a
-segment within both is written as format 1, byte for byte as before. A segment with a term
-past 255 bytes (to `analysis::kMaxTermBytes`, 32,766) or a field of another token length is
-written as format 2, whose only difference is the term bound and the fields' flag 8 with
-its varint. A reader refuses a term past its format's bound, naming the bound, and any other
-format number as not known; so a node that reads only format 1 refuses only the segments
-that need format 2, and a search needing one fails visibly instead of answering short.
+Terms hold to `analysis::kMaxTermBytes` (32,766 bytes), and a field's token length other
+than the default is its flag 8 with its varint. A segment of a format this release does not
+read is refused, and a search needing it fails visibly instead of answering short.
 
 ## The schema
 

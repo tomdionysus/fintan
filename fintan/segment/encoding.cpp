@@ -41,6 +41,16 @@ std::uint32_t byte_at(const char* at, int i) { return static_cast<std::uint8_t>(
 
 }  // namespace
 
+void check_format(std::string_view kind, std::uint16_t format, std::initializer_list<std::uint16_t> old) {
+  if (format == kFileFormat) return;
+  const std::string name(kind);
+  for (const auto written : old)
+    if (format == written)
+      throw FormatError(name + " of format " + std::to_string(format) +
+                        ", written by Fintan 0.1.0, is not read by this release; rebuild the index from its source");
+  throw FormatError(name + ": format " + std::to_string(format) + " is not known");
+}
+
 std::uint32_t crc32c(std::string_view bytes, std::uint32_t crc) {
   const auto& t = kCrcTables;
   crc = ~crc;

@@ -156,22 +156,6 @@ std::string with_format(std::string bytes, std::uint16_t format) {
   return bytes;
 }
 
-std::string hex(std::string_view bytes) {
-  std::string out;
-  char two[3];
-  for (const unsigned char byte : bytes) {
-    std::snprintf(two, sizeof two, "%02x", byte);
-    out += two;
-  }
-  return out;
-}
-
-std::string unhex(std::string_view text) {
-  std::string out;
-  for (std::size_t at = 0; at + 1 < text.size(); at += 2) out += static_cast<char>(std::stoi(std::string(text.substr(at, 2)), nullptr, 16));
-  return out;
-}
-
 Schema tag_schema() {
   Field tag = field("tag", FieldType::kKeyword);
   return Schema({field("body", FieldType::kText), tag});
@@ -192,31 +176,17 @@ std::vector<std::string> terms_of(const Segment& segment, std::size_t field) {
   return out;
 }
 
-// Written by the writer before format 2 (8081a45): a segment of tag_schema with one document, d, body "fox", tag "x".
-constexpr std::string_view kFormatOneSegment =
-    "464e54530100010000000204626f6479000400000374616701040000010001640101010101000001070003666f78010301050001780102000100000107010a12021c0503210304240205260106"
-    "27100737053c00000000000000539f3231464e5453";
-
 }  // namespace
 
-// Format 2 is written only when a segment needs it, so a reader that knows only format 1 refuses only those segments,
-// with its reason, and reads every other.
-TEST(SegmentSegment, FormatOneIsWrittenWhileEveryTermAndFieldFitsIt) {
-  EXPECT_EQ(format_of(sample_bytes()), 1u);
-  EXPECT_EQ(format_of(with_tag(std::string(255, 'k'))), 1u);
-  EXPECT_EQ(hex(with_tag("x")), kFormatOneSegment);
-  const Segment old = Segment::open(unhex(kFormatOneSegment));
-  EXPECT_EQ(old.id(0), "d");
-  EXPECT_EQ(terms_of(old, 1), (std::vector<std::string>{"x"}));
-  EXPECT_EQ(old.fields(), tag_schema().fields());
-}
-
-TEST(SegmentSegment, ATermPast255BytesOrATokenLengthMakesFormatTwo) {
+// Every segment is format 3, whatever its terms and fields, and reads back whole: a term of analysis::kMaxTermBytes and
+// a field's token length included.
+TEST(SegmentSegment, EverySegmentIsFormat3) {
+  EXPECT_EQ(format_of(sample_bytes()), 3u);
+  EXPECT_EQ(format_of(with_tag("x")), 3u);
   const std::string longest(fintan::analysis::kMaxTermBytes, 'k');
   const auto bytes = with_tag(longest);
-  EXPECT_EQ(format_of(bytes), 2u);
+  EXPECT_EQ(format_of(bytes), 3u);
   EXPECT_EQ(terms_of(Segment::open(bytes), 1), (std::vector<std::string>{longest}));
-  EXPECT_EQ(format_of(with_tag(std::string(256, 'k'))), 2u);
 
   Field body = field("body", FieldType::kText);
   body.analyser.max_token_length = 1000;
@@ -224,22 +194,16 @@ TEST(SegmentSegment, ATermPast255BytesOrATokenLengthMakesFormatTwo) {
   SegmentWriter writer(wide);
   writer.add(Document{"d", 1, {{"body", std::string("fox")}}});
   const auto written = writer.finish();
-  EXPECT_EQ(format_of(written), 2u);
+  EXPECT_EQ(format_of(written), 3u);
   EXPECT_EQ(Segment::open(written).fields(), wide.fields());
 }
 
-TEST(SegmentSegment, AFormatItCannotHoldIsRefusedWithItsReason) {
-  const auto bytes = with_tag(std::string(300, 'k'));
+// A format it does not know is refused as not known; 0.1.0's are refused by name (format3_refusal_test.cpp).
+TEST(SegmentSegment, AFormatItDoesNotKnowIsRefusedAsSuch) {
   try {
-    Segment::open(with_format(bytes, 1));
-    ADD_FAILURE() << "a format 1 segment with a term of 300 bytes was read";
+    Segment::open(with_format(with_tag("x"), 4));
+    ADD_FAILURE() << "a format 4 segment was read";
   } catch (const FormatError& error) {
-    EXPECT_NE(std::string(error.what()).find("past format 1's bound of 255 bytes"), std::string::npos) << error.what();
-  }
-  try {
-    Segment::open(with_format(bytes, 3));
-    ADD_FAILURE() << "a format 3 segment was read";
-  } catch (const FormatError& error) {
-    EXPECT_NE(std::string(error.what()).find("format 3 is not known"), std::string::npos) << error.what();
+    EXPECT_NE(std::string(error.what()).find("segment: format 4 is not known"), std::string::npos) << error.what();
   }
 }

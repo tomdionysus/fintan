@@ -19,16 +19,17 @@
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
 
-// A segment, read. Format 1, little-endian:
+// A segment, read. Format 3 (kFileFormat), little-endian:
 //
-//   header     "FNTS", u16 format (1), u32 the schema version written under
+//   header     "FNTS", u16 format (3), u32 the schema version written under
 //   sections   their bodies, one after another, each kind at most once
 //   directory  varint count, then per section: u8 kind, varint offset, varint length
 //   footer     u64 the directory's offset, u32 the CRC-32C of every byte before it, "FNTS"
 //
 // Sections:
-//   1 fields     varint count; per field: bytes name, u8 type, u8 flags (1 stored, 2 keyword folded, 4 text folded),
-//                u8 stemming, u8 edge n-grams (0 none, 1 some), then for some varint min, varint max
+//   1 fields     varint count; per field: bytes name, u8 type, u8 flags (1 stored, 2 keyword folded, 4 text folded,
+//                8 a token length), u8 stemming, u8 edge n-grams (0 none, 1 some), then for some varint min, varint max,
+//                then for a token length varint it (not the default)
 //   2 documents  varint count; per document in id order (bytewise): varint bytes shared with the last id, bytes the
 //                rest, varint version
 //   3 norms      per text and keyword field, in field order: per document, for a text field varint its values (a
@@ -54,12 +55,7 @@
 
 namespace fintan::segment {
 
-// Format 1 holds terms of at most kFormatOneTermBytes and fields of the default token length; format 2, written only
-// when a segment needs it, holds terms to analysis::kMaxTermBytes and a field's token length. A reader of format 1
-// alone refuses only the segments that need format 2.
-inline constexpr std::uint16_t kFormat = 1;
-inline constexpr std::uint16_t kFormatLong = 2;
-inline constexpr std::size_t kFormatOneTermBytes = 255;
+// Terms hold to analysis::kMaxTermBytes. Fintan 0.1.0 wrote formats 1 and 2, which are refused by name (check_format).
 inline constexpr std::string_view kMagic = "FNTS";
 
 // The sections' kinds, as the directory names them; every one is present, in this order.

@@ -211,7 +211,7 @@ QueryNumber query_value(const Mapping& mapping, const std::string& field, const 
   if (mapped != nullptr)
     out = query_number(*mapped, value, bound);
   else if (const auto number = number_of(value))
-    out = QueryNumber{.value = *number};
+    out.emplace().value = *number;
   if (!out) throw unsupported("failed to read [" + text_of(value) + "] as a number for the field [" + field + "]");
   return *out;
 }

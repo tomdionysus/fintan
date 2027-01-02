@@ -24,7 +24,6 @@ using segment::ByteWriter;
 using segment::FormatError;
 
 constexpr std::string_view kMagic = "FNTR";
-constexpr std::uint16_t kFormat = 1;
 constexpr std::size_t kChecksum = 4;
 constexpr std::size_t kMaxSchemaBytes = std::size_t{1} << 20;
 constexpr std::uint64_t kLastHash = std::numeric_limits<std::uint64_t>::max();
@@ -76,9 +75,9 @@ Split split_of(const ShardRange& parent, std::uint32_t low, std::uint32_t high) 
 std::string encode_record(const IndexRecord& record) {
   ByteWriter out;
   out.raw(kMagic);
-  out.u16(kFormat);
+  out.u16(segment::kFileFormat);
+  out.u64(record.incarnation);
   out.bytes(schema::encode(record.schema));
-  out.varint(record.incarnation);
   out.varint(record.next_shard);
   out.varint(record.shards.size());
   for (const auto& range : record.shards) {
@@ -99,6 +98,13 @@ std::string encode_record(const IndexRecord& record) {
   return out.take();
 }
 
+std::optional<std::uint64_t> record_incarnation(std::string_view bytes) {
+  if (bytes.size() < kMagic.size() + 2 + 8 || bytes.substr(0, kMagic.size()) != kMagic) return std::nullopt;
+  ByteReader in(bytes.substr(kMagic.size(), 2 + 8));
+  if (in.u16() < segment::kFileFormat) return std::nullopt;
+  return in.u64();
+}
+
 IndexRecord decode_record(std::string_view bytes) {
   check(bytes.size() >= kMagic.size() + 2 + kChecksum, "too short");
   const auto body = bytes.substr(0, bytes.size() - kChecksum);
@@ -106,9 +112,9 @@ IndexRecord decode_record(std::string_view bytes) {
   check(tail.u32() == segment::crc32c(body), "checksum mismatch");
   ByteReader in(body);
   check(in.raw(kMagic.size()) == kMagic, "bad magic");
-  check(in.u16() == kFormat, "unknown format");
+  segment::check_format("index record", in.u16());
+  const auto incarnation = in.u64();
   auto schema = schema::decode(in.bytes(kMaxSchemaBytes));
-  const auto incarnation = in.count(std::numeric_limits<std::uint64_t>::max());
   check(incarnation > 0, "incarnation 0");
   const auto next_shard = static_cast<std::uint32_t>(in.count(std::numeric_limits<std::uint32_t>::max()));
   const auto count = in.count(kMaxShards);

@@ -23,7 +23,6 @@ using segment::FormatError;
 
 constexpr std::string_view kManifestMagic = "FNTM";
 constexpr std::string_view kDeletesMagic = "FNTD";
-constexpr std::uint16_t kFormat = 1;
 constexpr std::uint64_t kMaxU32 = std::numeric_limits<std::uint32_t>::max();
 
 void require(bool ok, const char* what) {
@@ -41,14 +40,14 @@ std::string seal(ByteWriter& out) {
 }
 
 // The body of sealed bytes past their magic and format, once those and the checksum are checked.
-std::string_view unseal(std::string_view bytes, std::string_view magic) {
+std::string_view unseal(std::string_view bytes, std::string_view magic, std::string_view kind) {
   check(bytes.size() >= magic.size() + 2 + 4, "too short");
   const auto body = bytes.substr(0, bytes.size() - 4);
   ByteReader tail(bytes.substr(bytes.size() - 4));
   check(tail.u32() == segment::crc32c(body), "checksum mismatch");
   check(body.substr(0, magic.size()) == magic, "bad magic");
   ByteReader format(body.substr(magic.size(), 2));
-  check(format.u16() == kFormat, "unknown format");
+  segment::check_format(kind, format.u16());
   return body.substr(magic.size() + 2);
 }
 
@@ -66,7 +65,7 @@ std::string encode(const Manifest& manifest) {
   require(manifest.segments.size() <= kMaxSegments, "too many segments");
   ByteWriter out;
   out.raw(kManifestMagic);
-  out.u16(kFormat);
+  out.u16(segment::kFileFormat);
   out.bytes(manifest.lease.holder);
   out.varint(manifest.lease.epoch);
   out.zigzag(manifest.lease.since_unix_ms);
@@ -98,7 +97,7 @@ std::string encode(const Manifest& manifest) {
 }
 
 Manifest decode(std::string_view bytes) {
-  ByteReader in(unseal(bytes, kManifestMagic));
+  ByteReader in(unseal(bytes, kManifestMagic, "manifest"));
   Manifest manifest;
   manifest.lease.holder = std::string(in.bytes(kMaxIdBytes));
   check(!manifest.lease.holder.empty(), "empty holder");
@@ -173,7 +172,7 @@ std::string encode_deletes(const std::vector<bool>& deleted) {
   require(deleted.size() <= kMaxU32, "too many documents");
   ByteWriter out;
   out.raw(kDeletesMagic);
-  out.u16(kFormat);
+  out.u16(segment::kFileFormat);
   out.varint(deleted.size());
   std::string flags((deleted.size() + 7) / 8, '\0');
   for (std::size_t i = 0; i < deleted.size(); ++i)
@@ -183,7 +182,7 @@ std::string encode_deletes(const std::vector<bool>& deleted) {
 }
 
 std::vector<bool> decode_deletes(std::string_view bytes, std::uint32_t documents) {
-  ByteReader in(unseal(bytes, kDeletesMagic));
+  ByteReader in(unseal(bytes, kDeletesMagic, "deleted documents"));
   check(in.varint() == documents, "a bitmap for another number of documents");
   const auto flags = in.raw((static_cast<std::size_t>(documents) + 7) / 8);
   in.expect_done();

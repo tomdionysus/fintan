@@ -53,7 +53,7 @@ TEST(Manifest, RoundTrips) {
 TEST(Manifest, BeginsWithItsMagicAndEndsWithItsChecksum) {
   const auto bytes = encode(sample());
   ASSERT_GT(bytes.size(), 10u);
-  EXPECT_EQ(bytes.substr(0, 6), std::string("FNTM\x01\x00", 6));
+  EXPECT_EQ(bytes.substr(0, 6), std::string("FNTM\x03\x00", 6));
   const auto body = std::string_view(bytes).substr(0, bytes.size() - 4);
   const auto crc = fintan::segment::crc32c(body);
   EXPECT_EQ(bytes.substr(bytes.size() - 4),
@@ -136,7 +136,7 @@ TEST(Deletes, RoundTrip) {
     for (std::size_t i = 0; i < size; i += 3) deleted[i] = true;
     EXPECT_EQ(decode_deletes(encode_deletes(deleted), static_cast<std::uint32_t>(size)), deleted) << size;
   }
-  EXPECT_EQ(encode_deletes({true, false, true}).substr(0, 8), std::string("FNTD\x01\x00\x03\x05", 8));
+  EXPECT_EQ(encode_deletes({true, false, true}).substr(0, 8), std::string("FNTD\x03\x00\x03\x05", 8));
 }
 
 TEST(Deletes, RefusesCorruptionAndAnotherSize) {

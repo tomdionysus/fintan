@@ -50,7 +50,7 @@ jobs:
             g++ clang clang-format cmake ninja-build git ca-certificates openssl \
             curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -83,7 +83,7 @@ jobs:
             curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
             libclang-rt-19-dev llvm  # clang's sanitizer runtimes, for TSan; llvm-symbolizer, so a report names its frames
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -108,7 +108,7 @@ jobs:
             curl dpkg-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
             gnupg  # Codecov's uploader verifies its own signature
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"

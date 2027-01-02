@@ -7,8 +7,8 @@ done: at replay, a float that is infinite at its precision goes to its type's ne
 end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
 1. LDC's changes 1-7, 9 and 10 are in the format 3 document, with B11's text and table
    carrying the mend, and sent to LDC with the two reds. Step 2's code waits for LDC's answer.
-2. The README line naming `libdannan-dev=0.14.2`, LLMS.yaml `distribution`, and clearing
-   buildd's `/root/fintan-deb-0.1.0`.
+2. Clear buildd's `/root/fintan-deb-0.1.0` (the README line and LLMS.yaml `distribution`
+   are in).
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
    The code-query tool is told which release carries the fix.
 4. Steps 2-5 together, with numeric_type in the sort, then ceilings 1, 2, 5 and 6, and draft 4g.
@@ -26,9 +26,8 @@ In one screen:
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   The code-query tool keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
 - **0.1.0's arm64 debs are signed and served** (LDC checked at 13:07Z on 2027-01-02: seven
-  debs in the trixie index, each with the staged file's SHA-256). amd64 waits on hosted CI. Now due: LLMS.yaml `distribution`; the README's libfintan-dev line names
-  `libdannan-dev=0.14.2`, with the exact pin as its reason in one sentence; then clear
-  buildd's `/root/fintan-deb-0.1.0` (keep its logs until then). For 0.2.0, in this order: the
+  debs in the trixie index, each with the staged file's SHA-256). amd64 waits on hosted CI. The README's install line and LLMS.yaml
+  `distribution` are in; buildd's `/root/fintan-deb-0.1.0` is to be cleared. For 0.2.0, in this order: the
   host guide says how to make a cluster key file, and the bind error loses Boost's source
   location.
 - **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** Step 1 (the

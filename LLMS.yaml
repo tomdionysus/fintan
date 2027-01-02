@@ -266,6 +266,29 @@ dependencies:
     url: https://doi.org/10.1561/1500000019
     description: The relevance ranking, as Robertson and Zaragoza set it out.
 
+distribution:
+  packages:
+    - name: libfintan-dev
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: >-
+        The headers and the CMake package. It brings in the shared library, whose package
+        name carries the whole version, and libdannan-dev 0.14.2 and libdagda-dev 0.8.6 exactly.
+    - name: fintand
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: The Elasticsearch-compatible server and its manual page.
+    - name: fintand-auth-lugh
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: fintand's Lugh sign-in plugin.
+
 documentation:
   - title: Overview
     path: README.md

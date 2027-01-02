@@ -2,7 +2,16 @@
 
 ## Resume here
 
-**2027-01-02, 14:10Z.** In one screen:
+**2027-01-02, after step 1 (99a6367, merged to develop at 5696b7d).** Next, in order:
+1. LDC's changes 1-7, 9 and 10 go into the format 3 document. LDC gets that diff with the two
+   reds and the ES-message corrections before any step-2 code.
+2. The README line naming `libdannan-dev=0.14.2`, LLMS.yaml `distribution`, and clearing
+   buildd's `/root/fintan-deb-0.1.0`.
+3. `_cat/indices` uuid "1" (Argus noted it): make it Elasticsearch's random UUID for each index.
+   Argus is told which release carries the fix.
+4. Steps 2-5 together, with numeric_type in the sort, then ceilings 1, 2, 5 and 6, and draft 4g.
+
+In one screen:
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.

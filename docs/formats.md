@@ -3,9 +3,10 @@
 What Fintan keeps in the store, and how each kind of bytes is laid out. The byte layout of
 each format is written beside its code, in the header named, and that is the reference;
 this page is the map. Every format is format 1, and changed in place while the design settled,
-until 0.1.0 released them; from 0.1.0 on, a change is a new format number, and a release reads
-the formats before it. The segment also has format 2, written only when a segment needs it
-(below).
+until 0.1.0 released them. The segment also has format 2, written only when a segment needs it
+(below). The next minor release replaces them all with one new format and does not read
+these: it refuses an index of 0.1.0, naming its format, and leaves its files as they were, so
+an index kept with 0.1.0 is rebuilt from its source.
 
 ## What lives where
 

@@ -84,7 +84,10 @@ Buckets merge_histogram(const std::string& name, double interval, const std::vec
     throw EsError("illegal_argument_exception", "aggregation " + name + " gives more than " + std::to_string(query::kMaxBuckets) + " buckets");
   for (double number = first; number <= last; number += 1) {
     const auto found = counts.find(number);
-    out.push_back({number * interval, found == counts.end() ? 0 : found->second});
+    // Made in place: moving a Bucket in is a path GCC 14 misreads as using an unset string.
+    auto& bucket = out.emplace_back();
+    bucket.key = number * interval;
+    bucket.count = found == counts.end() ? 0 : found->second;
   }
   return out;
 }

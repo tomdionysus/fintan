@@ -1,0 +1,78 @@
+.\" Fintan - The Full-Text Index
+.\"
+.\" Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+.\" Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+.TH FINTAND 1 "2027-01-01" "fintand 0.1.0" "User Commands"
+.SH NAME
+fintand \- the Fintan full-text index server, answering the Elasticsearch API
+.SH SYNOPSIS
+.B fintand
+.RB [ \-\-config
+.IR file ]
+.RI [ option ...]
+.br
+.B fintand \-\-help
+.br
+.B fintand \-\-version
+.br
+.B fintand \-\-init\-custody
+.br
+.B fintand \-\-show\-identity
+.SH DESCRIPTION
+.B fintand
+is a node of a Fintan cluster. It serves the Elasticsearch 8 HTTP API (indexes, documents,
+bulk, search, aggregations and the common _cat and cluster endpoints) over an index kept in
+the Dagda store, replicated across the cluster's nodes.
+.PP
+Settings are read in layers, each over the last: the defaults, a YAML file, a
+.I secrets.yaml
+beside it, the environment, then the options on the command line;
+.B fintand \-\-help
+lists every setting, and the option for each that has one.
+.SH OPTIONS
+.TP
+.BR \-\-config " " \fIfile\fR ", " \-c " " \fIfile\fR
+The YAML settings file. Without it, the file named by
+.B FINTAND_CONFIG
+is read, or else
+.I /etc/fintand/config.yaml
+if it exists.
+.TP
+.B \-\-help
+Lists every setting, with its default, and exits 0.
+.TP
+.B \-\-version
+Prints the version and the Dannan version it was built with, and exits 0.
+.TP
+.B \-\-init\-custody
+Makes the node's key custody, prints its root, and exits.
+.TP
+.B \-\-show\-identity
+Prints the node's id and public key, and exits.
+.SH SIGNALS
+The first SIGTERM or SIGINT drains the node (requests under way finish, within
+.BR node.drain_ms )
+and stops it, exit 0; a second stops it at once, exit 1. SIGHUP reloads what can be
+reloaded.
+.SH EXIT STATUS
+0 on a clean stop; 1 when the node cannot start or is stopped at once; 2 when a setting
+cannot be used, with one line on stderr naming it.
+.SH ENVIRONMENT
+.TP
+.B FINTAND_CONFIG
+The settings file, when the command line names none.
+.TP
+.BI FINTAND_ name
+Any setting, its name upper-cased with dots as underscores: for example
+.BR FINTAND_CLUSTER_KEY .
+.SH FILES
+.TP
+.I /etc/fintand/config.yaml
+The settings file read when none is named.
+.TP
+.I /usr/lib/<triplet>/fintand/
+The Lugh authentication plugin, from the fintand-auth-lugh package.
+.SH SEE ALSO
+The README and docs/host-guide.md in Fintan's source, and
+.B fintand \-\-help
+for every setting.

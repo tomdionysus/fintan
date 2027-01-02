@@ -7,8 +7,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -522,6 +524,26 @@ TEST(ServerSearch, FiltersTheSourceByDottedPatterns) {
   EXPECT_EQ(filtered(R"({"_source": {"excludes": ["*b"]}})"), parsed(R"({"a": 1, "user": {"name": "n", "pass": "p", "deep": {"x": 1}}})"));
   EXPECT_EQ(fintan::server::format_date(-1), "1969-12-31T23:59:59.999Z");
   EXPECT_EQ(fintan::server::format_date(951782400000), "2000-02-29T00:00:00.000Z");
+}
+
+// As Elasticsearch 8.17.0 writes a date (DocValueFormat.DateTime, strict_date_optional_time): the year in four digits
+// or more, a plus sign past 9999 and a minus sign before 0000, over the whole range of a long; and an aggregation's
+// value (a double: an avg, a sum) made a long as Java casts it, toward zero, saturating, NaN as 0.
+TEST(ServerSearch, WritesEveryDateAsElasticsearchDoes) {
+  using fintan::server::format_date;
+  using fintan::server::format_date_value;
+  EXPECT_EQ(format_date(253402300799999), "9999-12-31T23:59:59.999Z");
+  EXPECT_EQ(format_date(253402300800000), "+10000-01-01T00:00:00.000Z");
+  EXPECT_EQ(format_date(-62167219200000), "0000-01-01T00:00:00.000Z");
+  EXPECT_EQ(format_date(-62167219200001), "-0001-12-31T23:59:59.999Z");
+  EXPECT_EQ(format_date(std::numeric_limits<std::int64_t>::max()), "+292278994-08-17T07:12:55.807Z");
+  EXPECT_EQ(format_date(std::numeric_limits<std::int64_t>::min()), "-292275055-05-16T16:47:04.192Z");
+  EXPECT_EQ(format_date_value(1.5), "1970-01-01T00:00:00.001Z");
+  EXPECT_EQ(format_date_value(2.9), "1970-01-01T00:00:00.002Z");
+  EXPECT_EQ(format_date_value(-1.5), "1969-12-31T23:59:59.999Z");
+  EXPECT_EQ(format_date_value(1e30), "+292278994-08-17T07:12:55.807Z");
+  EXPECT_EQ(format_date_value(-1e30), "-292275055-05-16T16:47:04.192Z");
+  EXPECT_EQ(format_date_value(std::numeric_limits<double>::quiet_NaN()), "1970-01-01T00:00:00.000Z");
 }
 
 namespace {

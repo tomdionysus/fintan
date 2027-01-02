@@ -7,7 +7,9 @@
 #
 # One step of CI, on Debian 13 as the nodes have it. Dannan and Dagda come from their public repositories at the tags
 # Fintan pins (DANNAN_TAG, DAGDA_TAG), built and installed into one prefix, library only, under the same compiler and
-# sanitizer as the step: DANNAN_SANITIZE, Dannan's one switch, which Dagda and Fintan honour by the same name.
+# sanitizer as the step: DANNAN_SANITIZE, Dannan's one switch, which Dagda and Fintan honour by the same name. Lugh's
+# client comes the same way at LUGH_TAG, the one the packages build against, and every step but coverage builds the
+# Lugh plugin, so each gate compiles and tests what the packages ship (the coordinator's ruling, 2027-01-01).
 # Modelled on Anghammarad's and Dagda's tools/ci.sh.
 #
 #   tools/ci.sh check     the header block on every source file, and clang-format
@@ -19,12 +21,15 @@
 #                         targets, to build-ci/coverage.info
 #
 # CC and CXX choose the compiler of release, asan and coverage; JOBS the parallelism. The gates of record run on the
-# build cluster under a claim, at nice 19 (CLAUDE.md).
+# build cluster under a claim, at nice 19 (CLAUDE.md). `release` is GCC, as Debian's packages are built, and it is a
+# gate of every merge to develop, not of a release only: from 2026-12-14 to 2027-01-01 no gate built with GCC, and 19
+# -Werror faults gathered unseen (the coordinator's ruling, 2027-01-01).
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|stack|release|asan|tsan|coverage}
 DANNAN_TAG=${DANNAN_TAG:-0.14.2}
 DAGDA_TAG=${DAGDA_TAG:-0.8.6}
+LUGH_TAG=${LUGH_TAG:-0.8.1}
 JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci
@@ -33,7 +38,8 @@ PREFIX=$WORK/stack
 stack() { # build type, then extra cmake arguments: Dannan, then Dagda on it, into $PREFIX
   type=$1
   shift
-  rm -rf "$WORK/dannan-src" "$WORK/dannan-build" "$WORK/dagda-src" "$WORK/dagda-build" "$PREFIX"
+  rm -rf "$WORK/dannan-src" "$WORK/dannan-build" "$WORK/dagda-src" "$WORK/dagda-build" "$WORK/lugh-src" \
+    "$WORK/lugh-build" "$PREFIX"
   git clone --quiet --depth 1 --branch "$DANNAN_TAG" https://github.com/tomdionysus/dannan.git "$WORK/dannan-src"
   # The stack's Boost, the version that Dannan pins, by Dannan's own step: installed unless it is already
   # (dannan-boost<major.minor>-dev, under /opt/dannan; root or sudo).
@@ -47,6 +53,17 @@ stack() { # build type, then extra cmake arguments: Dannan, then Dagda on it, in
     -DDAGDA_BUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX" "$@"
   cmake --build "$WORK/dagda-build" -j "$JOBS"
   cmake --install "$WORK/dagda-build"
+}
+
+lugh() { # build type, then extra cmake arguments: lugh_client alone, on the Dannan in $PREFIX, into $PREFIX
+  type=$1
+  shift
+  git clone --quiet --depth 1 --branch "$LUGH_TAG" https://github.com/tomdionysus/lugh.git "$WORK/lugh-src"
+  # Not LUGH_SANITIZE: it builds its own Dannan and then installs no client. The sanitizer is given as flags instead.
+  cmake -S "$WORK/lugh-src" -B "$WORK/lugh-build" -G Ninja -DCMAKE_BUILD_TYPE="$type" -DLUGH_BUILD_NODE=OFF \
+    -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX" "$@"
+  cmake --build "$WORK/lugh-build" -j "$JOBS"
+  cmake --install "$WORK/lugh-build"
 }
 
 fintan() { # build type, then extra cmake arguments; warnings are errors unless an argument says otherwise
@@ -68,11 +85,16 @@ package() { # install the build, then build and run a host of the installed pack
   LD_LIBRARY_PATH="$libs" "$WORK/package/consumer/consumer" "$version"
 }
 
-instrumented() { # a sanitizer's symbol prefix: both stack libraries the suite loads must carry it
-  for name in dannan dagda; do
-    lib=$(find "$PREFIX" -name "lib$name.so.*" -type f | sort | sed -n 1p)
-    [ -n "$lib" ] || { echo "no lib$name.so under $PREFIX" >&2; exit 1; }
-    count=$(nm -D "$lib" | grep -c "$1" || true)
+instrumented() { # a sanitizer's symbol prefix: the stack libraries, Lugh's client and the plugin must carry it
+  dannan=$(find "$PREFIX" -name "libdannan.so.*" -type f | sort | sed -n 1p)
+  dagda=$(find "$PREFIX" -name "libdagda.so.*" -type f | sort | sed -n 1p)
+  client=$(find "$PREFIX" -name "liblugh_client.a" -type f | sort | sed -n 1p)
+  plugin=$(find "$WORK/fintan" -name "fintand_auth_lugh.so" -type f | sort | sed -n 1p)
+  for lib in "$dannan" "$dagda" "$client" "$plugin"; do
+    [ -n "$lib" ] || { echo "missing: libdannan.so, libdagda.so, liblugh_client.a or the plugin" >&2; exit 1; }
+    # A static archive has no dynamic table: its objects' own symbols are read.
+    case "$lib" in *.a) table="" ;; *) table=-D ;; esac
+    count=$(nm $table "$lib" 2>/dev/null | grep -c "$1" || true)
     echo "$lib: $count $1 symbols"
     [ "$count" -gt 0 ] || { echo "not instrumented: $lib" >&2; exit 1; }
   done
@@ -101,15 +123,21 @@ case "$STEP" in
     ;;
   release)
     stack Release
-    fintan Release
+    lugh Release
+    fintan Release -DFINTAN_BUILD_AUTH_LUGH=ON
     suite ./fintan_tests
     package
     ;;
   asan)
     # Every library a sanitizer build links is built with that sanitizer, or only Fintan's own code is checked.
     stack RelWithDebInfo -DDANNAN_SANITIZE=address
+    # LUGH_HARDEN off: it adds _FORTIFY_SOURCE, which LUGH_SANITIZE would have left out, the sanitizer's checks replacing it.
+    # GCC 14 under ASan warns that boost::json::storage_ptr::release() writes through a null pointer; it runs only while
+    # the pointer is shared, and the constructor that marks it so requires one not null: -Wstringop-overflow, a warning.
+    lugh RelWithDebInfo -DLUGH_HARDEN=OFF \
+      "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -Wno-error=stringop-overflow"
     # GCC 14's std::regex raises -Wmaybe-uninitialized under the sanitizers, so warnings are not errors here.
-    fintan RelWithDebInfo -DFINTAN_WARNINGS_AS_ERRORS=OFF -DDANNAN_SANITIZE=address
+    fintan RelWithDebInfo -DFINTAN_WARNINGS_AS_ERRORS=OFF -DDANNAN_SANITIZE=address -DFINTAN_BUILD_AUTH_LUGH=ON
     instrumented __asan_
     suite env ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./fintan_tests
     ;;
@@ -118,7 +146,9 @@ case "$STEP" in
     # shellcheck disable=SC2086
     stack RelWithDebInfo $clang -DDANNAN_SANITIZE=thread
     # shellcheck disable=SC2086
-    fintan RelWithDebInfo $clang -DDANNAN_SANITIZE=thread
+    lugh RelWithDebInfo $clang -DLUGH_HARDEN=OFF -DCMAKE_CXX_FLAGS=-fsanitize=thread
+    # shellcheck disable=SC2086
+    fintan RelWithDebInfo $clang -DDANNAN_SANITIZE=thread -DFINTAN_BUILD_AUTH_LUGH=ON
     instrumented __tsan_
     # Dannan's suppressions, the stack's one list (proven false positives, each with its reason).
     supp="$WORK/dannan-src/dannan/test/tsan-suppressions.txt"

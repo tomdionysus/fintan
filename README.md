@@ -59,16 +59,21 @@ library alone. [`docs/host-guide.md`](docs/host-guide.md) is the host's guide: w
 ports, the document source, ticking, acknowledging, searching and status.
 [`docs/formats.md`](docs/formats.md) maps what Fintan keeps in the store.
 
+**0.1.0's indexes are not read by the next minor release.** It replaces the stored formats
+with one new format, refuses an index of 0.1.0 with an error naming its format, and leaves
+the old files untouched. Keep every index rebuildable from its source.
+
 ### The Lugh plugin
 
 With `lugh-dev` 0.8.0 as well, `-DFINTAN_BUILD_AUTH_LUGH=ON` builds `fintand_auth_lugh.so`,
-installed in `lib/fintand/`. It takes bearer tokens, checked against the keys each Lugh
-publishes, and with `ldap` set, a user and password, checked by a bind over LDAPS.
+installed in `lib/fintand/` (by the `fintand-auth-lugh` package, in `/usr/lib/<triplet>/fintand/`).
+It takes bearer tokens, checked against the keys each Lugh publishes, and with `ldap` set, a
+user and password, checked by a bind over LDAPS.
 
 ```yaml
 auth:
   plugin:
-    path: /usr/lib/fintand/fintand_auth_lugh.so
+    path: /usr/lib/aarch64-linux-gnu/fintand/fintand_auth_lugh.so
     settings:
       issuers: [https://lugh.example]  # each Lugh whose tokens are taken
       audience: fintan                 # what a token must be for

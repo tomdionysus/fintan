@@ -49,12 +49,12 @@ struct Case {
 
 struct Conformance {
   std::vector<Case> cases;
-  std::vector<bool> in_part1;  // by code point: listed as c1 in part 1
+  std::vector<std::uint8_t> in_part1;  // by code point: listed as c1 in part 1 (bytes: GCC 14 misreads vector<bool>'s fill)
 };
 
 Conformance conformance() {
   Conformance out;
-  out.in_part1.assign(0x110000, false);
+  out.in_part1.assign(0x110000, 0);
   std::istringstream lines(data_file("NormalizationTest.txt"));
   std::string line;
   bool part1 = false;
@@ -71,7 +71,7 @@ Conformance conformance() {
       std::getline(fields, field, ';');
       column = hex_sequence(field);
     }
-    if (part1 && each.c[0].size() == 1) out.in_part1[each.c[0][0]] = true;
+    if (part1 && each.c[0].size() == 1) out.in_part1[each.c[0][0]] = 1;
     out.cases.push_back(std::move(each));
   }
   return out;

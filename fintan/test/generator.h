@@ -65,7 +65,7 @@ class Generator {
     std::vector<Document> out;
     for (std::size_t i = 0; i < most; ++i) {
       if (chance(20)) continue;
-      char id[8];
+      char id[24];  // "d" and a size_t, which GCC counts at its widest
       std::snprintf(id, sizeof id, "d%02zu", i);
       Document document{id, 1, {}};
       auto& values = document.values;

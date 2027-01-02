@@ -153,7 +153,12 @@ dannan::json::object search_reply(const std::vector<SearchedIndex>& parts, const
 // enclosing object's, and no exclude pattern matches it; an object partly included keeps what its fields keep.
 dannan::json::object filter_source(const dannan::json::object& source, const SourceFilter& filter);
 
-// Milliseconds since the Unix epoch as Elasticsearch writes a date: yyyy-MM-ddTHH:mm:ss.SSSZ, in UTC.
+// Milliseconds since the Unix epoch as Elasticsearch writes a date: yyyy-MM-ddTHH:mm:ss.SSSZ, in UTC, the year with a
+// plus sign past 9999 and a minus sign before 0000 (strict_date_optional_time), over a long's whole range.
 std::string format_date(std::int64_t milliseconds);
+
+// An aggregation's value on a date field (an avg, a sum: a double) as a date, made milliseconds as Elasticsearch's
+// DocValueFormat.DateTime makes it, by Java's cast: toward zero, the long's bounds past them, NaN as 0.
+std::string format_date_value(double milliseconds);
 
 }  // namespace fintan::server

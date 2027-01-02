@@ -124,7 +124,9 @@ TEST(LocalToken, AFileHoldingAnythingButOneTokenStopsTheStart) {
     file.state = {.exists = true, .regular = true, .mode = 0600, .owned = true, .text = text};
     const auto why = refusal(file);
     ASSERT_TRUE(why) << text;
-    if (text.size() > 1) EXPECT_EQ(why->find(text), std::string::npos) << *why;
+    if (text.size() > 1) {
+      EXPECT_EQ(why->find(text), std::string::npos) << *why;
+    }
   }
   file.state = {.exists = true, .regular = false, .mode = 0600, .owned = true, .text = kGiven};
   EXPECT_TRUE(refusal(file));

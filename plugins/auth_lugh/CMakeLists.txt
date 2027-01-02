@@ -21,5 +21,10 @@ set_target_properties(fintan_auth_lugh PROPERTIES PREFIX "" OUTPUT_NAME fintand_
                                                  LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/exports.map)
 target_include_directories(fintan_auth_lugh PRIVATE ${PROJECT_SOURCE_DIR}/server/include)
 target_link_libraries(fintan_auth_lugh PRIVATE fintan_auth_lugh_parts fintan_warnings)
-target_link_options(fintan_auth_lugh PRIVATE -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map -Wl,--no-undefined)
+target_link_options(fintan_auth_lugh PRIVATE -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map)
+# Every symbol resolved at link time, except under a sanitizer: clang links a sanitizer's runtime into the program
+# alone, so a sanitized module leaves the runtime's symbols (__tsan_init, __asan_init) for fintand to provide.
+if(DANNAN_SANITIZE STREQUAL "")
+  target_link_options(fintan_auth_lugh PRIVATE -Wl,--no-undefined)
+endif()
 install(TARGETS fintan_auth_lugh LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fintand)

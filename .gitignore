@@ -1,2 +1,15 @@
 CLAUDE.local.md
 build/
+# Written by tools/build-deb.sh and dpkg-buildpackage.
+/build-deb/
+/debian/changelog
+/debian/build/
+/debian/tmp/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/libfintan*/
+/debian/fintand/
+/debian/fintand-auth-lugh/

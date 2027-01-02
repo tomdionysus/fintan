@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -1861,8 +1862,6 @@ json::value count_json(std::uint64_t value) { return static_cast<std::int64_t>(v
 
 bool is_date(const std::string& type) { return type == "date" || type == "date_nanos"; }
 
-std::string date_text(double milliseconds) { return format_date(static_cast<std::int64_t>(std::llround(milliseconds))); }
-
 // Whether the pattern matches the text, '*' standing for any run of characters (dots included); with `prefix`, whether
 // it matches some text that begins with this one.
 bool glob(std::string_view pattern, std::string_view text, bool prefix) {
@@ -1974,7 +1973,7 @@ json::value sort_json(const query::SortValue& value) {
 // A value of a hit's fields, as Elasticsearch gives it: a date's as its text, a boolean's as true or false.
 json::value field_json(const query::SortValue& value, const std::string& field_type) {
   if (const auto* term = std::get_if<std::string>(&value)) return field_type == "boolean" ? json::value(*term == "true") : json::value(*term);
-  if (const auto* number = std::get_if<double>(&value)) return is_date(field_type) ? json::value(date_text(*number)) : number_json(*number);
+  if (const auto* number = std::get_if<double>(&value)) return is_date(field_type) ? json::value(format_date_value(*number)) : number_json(*number);
   return nullptr;
 }
 
@@ -1988,7 +1987,7 @@ void put_key(json::object& bucket, const query::SortValue& key, const std::strin
       bucket["key"] = *term;
     }
   } else if (const auto* number = std::get_if<double>(&key)) {
-    if (is_date(field_type)) bucket["key_as_string"] = date_text(*number);
+    if (is_date(field_type)) bucket["key_as_string"] = format_date_value(*number);
     bucket["key"] = number_json(*number);
   } else {
     bucket["key"] = nullptr;
@@ -2034,7 +2033,7 @@ std::pair<std::string, json::object> aggregation_json(const AggregationShape& sh
   // A value null when no value was seen (a sum is then 0), and its date beside it on a date field.
   const auto put = [&](std::string_view name, double value, bool nullable) {
     out[name] = empty && nullable ? json::value(nullptr) : number_json(value);
-    if (date && !empty) out[std::string(name) + "_as_string"] = date_text(value);
+    if (date && !empty) out[std::string(name) + "_as_string"] = format_date_value(value);
   };
   switch (shape.kind) {
     case AggregationKind::kStats:
@@ -2081,11 +2080,23 @@ std::string format_date(std::int64_t milliseconds) {
   const auto day = day_of_year - (153 * shifted + 2) / 5 + 1;
   const auto month = shifted < 10 ? shifted + 3 : shifted - 9;
   const auto year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
-  char out[48];
-  std::snprintf(out, sizeof out, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", static_cast<long long>(year), static_cast<long long>(month),
-                static_cast<long long>(day), static_cast<long long>(rest / 3600000), static_cast<long long>(rest / 60000 % 60),
+  // The year as strict_date_optional_time prints it: four digits at least, a plus sign past 9999, a minus sign before 0.
+  // A long's milliseconds reach years of nine digits, so out holds every date; it is sized for seven long longs at
+  // their widest all the same.
+  const char* const sign = year > 9999 ? "+" : year < 0 ? "-" : "";
+  char out[160];
+  std::snprintf(out, sizeof out, "%s%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03lldZ", sign, static_cast<long long>(year < 0 ? -year : year),
+                static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / 3600000), static_cast<long long>(rest / 60000 % 60),
                 static_cast<long long>(rest / 1000 % 60), static_cast<long long>(rest % 1000));
   return out;
+}
+
+std::string format_date_value(double milliseconds) {
+  constexpr double kPast = 9223372036854775808.0;  // 2^63, the first double past a long
+  if (std::isnan(milliseconds)) return format_date(0);
+  if (milliseconds >= kPast) return format_date(std::numeric_limits<std::int64_t>::max());
+  if (milliseconds <= -kPast) return format_date(std::numeric_limits<std::int64_t>::min());
+  return format_date(static_cast<std::int64_t>(milliseconds));  // toward zero, as Java's cast
 }
 
 SourceFilter parse_source(const json::value& value) { return source_filter(value); }

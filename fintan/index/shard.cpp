@@ -313,8 +313,8 @@ std::vector<std::size_t> choose_merge(const std::vector<SegmentEntry>& segments,
 }
 
 struct ShardWriter::Merging {
-  Merging(std::vector<SegmentEntry> inputs, std::vector<std::vector<bool>> deleted, schema::Schema schema)
-      : inputs(std::move(inputs)), deleted(std::move(deleted)), schema(std::move(schema)) {}
+  Merging(std::vector<SegmentEntry> read, std::vector<std::vector<bool>> gone, schema::Schema with)
+      : inputs(std::move(read)), deleted(std::move(gone)), schema(std::move(with)) {}
 
   // On the background: reads the inputs, merges them and writes the output, catching what that throws; the writer reads
   // the result once done is set.

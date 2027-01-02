@@ -1,0 +1,53 @@
+#!/usr/bin/make -f
+#
+# Fintan - The Full-Text Index
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# The CMake install rules say where everything goes; this splits it between the
+# library, its development files, the server and its Lugh plugin. The library's
+# package is named for its SONAME, the whole version, and debian/control names it.
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+
+LIBRARY := $(shell sed -n 's/^Package: \(libfintan[0-9].*\)/\1/p' debian/control)
+
+ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+TESTS = OFF
+else
+TESTS = ON
+endif
+
+%:
+	dh $@ --buildsystem=cmake+ninja --builddirectory=debian/build
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DFINTAN_BUILD_TESTING=$(TESTS) \
+		-DFINTAN_BUILD_AUTH_LUGH=ON
+
+# The test binary rather than ctest: every test is in it. Every connection the
+# tests make is on the loopback interface.
+override_dh_auto_test:
+ifeq ($(TESTS),ON)
+	cd debian/build && ./fintan_tests
+endif
+
+# The SONAME is the whole version, and the package is named for it, so the name alone
+# holds a host to this release; -V asks for at least the package's own version.
+override_dh_makeshlibs:
+	dh_makeshlibs -V
+
+# One path to each call: given several, dh_install takes the last as the
+# destination. The glob is quoted for dh_install to expand under debian/tmp.
+override_dh_install:
+	dh_install -p$(LIBRARY) 'usr/lib/$(DEB_HOST_MULTIARCH)/libfintan.so.*'
+	dh_install -plibfintan-dev usr/include/fintan
+	dh_install -plibfintan-dev usr/include/fintand
+	dh_install -plibfintan-dev usr/lib/$(DEB_HOST_MULTIARCH)/libfintan.so
+	dh_install -plibfintan-dev usr/lib/$(DEB_HOST_MULTIARCH)/cmake/fintan
+	dh_install -pfintand usr/bin/fintand
+	dh_install -pfintand-auth-lugh usr/lib/$(DEB_HOST_MULTIARCH)/fintand

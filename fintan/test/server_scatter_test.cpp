@@ -127,7 +127,9 @@ TEST(ServerScatterNodes, ANodeLeavingMovesOnlyItsOwnShards) {
     const auto node = node_for(all, "mail", 1, shard);
     ++held[node];
     const auto after = node_for(fewer, "mail", 1, shard);
-    if (node != "b") EXPECT_EQ(after, node) << shard;
+    if (node != "b") {
+      EXPECT_EQ(after, node) << shard;
+    }
     EXPECT_NE(after, "b");
   }
   for (const auto& node : all) EXPECT_NEAR(held[node], 1000, 150) << node;

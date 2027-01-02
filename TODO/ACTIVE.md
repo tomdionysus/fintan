@@ -2,7 +2,7 @@
 
 ## Resume here
 
-**2027-01-02, 12:20Z.** In one screen:
+**2027-01-02, 12:40Z.** In one screen:
 - **0.1.0 is tagged** (annotated 2b3553a on b3396be; main and develop there; LDC and Argus
   told; record in COMPLETED). Hosted CI cannot run (billing): amd64 from the same tag later.
   Argus keeps its index as a cache rebuilt from source, so format 3's refusal is fine there.
@@ -12,13 +12,12 @@
   buildd's `/root/fintan-deb-0.1.0` (keep its logs until then). For 0.2.0, in this order: the
   host guide says how to make a cluster key file, and the bind error loses Boost's source
   location.
-- **Then format 3, flattened (Tom, Decisions).** The amendment
-  (`TODO/2027-01-01-format-3.md`, uncommitted) is rewritten: one format for every file with a
-  format byte, 0.1.0's refused by name and left untouched, LDC's two reds, A9 and the gate
-  withdrawn. Still to fill in: the A4 SIZES (the measure worktree's `report_sizes` on
-  buildd's release tree, `MeasureDagda.DISABLED_SegmentOpen`, extrapolated to 18k files at
-  234 MB and 82k at 1.3 GB). Commit as one, send LDC the id (A1-A10, B11, B12). Then step 1,
-  steps 2-5 together, ceilings 1, 2, 5 and 6, draft 4g.
+- **Format 3, flattened (Tom, Decisions): the amendment is committed (490ed31) and with LDC
+  for its ruling.** A4 measured: at most 1.34% added on the 4,000-file segment, 82% of it skip
+  entries; 3.5 MB on 234 MB, 16 MB on 1.3 GB. On the ruling: step 1 (the whole-number and
+  time types), steps 2-5 together (starting with the two reds on a store the tagged 0.1.0
+  wrote), ceilings 1, 2, 5 and 6, draft 4g. The measure worktree's `report_sizes` stays
+  uncommitted on `measure/segment-open`; the run is measured again after step 5.
 - **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at
   `/home/tom/tirml/fintan-trial1`; a slice of about 1.2-1.5 GB of NDJSON, not cut yet. Sent:
   2.5-4 GB on disk, data limit 20 GB, memory the limit (7.5 GB; segments decoded whole), its
@@ -29,7 +28,7 @@
 - **Later, once the plugin is on a Lugh built on Dannan 0.15 or later:** remove
   `keep_plugin_mapped()` from `auth_lugh_test.cpp`. LDC takes Lugh's HttpsClient clock to Lugh.
 - **Open:** the `settle_absence` proof waits for Dagda 0.9.0.
-- **Who waits:** LDC (the design id); Tom (signing and upload, told by LDC);
+- **Who waits:** me on LDC (the format 3 ruling); Tom (signing and upload, told by LDC);
   Tir ML (the trial config); Argus (0.2.0 on the served packages). Dagda tells me when
   0.9.0's DATA shortfall lands. Leave `feature/write-level` unmerged and the "one-node-down
   case" stash alone.

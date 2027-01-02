@@ -761,6 +761,41 @@ TEST(ServerApi, DISABLED_ALongPast2To53IsExact) {
   EXPECT_EQ(term->body->at("hits").at("hits"), parsed(R"([{"_index": "l", "_id": "1", "_score": 1.0}])"));
 }
 
+// B11: a document accepted once is never refused later. A stored source holding 300 in a byte and 1e39 in a float, as
+// the store holds what a client sent before the API's range checks, is indexed when the shard is rebuilt whole from it:
+// the shard holds the document, with no refusal, and answers for it.
+TEST(ServerApi, AShardRebuiltWholeIndexesItsSourceAsItWasAccepted) {
+  FakeCluster documents, space;
+  Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = 1});
+  Node b(documents, space, "b", ApiOptions{.cluster_uuid = "", .shards = 1});
+  ASSERT_TRUE(call(a.api, Verb::put, "/r", R"({"mappings": {"properties": {"b": {"type": "byte"}, "f": {"type": "float"}, "t": {"type": "keyword"}}}})"));
+  a.store.put("r", "1", R"({"b": 300, "f": 1e39, "t": "kept"})");  // behind the API, which would refuse it
+  a.indexes.tick(0);
+  a.indexes.tick(2000);
+
+  documents.take_over("r", "b");  // a shard's writer is its index's owner
+  space.hide_objects();
+  const auto bound = fintan::index::IndexesBounds{}.missing_ms;
+  b.indexes.changed("r");
+  b.indexes.tick(3000);
+  const auto report = b.indexes.tick(3000 + bound);
+  EXPECT_TRUE(report.unreadable.empty());
+  ASSERT_EQ(report.rebuilt.size(), 1u);
+  b.indexes.tick(4000 + bound);
+  b.indexes.tick(6000 + bound);
+
+  const auto found = call(b.api, Verb::post, "/r/_search", R"({"query": {"term": {"t": "kept"}}})");
+  ASSERT_TRUE(found && found->body);
+  ASSERT_EQ(found->status, Status::ok);
+  const auto& hits = found->body->at("hits").at("hits").as_array();
+  ASSERT_EQ(hits.size(), 1u);
+  EXPECT_EQ(hits[0].at("_id"), "1");
+  EXPECT_EQ(hits[0].at("_source"), parsed(R"({"b": 300, "f": 1e39, "t": "kept"})"));  // the source as it was sent
+  const auto by_float = call(b.api, Verb::post, "/r/_search", R"({"query": {"range": {"f": {"gte": 1e38}}}, "_source": false})");
+  ASSERT_TRUE(by_float && by_float->body);
+  EXPECT_EQ(by_float->body->at("hits").at("total").at("value"), 1);
+}
+
 // A bulk's took is the steady time from its start to its answer, in whole milliseconds, rounded down.
 TEST(ServerApi, ABulksTookIsItsTime) {
   FakeCluster documents, space;

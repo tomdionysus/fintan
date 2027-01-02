@@ -35,8 +35,28 @@ checks everything there):
   start 0, starts never falling, each base its block's first start; a sparse row at least one
   value, an all row exactly one; the count of values within the bytes before reading; values
   ascending per document (keyword ordinals strictly, f64 finite); bounds equal to the block's.
-- Open question for LDC: section 2's norms encodings (A1), step 2 or with the columns read in
-  place in step 4.
+- LDC's rulings (2027-01-02, 16:55Z): range skipping and its red move to step 4; the red
+  there includes an empty dense block under a range from the type's least to its greatest.
+  NORMS' encodings (A1) come in step 2 too, the same choosing code, decoded at open into
+  today's vectors. Conditions: (a) the choice by exact size, starts and bounds included, with
+  a test one document either side of the crossover, for columns and for norms; all only where
+  each document has exactly one value. (b) keyword columns carry bounds. (c) -0.0 and 0.0: a
+  bound's least is -0.0 if any of the block's least zeros is, its greatest 0.0 if any is
+  (bounds order -0.0 before 0.0), so the same documents give the same bytes, merge as write;
+  one case. (d) a double column's empty block writes (+infinity, -infinity). (e) every count
+  and start is checked against the bytes left before anything is allocated from it. Bounds
+  tested in step 2: the writer's against every block, the three encodings, an empty dense
+  block, a short last block; open refuses a bound that is not its block's.
+- LIMITS (LDC): a flush ends a segment before a limit and a merge stops taking sources before
+  one (ask before adding), each with a test at a small width, in step 2 or named on the list
+  before steps 2-5 reach develop. A single document past a limit alone is refused when
+  indexed, not at flush.
+- FROZEN BYTES corrected (LDC): at step 2 freeze only what is final, the shard codec 4 and the
+  files no later step touches (record, manifest, schema). The segment's frozen bytes come after
+  step 5, before steps 2-5 reach develop, and stay a condition of any 0.2.0 tag.
+- In the tree now: segment.h's column description and ColumnEncoding/kColumnBlock; writer.h's
+  Limits; writer.cpp's write_column and the columns section. Not yet: the -0.0 order in bounds,
+  the reader, norms, flush/merge asking first, tests.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**

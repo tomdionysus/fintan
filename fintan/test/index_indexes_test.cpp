@@ -19,6 +19,7 @@
 
 #include "fintan/index/indexes.h"
 #include "fintan/index/manifest.h"
+#include "fintan/index/record.h"
 #include "fintan/index/shard.h"
 #include "fintan/index/source.h"
 #include "fintan/reference/reference_index.h"
@@ -636,6 +637,34 @@ TEST(IndexesWriting, AWriterOfAnIndexMadeAgainCommitsNothingBack) {
   on_a.tick(0);
   ASSERT_TRUE(on_b.drop("mail"));
   ASSERT_TRUE(on_b.create("mail", schema()));
+  on_a.tick(1000);  // due, but its index is another
+  EXPECT_EQ(on_a.writers(), 0u);
+  EXPECT_EQ(registers_under(cluster, "mail/"), 0u);
+  EXPECT_EQ(sole(on_b.committed("mail")), "");
+  EXPECT_TRUE(ids_of(on_b.search("mail", everything())).empty());
+}
+
+// The same when the earlier index's record was damaged before its drop, so gives the drop no incarnation: the name's
+// count stands beside the record, not in it, so the new index is the next incarnation all the same, and the earlier
+// index's writer, at 1, commits nothing into it.
+TEST(IndexesWriting, AWriterOfAnIndexMadeAgainPastADamagedRecordCommitsNothingBack) {
+  FakeCluster cluster;
+  FakeSource source;
+  FakeNode a(cluster, "n1");
+  FakeNode b(cluster, "n2");
+  Indexes on_a(a, a, a, at_once, source);
+  Indexes on_b(b, b, b, at_once, source);
+  ASSERT_TRUE(on_a.create("mail", schema()));
+  source.put("mail", "x");
+  on_a.changed("mail");
+  on_a.tick(0);
+  const std::string record_at = std::string(fintan::index::kRecordPrefix) + "mail";
+  auto damaged = *b.read(record_at);
+  damaged[13] = '\xff';
+  b.commit({fintan::store::RegisterOp::put(record_at, damaged, {})});
+  ASSERT_TRUE(on_b.drop("mail"));
+  ASSERT_TRUE(on_b.create("mail", schema()));
+  EXPECT_EQ(fintan::index::decode_record(*b.read(record_at)).incarnation, 2u);
   on_a.tick(1000);  // due, but its index is another
   EXPECT_EQ(on_a.writers(), 0u);
   EXPECT_EQ(registers_under(cluster, "mail/"), 0u);

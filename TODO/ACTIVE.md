@@ -2,9 +2,12 @@
 
 ## Resume here
 
-**2027-01-02, 16:10Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-6490c84; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
+**2027-01-02, 16:40Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+22cc2e2; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
 unsigned_long). Next to LDC: the diff from 31bc6a7, with the columns and the items owed below.
+In the working tree, uncommitted: items a, b, c, d, e (codec) and f below. The suite was 500
+of 500 on neptune before the new tests of b, d and e; those are not built yet. Next: build,
+break each new test once, `tools/ci.sh check`, then commit.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**
@@ -27,6 +30,17 @@ Next, in order:
       code-query tool.
    g. segment_fuzz.cpp: its seed input gains a kLong and a kUnsignedLong field. It must build
       and run in the acceptance, with fuzzing on.
+   h. tools/ci.sh's check step (line 111) lists files with `git ls-files` inside $(...), so in a
+      tree with no repository it checks nothing and passes. It must fail on an empty list and
+      print how many files it checked (LDC's ruling of 2026-12-11; copy Dagda's tools/ci.sh,
+      step check). Red: the step run in a tree without .git fails. Before step 2's acceptance,
+      and that run's check shows its count.
+   Done in the tree: a (`query::check_numbers`, red seen: nothing threw), b
+   (query_search_test.cpp), c (fields n and u; its red was the shard differential's stats sum,
+   -1 against 0 at seed 506, which led to the exact whole sum in Decisions), d
+   (`KeepsLongsAndUnsignedLongsExactAtTheEndsOfTheirTypes`), e's codec part, and f. Left of e: a
+   terms query and terms keys past 2^53 at the server, and merge_terms with one index's keys
+   doubles (server_merge_test).
 1. The columns (A1, A2): fixed-width i64/u64 columns (section 2), shard codec 3 refused
    by name (A10), and `numeric_type` in the sort (today refused as an unknown option).
    Also compile segment_fuzz.cpp (fuzzing is off on neptune) in the -Werror acceptance run.
@@ -349,6 +363,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **2027-01-02, a whole field's stats sum is exact** (`query::WholeSum`, 128 bits, carried in
+  `AggregationCounts::whole_sum` and the shard codec). Summed as doubles part by part, a long
+  field's sum near 2^63 depended on the split into segments (-1 against 0 in the shard
+  differential), breaking the promise that a shard's sum equals the reference index's to the
+  bit. Elasticsearch turns each long to a double and sums with Kahan compensation; an exact
+  sum rounded once is at least as close, and does not depend on the order. A number field's
+  sum is unchanged. The shard codec stays at version 4, which no release has carried.
 
 - **2027-01-02, an unsigned long is held shifted by 2^63 in memory** (Elasticsearch's own
   way), so the integers of every whole field (time, long, unsigned long) order as signed

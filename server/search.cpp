@@ -2038,8 +2038,8 @@ void put_key(json::object& bucket, const query::SortValue& key, const std::strin
   } else if (const auto* whole = std::get_if<std::int64_t>(&key)) {
     if (is_date(field_type)) bucket["key_as_string"] = format_date(*whole);
     bucket["key"] = *whole;
-  } else if (const auto* whole = std::get_if<std::uint64_t>(&key)) {
-    bucket["key"] = *whole;
+  } else if (const auto* unsigned_whole = std::get_if<std::uint64_t>(&key)) {
+    bucket["key"] = *unsigned_whole;
   } else {
     bucket["key"] = nullptr;
   }

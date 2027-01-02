@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <climits>
 #include <cstdint>
 #include <random>
 #include <string>
@@ -34,12 +35,32 @@ inline Schema schema() {
   Field title{"title", FieldType::kText, false, {}, false};
   title.analyser.edge_ngrams = fintan::analysis::EdgeNgrams{2, 4};
   return Schema({body, title, Field{"tag", FieldType::kKeyword, false, {}, true}, Field{"code", FieldType::kKeyword, false, {}, false},
-                 Field{"size", FieldType::kNumber, false, {}, false}, Field{"when", FieldType::kTime, false, {}, false}});
+                 Field{"size", FieldType::kNumber, false, {}, false}, Field{"when", FieldType::kTime, false, {}, false},
+                 Field{"n", FieldType::kLong, false, {}, false}, Field{"u", FieldType::kUnsignedLong, false, {}, false}});
 }
 
 inline const std::vector<std::string> kWords = {"red", "fox", "dog", "the", "run", "runs", "running", "blue", "cat", "Fox", "quick", "jump"};
 inline const std::vector<std::string> kTags = {"x", "y", "Y", "z", "w"};
 inline const std::vector<std::string> kCodes = {"A", "b", "B"};
+// Whole numbers at the ends of their types and either side of 2^53, where a double no longer holds every one.
+inline const std::vector<std::int64_t> kLongs = {
+    INT64_MIN, INT64_MIN + 1, -(std::int64_t{1} << 53) - 1, -1, 0, 1, std::int64_t{1} << 53, (std::int64_t{1} << 53) + 1, INT64_MAX - 1, INT64_MAX};
+inline const std::vector<std::uint64_t> kUnsignedLongs = {
+    0, 1, std::uint64_t{1} << 53, (std::uint64_t{1} << 53) + 1, (std::uint64_t{1} << 63) - 1, std::uint64_t{1} << 63, UINT64_MAX - 1, UINT64_MAX};
+// A range's bound on them: each kind of number, fractions, and the doubles 2^53, 2^63 and 2^64.
+inline const std::vector<query::Number> kWholeBounds = {query::Number{std::int64_t{0}},
+                                                        query::Number{INT64_MIN},
+                                                        query::Number{INT64_MAX},
+                                                        query::Number{std::int64_t{1} << 53},
+                                                        query::Number{(std::uint64_t{1} << 53) + 1},
+                                                        query::Number{std::uint64_t{1} << 63},
+                                                        query::Number{UINT64_MAX},
+                                                        query::Number{-0.5},
+                                                        query::Number{0.5},
+                                                        query::Number{9007199254740992.0},
+                                                        query::Number{9223372036854775808.0},
+                                                        query::Number{-9223372036854775808.0},
+                                                        query::Number{18446744073709551616.0}};
 
 class Generator {
  public:
@@ -75,6 +96,8 @@ class Generator {
       if (chance(50)) values.emplace_back("code", pick(kCodes));
       for (std::size_t n = below(3); n > 0; --n) values.emplace_back("size", number());
       if (chance(60)) values.emplace_back("when", fintan::schema::Time{time()});
+      for (std::size_t n = below(3); n > 0; --n) values.emplace_back("n", pick(kLongs));
+      for (std::size_t n = below(3); n > 0; --n) values.emplace_back("u", pick(kUnsignedLongs));
       out.push_back(std::move(document));
     }
     return out;
@@ -99,14 +122,15 @@ class Generator {
         return {query::Fuzzy{pick(text), pick(std::vector<std::string>{"fx", "rinning", "dgo", "Y", "jmup"}), static_cast<unsigned>(below(3)), below(2),
                              chance(50)}};
       case 7: {
-        query::Range range{pick(std::vector<std::string>{"size", "when", "nope"}), {}, {}};
-        const bool time = range.field == "when";
-        if (chance(70)) range.lower = query::Bound{time ? static_cast<double>(this->time()) : number(), chance(50)};
-        if (chance(70)) range.upper = query::Bound{time ? static_cast<double>(this->time()) : number(), chance(50)};
+        query::Range range{pick(std::vector<std::string>{"size", "when", "nope", "n", "u"}), {}, {}};
+        const bool time = range.field == "when", whole = range.field == "n" || range.field == "u";
+        const auto bound = [&] { return whole ? pick(kWholeBounds) : query::Number{time ? static_cast<double>(this->time()) : number()}; };
+        if (chance(70)) range.lower = query::Bound{bound(), chance(50)};
+        if (chance(70)) range.upper = query::Bound{bound(), chance(50)};
         return {range};
       }
       case 8:
-        return {query::Exists{pick(std::vector<std::string>{"body", "title", "tag", "code", "size", "when", "nope"})}};
+        return {query::Exists{pick(std::vector<std::string>{"body", "title", "tag", "code", "size", "when", "nope", "n", "u"})}};
       case 9: {
         query::Ids ids;
         for (std::size_t n = below(4); n > 0; --n) ids.values.push_back("d" + std::to_string(10 + below(30)));
@@ -136,7 +160,7 @@ class Generator {
   query::Request request(bool scores) {
     query::Request out;
     out.query = any(2);
-    static const std::vector<std::string> keys = {"", "size", "when", "tag", "code", "nope"};
+    static const std::vector<std::string> keys = {"", "size", "when", "tag", "code", "nope", "n", "u"};
     for (std::size_t n = scores ? below(3) : 1 + below(2); n > 0; --n) {
       std::string field = pick(keys);
       if (!scores && field.empty()) field = "size";
@@ -149,7 +173,7 @@ class Generator {
       aggregation.name = "a" + std::to_string(n);
       switch (below(4)) {
         case 0:
-          aggregation.kind = query::TermsAggregation{pick(std::vector<std::string>{"tag", "code", "size", "when", "nope"}), 1 + below(5)};
+          aggregation.kind = query::TermsAggregation{pick(std::vector<std::string>{"tag", "code", "size", "when", "nope", "n", "u"}), 1 + below(5)};
           break;
         case 1:
           aggregation.kind = query::HistogramAggregation{pick(std::vector<std::string>{"size", "when"}), chance(50) ? 2.5 : 1};
@@ -158,7 +182,7 @@ class Generator {
           aggregation.kind = query::DateHistogramAggregation{"when", 3600000};
           break;
         default:
-          aggregation.kind = query::StatsAggregation{pick(std::vector<std::string>{"size", "when", "nope"})};
+          aggregation.kind = query::StatsAggregation{pick(std::vector<std::string>{"size", "when", "nope", "n", "u"})};
       }
       out.aggregations.push_back(std::move(aggregation));
     }

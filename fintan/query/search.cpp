@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -62,7 +63,56 @@ std::optional<Number> number_of(const SortValue& value) {
   return std::nullopt;
 }
 
+bool is_nan(const Number& number) {
+  const auto* value = std::get_if<double>(&number);
+  return value && std::isnan(*value);
+}
+
+void check_numbers(const Query& query) {
+  std::visit(
+      [](const auto& node) {
+        using Node = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<Node, Range>) {
+          if ((node.lower && is_nan(node.lower->value)) || (node.upper && is_nan(node.upper->value)))
+            throw std::invalid_argument("a range on field " + node.field + " has a bound that is not a number");
+        } else if constexpr (std::is_same_v<Node, Bool>) {
+          for (const auto* clauses : {&node.must, &node.filter, &node.should, &node.must_not})
+            for (const auto& clause : *clauses) check_numbers(clause);
+        }
+      },
+      query.node);
+}
+
+// 128-bit integers for the arithmetic, held in WholeSum's two words; the extension keeps -Wpedantic quiet. The adding
+// is unsigned, so it wraps rather than overflows (no sum of 64-bit terms a segment can hold comes near 2^127).
+__extension__ using Int128 = __int128;
+__extension__ using UInt128 = unsigned __int128;
+
+UInt128 of(const WholeSum& sum) { return static_cast<UInt128>(static_cast<std::uint64_t>(sum.high)) << 64 | sum.low; }
+
+void set(WholeSum& sum, UInt128 value) {
+  sum.low = static_cast<std::uint64_t>(value);
+  sum.high = static_cast<std::int64_t>(static_cast<std::uint64_t>(value >> 64));
+}
+
 }  // namespace
+
+void WholeSum::add(const Number& whole) {
+  if (std::holds_alternative<double>(whole)) throw std::invalid_argument("a whole sum takes no double");
+  const auto term = std::visit([](const auto& value) { return static_cast<UInt128>(static_cast<Int128>(value)); }, whole);
+  set(*this, of(*this) + term);
+}
+
+void WholeSum::add(const WholeSum& more) { set(*this, of(*this) + of(more)); }
+
+double WholeSum::value() const { return static_cast<double>(static_cast<Int128>(of(*this))); }
+
+void check_numbers(const Request& request) {
+  check_numbers(request.query);
+  if (!request.search_after) return;
+  for (const auto& value : request.search_after->values)
+    if (const auto* number = std::get_if<double>(&value); number && std::isnan(*number)) throw std::invalid_argument("a cursor value is not a number");
+}
 
 int compare(const Number& a, const Number& b) {
   return std::visit(

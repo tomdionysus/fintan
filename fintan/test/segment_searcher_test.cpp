@@ -272,3 +272,37 @@ TEST(SegmentSearcher, RefusesADeletedSetOfAnotherSize) {
   EXPECT_EQ(fintan::segment::search(segment, {true}, request).total, 0u);
   EXPECT_EQ(fintan::segment::search(segment, {false}, request).total, 1u);
 }
+
+TEST(SegmentSearcher, RefusesANaNBoundOrCursorValueAsTheReferenceIndexDoes) {
+  // No number is NaN: a range's bound anywhere in the query, or a cursor's value, is refused before anything is read,
+  // on every field, on one the index does not hold, and on an index of no segments.
+  const double nan = std::nan("");
+  SegmentWriter writer(schema());
+  ReferenceIndex reference(schema());
+  const Document document{"a", 1, {{"n", std::int64_t{5}}, {"u", std::uint64_t{5}}, {"size", 5.0}, {"when", fintan::schema::Time{5}}}};
+  writer.add(document);
+  reference.put(document);
+  const Segment segment = Segment::open(writer.finish());
+  std::vector<query::Request> requests;
+  for (const std::string field : {"n", "u", "size", "when", "nope"}) {
+    query::Request lower;
+    lower.query = {query::Range{field, query::Bound{nan, true}, {}}};
+    requests.push_back(lower);
+    query::Request nested;
+    query::Bool node;
+    node.should.push_back({query::MatchAll{}});
+    node.must_not.push_back({query::Range{field, {}, query::Bound{nan, false}}});
+    nested.query = {node};
+    requests.push_back(nested);
+    query::Request cursor;
+    cursor.query = {query::MatchAll{}};
+    cursor.sort = {{field, false, false}};
+    cursor.search_after = query::Cursor{{nan}, "a"};
+    requests.push_back(cursor);
+  }
+  for (std::size_t i = 0; i < requests.size(); ++i) {
+    EXPECT_THROW(fintan::segment::search(segment, {false}, requests[i]), std::invalid_argument) << i;
+    EXPECT_THROW(fintan::segment::search(std::vector<fintan::segment::Part>{}, requests[i]), std::invalid_argument) << i;
+    EXPECT_THROW(reference.search(requests[i]), std::invalid_argument) << i;
+  }
+}

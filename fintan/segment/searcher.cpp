@@ -710,13 +710,16 @@ void Run::count(const query::Aggregation& aggregation, const Scores& matched, Ag
           const auto f = field_for(kind.field, kOrdered);
           if (!f) return;
           auto& stats = counts.stats;
+          const auto type = at(*f).type;
           for (const auto& [document, score] : matched) {
             for (const double value : doubles(*f, document)) {
               stats.min = stats.count == 0 ? value : std::min(stats.min, value);
               stats.max = stats.count == 0 ? value : std::max(stats.max, value);
-              stats.sum += value;
+              if (type == FieldType::kNumber) stats.sum += value;
               stats.count += 1;
             }
+            if (type != FieldType::kNumber)
+              for (const std::int64_t held : _segment.integers(*f, document)) counts.whole_sum.add(number(type, held));
           }
         }
       },
@@ -764,6 +767,7 @@ query::AggregationResult finish(const query::Aggregation& aggregation, Aggregati
           if (kind.interval_milliseconds <= 0) throw std::invalid_argument("aggregation " + aggregation.name + " needs a positive interval");
           result.value = histogram(static_cast<double>(kind.interval_milliseconds));
         } else {
+          counts.stats.sum += counts.whole_sum.value();
           if (counts.stats.count > 0) counts.stats.avg = counts.stats.sum / static_cast<double>(counts.stats.count);
           result.value = counts.stats;
         }
@@ -797,6 +801,7 @@ std::vector<query::SortValue> Run::sort_values(const std::vector<query::SortKey>
 void add_counts(AggregationCounts& sum, const AggregationCounts& more) {
   for (const auto& [key, count] : more.terms) sum.terms[key] += count;
   for (const auto& [key, count] : more.histogram) sum.histogram[key] += count;
+  sum.whole_sum.add(more.whole_sum);
   if (more.stats.count == 0) return;
   sum.stats.min = sum.stats.count == 0 ? more.stats.min : std::min(sum.stats.min, more.stats.min);
   sum.stats.max = sum.stats.count == 0 ? more.stats.max : std::max(sum.stats.max, more.stats.max);
@@ -814,6 +819,7 @@ void check_deleted(const std::vector<Part>& parts) {
 class Order {
  public:
   explicit Order(const query::Request& request) : _keys(request.sort.empty() ? std::vector<query::SortKey>{{"", false, false}} : request.sort) {
+    query::check_numbers(request);
     constexpr std::size_t kMax = query::kMaxResultWindow;
     if (request.search_after) {
       if (request.from != 0) throw std::invalid_argument("a request with a cursor takes no from");

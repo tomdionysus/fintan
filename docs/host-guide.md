@@ -146,7 +146,11 @@ indexes.create("mailbox-42", schema, 1);  // shards: 1 to 1024
 - Field types: `kText` (analysed, with positions for phrases), `kKeyword` (one term,
   exact or folded), `kNumber` (a finite double), `kLong` (a 64-bit signed integer),
   `kUnsignedLong` (a 64-bit unsigned integer), `kTime` (milliseconds since the Unix epoch).
-  Whole numbers are compared exactly, with each other and with doubles. Any field may be `stored`, kept whole for display. A text field's analyser
+  Whole numbers are compared exactly, with each other and with doubles (`query::compare`).
+  A whole field's values (a time's milliseconds included) come back as `std::int64_t`, or
+  `std::uint64_t` for an unsigned long, in sort values, cursors, `Hit::fields` and `terms`
+  keys; a number field's as `double`. A range's bound is a `query::Number` of any kind, and a
+  NaN, there or in a cursor, is refused. Any field may be `stored`, kept whole for display. A text field's analyser
   (`fintan/analysis/analyser.h`): folding (on by default), English stemming, edge n-grams,
   and the token length (`max_token_length`, 255 UTF-16 units by default, 1 to 1,048,576): a
   longer word is cut, between code points, into pieces each at its own position.
@@ -274,7 +278,7 @@ const auto results = indexes.search("mailbox-42", request);  // none: no such in
   (`fintan/segment/searcher.h`): each node `gather`s its shards' statistics for the query,
   the asker adds them (`Statistics::add`), each node gives its shards' `share` by the sums,
   and `segment::merge` makes the answer, the same as one search's score for score (a stats
-  sum may differ in its last bits). `gather` and `share` name the index's incarnation and
+  sum on a number field may differ in its last bits; a whole field's is exact). `gather` and `share` name the index's incarnation and
   shards; a shard not held, or whose manifest has moved on since `gather`, comes back in
   `missing` and has no part in the answer. Fintan does not carry the messages between nodes.
 

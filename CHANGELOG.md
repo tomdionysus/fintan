@@ -6,7 +6,16 @@
   integers and `unsigned_long` as an unsigned one, so a value past 2^53 is exact in doc values,
   sort values, `search_after`, `term`, `terms`, range bounds, `terms` aggregation keys and the
   merge of shards' hits. The library gains `FieldType::kLong` and `kUnsignedLong`.
-  `min`, `max`, `sum`, `avg`, `stats` and `histogram` stay doubles, as in Elasticsearch.
+  `min`, `max`, `sum`, `avg`, `stats` and `histogram` stay doubles, as in Elasticsearch, but a
+  whole field's `sum` (long, unsigned long or date) is taken exactly and rounded once, so it
+  no longer rests on how the documents fall into segments, shards or nodes.
+- **A library host's time values are now integers.** A `kTime` field's sort value, cursor
+  value, doc value (`Hit::fields`) and `terms` key is an `std::int64_t` of milliseconds where
+  it was a `double`, so `std::get<double>` on one still compiles and throws at run time.
+  `Segment::times` and `Segment::values` on a time field are gone (`Segment::integers`
+  replaces them), and `query::Bound::value` is a `query::Number`.
+- **A NaN is refused.** A request with a NaN range bound or cursor value throws
+  `std::invalid_argument` before anything is read (`query::check_numbers`).
 
 ## 0.1.0 (2027-01-01)
 

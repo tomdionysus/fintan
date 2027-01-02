@@ -99,6 +99,10 @@ struct Request {
   std::vector<std::string> fields = {};
 };
 
+// Throws std::invalid_argument for a request holding a NaN, which no number is: a range's bound anywhere in its query, or
+// a value of its cursor. Every search checks its request so before anything else.
+void check_numbers(const Request& request);
+
 struct Hit {
   std::string id;
   double score = 0;
@@ -114,7 +118,20 @@ struct Bucket {
   std::size_t count = 0;
 };
 
-// With count 0, the rest are 0.
+// An exact sum of whole numbers, a 128-bit two's complement integer in two words: the same whatever the order of
+// its terms, so a whole field's sum does not rest on how its documents fall into segments, shards or nodes.
+struct WholeSum {
+  std::uint64_t low = 0;
+  std::int64_t high = 0;
+
+  void add(const Number& whole);  // a long or an unsigned long; a double is refused with std::invalid_argument
+  void add(const WholeSum& more);
+  double value() const;  // the nearest double
+
+  bool operator==(const WholeSum&) const = default;
+};
+
+// With count 0, the rest are 0. A whole field's sum is its exact sum, rounded once.
 struct Stats {
   std::size_t count = 0;
   double min = 0;

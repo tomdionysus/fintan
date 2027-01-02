@@ -124,6 +124,22 @@ TEST(SegmentMerge, KeepsTimesExactPastADoublesPrecision) {
   EXPECT_EQ(merge(schema, {{&a, {}}}), write(schema, documents));
 }
 
+TEST(SegmentMerge, KeepsLongsAndUnsignedLongsExactAtTheEndsOfTheirTypes) {
+  // Two segments, each document with several values at the ends of each type and past 2^53, merged into one with a
+  // deletion between: the same bytes as the live documents written at once.
+  const Schema schema({Field{"n", FieldType::kLong, false, {}, false}, Field{"u", FieldType::kUnsignedLong, false, {}, false}});
+  constexpr std::int64_t kLongMin = std::numeric_limits<std::int64_t>::min(), kLongMax = std::numeric_limits<std::int64_t>::max();
+  constexpr std::uint64_t kUnsignedMax = std::numeric_limits<std::uint64_t>::max();
+  const std::vector<Document> first = {
+      {"a", 1, {{"n", kLongMax}, {"n", kLongMin}, {"n", (std::int64_t{1} << 53) + 1}, {"u", kUnsignedMax}, {"u", std::uint64_t{0}}}},
+      {"c", 1, {{"n", std::int64_t{-1}}}}};
+  const std::vector<Document> second = {
+      {"b", 1, {{"u", std::uint64_t{1} << 63}, {"u", (std::uint64_t{1} << 63) - 1}, {"u", kUnsignedMax - 1}, {"n", kLongMin + 1}, {"n", kLongMax - 1}}},
+      {"d", 1, {{"u", (std::uint64_t{1} << 53) + 1}}}};
+  const Segment a = Segment::open(write(schema, first)), b = Segment::open(write(schema, second));
+  EXPECT_EQ(merge(schema, {{&a, {false, true}}, {&b, {}}}), write(schema, {first[0], second[0], second[1]}));
+}
+
 TEST(SegmentMerge, RefusesWhatCannotBeMerged) {
   const Schema first({Field{"body", FieldType::kText, false, {}, false}});
   const Schema second = first.evolve({Field{"body", FieldType::kText, false, {}, false}, Field{"tag", FieldType::kKeyword, false, {}, false}});

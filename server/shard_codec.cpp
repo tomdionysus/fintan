@@ -66,7 +66,8 @@ void parts(auto& each, Is<query::Stats> auto& v) { each(v.count, v.min, v.max, v
 void parts(auto& each, Is<segment::FieldStatistics> auto& v) { each(v.documents, v.total_length); }
 void parts(auto& each, Is<segment::Statistics::Field> auto& v) { each(v.totals, v.frequencies, v.prefixes); }
 void parts(auto& each, Is<segment::Statistics> auto& v) { each(v.fields); }
-void parts(auto& each, Is<segment::AggregationCounts> auto& v) { each(v.terms, v.histogram, v.stats); }
+void parts(auto& each, Is<query::WholeSum> auto& v) { each(v.low, v.high); }
+void parts(auto& each, Is<segment::AggregationCounts> auto& v) { each(v.terms, v.histogram, v.stats, v.whole_sum); }
 void parts(auto& each, Is<segment::Share> auto& v) { each(v.total, v.hits, v.counts); }
 
 void parts(auto& each, Is<index::ShardRead> auto& v) { each(v.shard, v.generation); }

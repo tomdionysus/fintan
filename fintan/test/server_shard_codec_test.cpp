@@ -29,8 +29,12 @@ query::Query every_query() {
   all.must = {of(query::Term{"t", std::string("a\0b", 3), true}), of(query::Match{"m", "two words"}), of(query::Phrase{"p", "in order"})};
   all.filter = {of(query::PhrasePrefix{"pp", "begins wi", 7}), of(query::Prefix{"x", "pre", true}), of(query::Wildcard{"w", "a*?", true}),
                 of(query::Regexp{"r", "a.+", true})};
-  all.should = {of(query::Fuzzy{"f", "fuzy", 1, 3, false}), of(query::Range{"n", query::Bound{-0.1, false}, std::nullopt}),
-                of(query::Range{"n", std::nullopt, query::Bound{std::numeric_limits<double>::infinity(), true}}), of(query::Exists{"e"})};
+  all.should = {of(query::Fuzzy{"f", "fuzy", 1, 3, false}),
+                of(query::Range{"n", query::Bound{-0.1, false}, std::nullopt}),
+                of(query::Range{"n", std::nullopt, query::Bound{std::numeric_limits<double>::infinity(), true}}),
+                of(query::Exists{"e"}),
+                of(query::Range{"l", query::Bound{std::numeric_limits<std::int64_t>::min(), true}, query::Bound{(std::int64_t{1} << 53) + 1, false}}),
+                of(query::Range{"u", query::Bound{std::uint64_t{1} << 63, false}, query::Bound{std::numeric_limits<std::uint64_t>::max(), true}})};
   all.must_not = {of(query::MatchAll{}), of(query::Ids{{"1", ""}}), of(query::Bool{})};
   all.minimum_should_match = 2;
   return of(all);
@@ -42,7 +46,8 @@ query::Request every_request() {
   out.sort = {{"a", false, true}, {"", true, false}};
   out.from = 3;
   out.size = 10000;
-  out.search_after = query::Cursor{{std::monostate{}, 0.1 + 0.2, std::string("k")}, "last"};
+  out.search_after = query::Cursor{
+      {std::monostate{}, 0.1 + 0.2, std::string("k"), std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::uint64_t>::max()}, "last"};
   out.aggregations = {{"t", query::TermsAggregation{"k", 65536}},
                       {"h", query::HistogramAggregation{"n", 0.25}},
                       {"d", query::DateHistogramAggregation{"at", 3600000}},
@@ -108,9 +113,16 @@ TEST(ServerShardCodec, CarriesWhatIsAsked) {
   EXPECT_TRUE(std::get<query::Prefix>(all->filter[1].node).case_insensitive);
   EXPECT_TRUE(std::get<query::Wildcard>(all->filter[2].node).case_insensitive);
   EXPECT_TRUE(std::get<query::Regexp>(all->filter[3].node).case_insensitive);
-  ASSERT_EQ(all->should.size(), 4u);
+  ASSERT_EQ(all->should.size(), 6u);
   EXPECT_EQ(std::get<query::Fuzzy>(all->should[0].node).prefix_length, 3u);
   EXPECT_FALSE(std::get<query::Range>(all->should[1].node).lower->inclusive);
+  // Whole bounds as they were given, exactly: not turned into doubles.
+  const auto& longs = std::get<query::Range>(all->should[4].node);
+  EXPECT_EQ(longs.lower->value, query::Number{std::numeric_limits<std::int64_t>::min()});
+  EXPECT_EQ(longs.upper->value, query::Number{(std::int64_t{1} << 53) + 1});
+  const auto& unsigned_longs = std::get<query::Range>(all->should[5].node);
+  EXPECT_EQ(unsigned_longs.lower->value, query::Number{std::uint64_t{1} << 63});
+  EXPECT_EQ(unsigned_longs.upper->value, query::Number{std::numeric_limits<std::uint64_t>::max()});
   EXPECT_EQ(all->minimum_should_match, 2u);
 
   const server::ShareAsk share{.index = "mail", .incarnation = 7, .shards = {{3, 9}, {4, 0}}, .statistics = some_statistics(), .request = every_request()};
@@ -139,12 +151,17 @@ TEST(ServerShardCodec, CarriesWhatIsAnswered) {
   EXPECT_EQ(back->value->missing, gathered.value->missing);
 
   segment::AggregationCounts counts;
-  counts.terms = {{std::monostate{}, 1}, {0.1, 2}, {std::string("k"), 3}};
+  counts.terms = {{std::monostate{}, 1}, {0.1, 2}, {std::string("k"), 3}, {(std::int64_t{1} << 53) + 1, 4}, {std::numeric_limits<std::uint64_t>::max(), 5}};
   counts.histogram = {{-2, 1}, {0.5, 4}};
   counts.stats = {.count = 2, .min = -1, .max = 0.1, .sum = -0.9, .avg = 0};
+  counts.whole_sum.add(std::numeric_limits<std::uint64_t>::max());
+  counts.whole_sum.add(std::numeric_limits<std::uint64_t>::max());
   server::ShareAnswer shared;
   shared.value = index::Shared{.share = {.total = 9,
-                                         .hits = {{"a", std::nextafter(1.5, 2), {0.1, std::monostate{}}, {{std::string("src/a.cpp")}, {}, {-0.5, 2.0}}}},
+                                         .hits = {{"a",
+                                                   std::nextafter(1.5, 2),
+                                                   {0.1, std::monostate{}, std::int64_t{-1}, std::numeric_limits<std::uint64_t>::max()},
+                                                   {{std::string("src/a.cpp")}, {}, {-0.5, 2.0}}}},
                                          .counts = {counts}},
                                .missing = {2}};
   round(shared, server::decode_share_answer);
@@ -154,10 +171,12 @@ TEST(ServerShardCodec, CarriesWhatIsAnswered) {
   EXPECT_EQ(share->value->share.total, 9u);
   ASSERT_EQ(share->value->share.hits.size(), 1u);
   EXPECT_EQ(share->value->share.hits[0].score, std::nextafter(1.5, 2));
+  EXPECT_EQ(share->value->share.hits[0].sort, shared.value->share.hits[0].sort);
   EXPECT_EQ(share->value->share.hits[0].fields, shared.value->share.hits[0].fields);
   ASSERT_EQ(share->value->share.counts.size(), 1u);
   EXPECT_EQ(share->value->share.counts[0].terms, counts.terms);
   EXPECT_EQ(share->value->share.counts[0].histogram, counts.histogram);
+  EXPECT_EQ(share->value->share.counts[0].whole_sum, counts.whole_sum);  // past 64 bits
   EXPECT_EQ(share->value->missing, shared.value->missing);
 
   const server::ShareAnswer refused{.value = std::nullopt, .failure = ShardFailure::kRefused, .why = "a window too far"};

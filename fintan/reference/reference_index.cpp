@@ -508,16 +508,22 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
           static_assert(std::is_same_v<Kind, query::StatsAggregation>);
           const auto* field = field_for(kind.field, {FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong});
           Stats stats;
+          query::WholeSum whole_sum;  // a whole field's sum, exact and rounded once
           if (field) {
             for (const auto& [id, score] : matched) {
-              for (const double value : numbers(_entries.find(id)->second, *field)) {
+              const Entry& entry = _entries.find(id)->second;
+              for (const double value : numbers(entry, *field)) {
                 stats.min = stats.count == 0 ? value : std::min(stats.min, value);
                 stats.max = stats.count == 0 ? value : std::max(stats.max, value);
-                stats.sum += value;
+                if (field->type == FieldType::kNumber) stats.sum += value;
                 stats.count += 1;
               }
+              if (field->type != FieldType::kNumber)
+                for (const auto& [name, held] : entry.document.values)
+                  if (name == field->name) whole_sum.add(number_of(held));
             }
           }
+          stats.sum += whole_sum.value();
           if (stats.count > 0) stats.avg = stats.sum / static_cast<double>(stats.count);
           result.value = stats;
         }
@@ -527,6 +533,7 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
 }
 
 Results ReferenceIndex::search(const query::Request& request) const {
+  query::check_numbers(request);
   constexpr std::size_t kMax = query::kMaxResultWindow;
   if (request.search_after) {
     if (request.from != 0) throw std::invalid_argument("a request with a cursor takes no from");

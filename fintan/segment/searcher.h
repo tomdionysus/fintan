@@ -46,8 +46,9 @@ query::Results search(const std::vector<Part>& parts, const query::Request& requ
 
 // The same search in steps, for an index whose shards are searched apart, on several nodes (design 9.4): gather each
 // group of shards' statistics, add them, take each group's share of the answer by the sums, and merge the shares. The
-// answer is the one search over every part together, score for score; only a stats aggregation's sum, added group by
-// group, may differ in its last bits. The search above is these steps over one group.
+// answer is the one search over every part together, score for score; only a stats aggregation's sum on a number
+// field, added group by group, may differ in its last bits (a whole field's is exact). The search above is these steps
+// over one group.
 
 // What BM25 and the phrase prefixes take for one query, from some of an index's parts.
 struct Statistics {
@@ -78,7 +79,8 @@ Statistics gather(const std::vector<Part>& parts, const query::Query& query);
 struct AggregationCounts {
   std::map<query::SortValue, std::size_t> terms;
   std::map<double, std::size_t> histogram;  // by floor(value / interval)
-  query::Stats stats;                       // without its mean
+  query::Stats stats;                       // without its mean; a whole field's sum is whole_sum
+  query::WholeSum whole_sum;
 };
 
 // Some parts' share of an answer.

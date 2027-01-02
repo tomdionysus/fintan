@@ -291,6 +291,24 @@ struct Given {
   double value = 0;
 
   bool integer() const { return !std::holds_alternative<double>(number); }
+
+  // Exactly as a long or an unsigned long: an integer as it is, a double truncated; past the type, its nearest end.
+  std::int64_t as_long() const {
+    constexpr auto most = std::numeric_limits<std::int64_t>::max();
+    if (const auto* whole = std::get_if<std::int64_t>(&number)) return *whole;
+    if (const auto* whole = std::get_if<std::uint64_t>(&number)) return *whole > static_cast<std::uint64_t>(most) ? most : static_cast<std::int64_t>(*whole);
+    const double whole = std::trunc(value);
+    if (std::isnan(whole)) return 0;
+    if (whole < -kTwoTo63) return std::numeric_limits<std::int64_t>::min();
+    return whole >= kTwoTo63 ? most : static_cast<std::int64_t>(whole);
+  }
+  std::uint64_t as_unsigned_long() const {
+    if (const auto* whole = std::get_if<std::int64_t>(&number)) return *whole < 0 ? 0 : static_cast<std::uint64_t>(*whole);
+    if (const auto* whole = std::get_if<std::uint64_t>(&number)) return *whole;
+    const double whole = std::trunc(value);
+    if (std::isnan(whole) || whole <= 0) return 0;
+    return whole >= kTwoTo64 ? std::numeric_limits<std::uint64_t>::max() : static_cast<std::uint64_t>(whole);
+  }
   bool fractional() const { return !integer() && value != std::trunc(value); }
 
   // Whether its whole part is within the span, exactly for an integer.
@@ -594,8 +612,10 @@ class Walker {
             refused("Value [" + shown + "] is out of range for " + std::string(span.name));
           }
         }
-        const double least = unsigned_type ? 0 : -kTwoTo63, most = unsigned_type ? kTwoTo64 : kTwoTo63;
-        out.emplace_back(field.name, std::clamp(std::trunc(given->value), least, most));
+        if (unsigned_type)
+          out.emplace_back(field.name, given->as_unsigned_long());
+        else
+          out.emplace_back(field.name, given->as_long());
         return;
       }
       case Kind::kDate: {
@@ -657,8 +677,10 @@ schema::Field field_of(const MappedField& field) {
       out.type = schema::FieldType::kKeyword;
       break;
     case Kind::kNumber:
-    case Kind::kInteger:
       out.type = schema::FieldType::kNumber;
+      break;
+    case Kind::kInteger:
+      out.type = field.type == "unsigned_long" ? schema::FieldType::kUnsignedLong : schema::FieldType::kLong;
       break;
     case Kind::kDate:
       out.type = schema::FieldType::kTime;
@@ -954,7 +976,7 @@ std::optional<QueryNumber> query_number(const MappedField& field, const json::va
     out.value = bound && field.type != "double" ? as_float : at_precision(field.type, given->value);
     return out;
   }
-  out.value = given->value;
+  out.value = std::visit([](auto number) { return query::Number(number); }, given->number);
   out.fraction = given->fractional();
   const bool unsigned_type = field.type == "unsigned_long";
   const auto span = *span_of(unsigned_type ? "unsigned_long" : field.type == "long" ? "long" : "integer");

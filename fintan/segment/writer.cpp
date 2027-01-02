@@ -114,8 +114,12 @@ void write_value(ByteWriter& out, const schema::Value& value) {
     out.bytes(*text);
   } else if (const auto* number = std::get_if<double>(&value)) {
     out.f64(*number);
+  } else if (const auto* unsigned_long = std::get_if<std::uint64_t>(&value)) {
+    out.varint(*unsigned_long);
+  } else if (const auto* time = std::get_if<schema::Time>(&value)) {
+    out.zigzag(time->milliseconds);
   } else {
-    out.zigzag(std::get<schema::Time>(value).milliseconds);
+    out.zigzag(std::get<std::int64_t>(value));
   }
 }
 
@@ -130,17 +134,17 @@ struct Contents {
   std::vector<std::pair<std::string, std::uint64_t>> documents;             // id and version, in id order
   std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> norms;  // a text or keyword field's: values, length
   std::vector<std::vector<std::vector<double>>> numbers;                    // a number field's, ascending
-  std::vector<std::vector<std::vector<std::int64_t>>> times;                // a time field's, ascending
+  std::vector<std::vector<std::vector<std::int64_t>>> integers;             // a whole field's, ascending, schema::sortable
   std::vector<std::vector<std::pair<std::size_t, schema::Value>>> stored;   // per document, in its order
   Terms terms;
 
   explicit Contents(const schema::Schema& schema, std::size_t count)
-      : norms(schema.fields().size()), numbers(norms.size()), times(norms.size()), stored(count), terms(norms.size()) {
+      : norms(schema.fields().size()), numbers(norms.size()), integers(norms.size()), stored(count), terms(norms.size()) {
     const auto& fields = schema.fields();
     for (std::size_t f = 0; f < fields.size(); ++f) {
       if (scored(fields[f])) norms[f].resize(count);
       if (fields[f].type == FieldType::kNumber) numbers[f].resize(count);
-      if (fields[f].type == FieldType::kTime) times[f].resize(count);
+      if (schema::whole(fields[f].type)) integers[f].resize(count);
     }
   }
 };
@@ -160,15 +164,15 @@ Contents gather(const schema::Schema& schema, const std::map<std::string, schema
         out.norms[f][d].second += value_length(field, value);
       } else if (field.type == FieldType::kNumber) {
         out.numbers[f][d].push_back(std::get<double>(value));
-      } else if (field.type == FieldType::kTime) {
-        out.times[f][d].push_back(std::get<schema::Time>(value).milliseconds);
+      } else if (schema::whole(field.type)) {
+        out.integers[f][d].push_back(schema::sortable(value));
       }
       if (field.stored) out.stored[d].emplace_back(f, value);
     }
     for (auto& numbers : out.numbers)
       if (!numbers.empty()) std::sort(numbers[d].begin(), numbers[d].end());
-    for (auto& times : out.times)
-      if (!times.empty()) std::sort(times[d].begin(), times[d].end());
+    for (auto& integers : out.integers)
+      if (!integers.empty()) std::sort(integers[d].begin(), integers[d].end());
     d += 1;
   }
   return out;
@@ -249,14 +253,17 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
         body.varint(numbers.size());
         for (const double number : numbers) body.f64(number);
       }
-    } else if (type == FieldType::kTime) {
-      for (const auto& times : contents.times[f]) {
-        body.varint(times.size());
-        for (std::size_t i = 0; i < times.size(); ++i) {
-          if (i == 0)
-            body.zigzag(times[0]);
+    } else if (schema::whole(type)) {
+      // The first value as written (an unsigned long's unshifted), then each step up.
+      for (const auto& integers : contents.integers[f]) {
+        body.varint(integers.size());
+        for (std::size_t i = 0; i < integers.size(); ++i) {
+          if (i > 0)
+            body.varint(static_cast<std::uint64_t>(integers[i]) - static_cast<std::uint64_t>(integers[i - 1]));
+          else if (type == FieldType::kUnsignedLong)
+            body.varint(schema::unsortable(integers[0]));
           else
-            body.varint(static_cast<std::uint64_t>(times[i]) - static_cast<std::uint64_t>(times[i - 1]));
+            body.zigzag(integers[0]);
         }
       }
     }
@@ -368,8 +375,8 @@ std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& 
         out.norms[f][number] = {0, segment.length(f, d)};
       else if (type == FieldType::kNumber)
         out.numbers[f][number] = segment.values(f, d);
-      else if (type == FieldType::kTime)
-        out.times[f][number] = segment.times(f, d);
+      else if (schema::whole(type))
+        out.integers[f][number] = segment.integers(f, d);
     }
     for (auto& [name, value] : segment.stored(d)) out.stored[number].emplace_back(field_number(schema, name), std::move(value));
     number += 1;

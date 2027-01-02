@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -79,18 +80,31 @@ int compare_values(const std::vector<query::SortKey>& keys, const std::vector<qu
     const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
     if (a_missing && b_missing) continue;
     if (a_missing != b_missing) return a_missing == keys[k].missing_first ? -1 : 1;
-    if (a[k] == b[k]) continue;
-    return (a[k] < b[k]) == keys[k].ascending ? -1 : 1;
+    const int order = query::compare(a[k], b[k]);
+    if (order == 0) continue;
+    return (order < 0) == keys[k].ascending ? -1 : 1;
   }
   return 0;
 }
 
 using Buckets = std::vector<query::Bucket>;
 
+// Keys in numeric order, exactly. Where one index's keys are doubles (a field floating there and whole in another), all
+// are doubles, as Elasticsearch merges lterms with dterms.
 Buckets merge_terms(const std::vector<const query::AggregationResult*>& results) {
-  std::map<query::SortValue, std::size_t> counts;
+  const auto order = [](const query::SortValue& a, const query::SortValue& b) { return query::compare(a, b) < 0; };
+  std::map<query::SortValue, std::size_t, decltype(order)> counts(order);
+  bool floating = false;
   for (const auto* result : results)
-    for (const auto& bucket : std::get<Buckets>(result->value)) counts[bucket.key] += bucket.count;
+    for (const auto& bucket : std::get<Buckets>(result->value)) floating = floating || std::holds_alternative<double>(bucket.key);
+  const auto key_of = [&](const query::SortValue& key) -> query::SortValue {
+    if (!floating) return key;
+    if (const auto* whole = std::get_if<std::int64_t>(&key)) return static_cast<double>(*whole);
+    if (const auto* whole = std::get_if<std::uint64_t>(&key)) return static_cast<double>(*whole);
+    return key;
+  };
+  for (const auto* result : results)
+    for (const auto& bucket : std::get<Buckets>(result->value)) counts[key_of(bucket.key)] += bucket.count;
   Buckets out;
   for (const auto& [key, count] : counts) out.push_back({key, count});
   std::stable_sort(out.begin(), out.end(), [](const query::Bucket& a, const query::Bucket& b) { return a.count > b.count; });

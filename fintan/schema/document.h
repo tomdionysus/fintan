@@ -25,8 +25,25 @@ struct Time {
   bool operator==(const Time&) const = default;
 };
 
-// A text or keyword field's value is a string, a number field's a double, a time field's a Time.
-using Value = std::variant<std::string, double, Time>;
+// A text or keyword field's value is a string, a number field's a double, a time field's a Time, a long field's an
+// std::int64_t and an unsigned long field's an std::uint64_t.
+using Value = std::variant<std::string, double, Time, std::int64_t, std::uint64_t>;
+
+// Whether a field's values are whole numbers held as integers: a time, a long or an unsigned long field.
+inline bool whole(FieldType type) { return type == FieldType::kTime || type == FieldType::kLong || type == FieldType::kUnsignedLong; }
+
+// An unsigned long shifted by 2^63, as Elasticsearch holds one, so the values of every whole field order as signed
+// integers do; and back.
+inline std::int64_t sortable(std::uint64_t value) { return static_cast<std::int64_t>(value ^ (std::uint64_t{1} << 63)); }
+inline std::uint64_t unsortable(std::int64_t value) { return static_cast<std::uint64_t>(value) ^ (std::uint64_t{1} << 63); }
+
+// A whole field's value as such an integer: a time's milliseconds, a long, or an unsigned long shifted. Throws
+// std::bad_variant_access for another value.
+inline std::int64_t sortable(const Value& value) {
+  if (const auto* time = std::get_if<Time>(&value)) return time->milliseconds;
+  if (const auto* unsigned_long = std::get_if<std::uint64_t>(&value)) return sortable(*unsigned_long);
+  return std::get<std::int64_t>(value);
+}
 
 // The longest host id, in bytes; any bytes.
 inline constexpr std::size_t kMaxDocumentId = 256;

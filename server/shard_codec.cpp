@@ -28,7 +28,7 @@ namespace {
 
 using segment::FormatError;
 
-constexpr std::uint8_t kVersion = 3;  // 2: case_insensitive on term, prefix, wildcard and regexp; 3: a hit's fields
+constexpr std::uint8_t kVersion = 4;  // 2: case_insensitive on term, prefix, wildcard and regexp; 3: a hit's fields; 4: exact longs
 // The deepest queries nest; a deeper one is refused before it can exhaust the stack.
 constexpr std::size_t kMaxNesting = 256;
 
@@ -158,7 +158,7 @@ class Take {
     if (std::isnan(value)) throw FormatError("not a number");
   }
   void take(std::monostate&) {}
-  void take(schema::FieldType& value) { value = static_cast<schema::FieldType>(choice(static_cast<std::size_t>(schema::FieldType::kWildcard) + 1)); }
+  void take(schema::FieldType& value) { value = static_cast<schema::FieldType>(choice(static_cast<std::size_t>(schema::FieldType::kUnsignedLong) + 1)); }
   void take(ShardFailure& value) { value = static_cast<ShardFailure>(choice(static_cast<std::size_t>(ShardFailure::kFailed) + 1)); }
   void take(std::int64_t& value) { value = _in.zigzag(); }
   template <std::unsigned_integral T>

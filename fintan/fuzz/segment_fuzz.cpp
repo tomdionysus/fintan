@@ -175,12 +175,13 @@ void exercise(const Segment& opened) {
       sort.push_back({name, false, false});
       aggregations.push_back({name, query::TermsAggregation{name, 3}});
     }
-    if (type == FieldType::kNumber || type == FieldType::kTime) {
-      for (std::uint32_t document = 0; document < documents; ++document) (void)opened.values(field, document);
-      leaves.push_back({query::Range{name, query::Bound{0, true}, {}}});
+    if (type == FieldType::kNumber || schema::whole(type)) {
+      for (std::uint32_t document = 0; document < documents; ++document)
+        (void)(type == FieldType::kNumber ? opened.values(field, document).size() : opened.integers(field, document).size());
+      leaves.push_back({query::Range{name, query::Bound{std::int64_t{0}, true}, {}}});
       sort.push_back({name, true, true});
       aggregations.push_back({name, query::StatsAggregation{name}});
-      if (type == FieldType::kNumber)
+      if (type != FieldType::kTime)
         aggregations.push_back({name + "_histogram", query::HistogramAggregation{name, 4}});
       else
         aggregations.push_back({name + "_histogram", query::DateHistogramAggregation{name, 3600000}});

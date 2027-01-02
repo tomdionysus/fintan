@@ -99,7 +99,8 @@ TEST(SegmentSegment, ColumnsHoldEachDocumentsValuesAscending) {
   const Segment segment = Segment::open(sample_bytes());
   EXPECT_EQ(segment.values(2, 2), (std::vector<double>{-1.5, 30.0}));
   EXPECT_TRUE(segment.values(2, 0).empty());
-  EXPECT_EQ(segment.values(3, 1), (std::vector<double>{-5.0, 1700000000000.0}));
+  EXPECT_EQ(segment.integers(3, 1), (std::vector<std::int64_t>{-5, 1700000000000}));
+  EXPECT_THROW(segment.values(3, 1), std::invalid_argument);
   EXPECT_THROW(segment.values(0, 0), std::invalid_argument);
   EXPECT_THROW(segment.values(2, 3), std::invalid_argument);
 }

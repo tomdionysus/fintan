@@ -28,6 +28,22 @@ namespace {
 // position_increment_gap).
 constexpr std::uint32_t kValueGap = 100;
 
+// A number or whole field's value as the exact number it is (a time as its milliseconds), and as a double.
+query::Number number_of(const schema::Value& value) {
+  if (const auto* number = std::get_if<double>(&value)) return *number;
+  if (const auto* time = std::get_if<schema::Time>(&value)) return time->milliseconds;
+  if (const auto* unsigned_long = std::get_if<std::uint64_t>(&value)) return *unsigned_long;
+  return std::get<std::int64_t>(value);
+}
+
+query::SortValue sort_value_of(const schema::Value& value) {
+  return std::visit([](auto number) { return query::SortValue(number); }, number_of(value));
+}
+
+double as_double(const schema::Value& value) {
+  return std::visit([](auto number) { return static_cast<double>(number); }, number_of(value));
+}
+
 }  // namespace
 
 ReferenceIndex::ReferenceIndex(schema::Schema schema) : _schema(std::move(schema)) {}
@@ -95,7 +111,7 @@ const schema::Field* ReferenceIndex::text_or_keyword(std::string_view name, cons
 
 const schema::Field* ReferenceIndex::number_or_time(std::string_view name, const char* query) const {
   const auto* field = _schema.find(name);
-  if (field && field->type != schema::FieldType::kNumber && field->type != schema::FieldType::kTime)
+  if (field && field->type != schema::FieldType::kNumber && !schema::whole(field->type))
     throw std::invalid_argument(std::string("a ") + query + " query takes a number or time field, and " + field->name + " is neither");
   return field;
 }
@@ -372,18 +388,16 @@ ReferenceIndex::Scores ReferenceIndex::evaluate(const query::Query& query) const
         } else if constexpr (std::is_same_v<Node, query::Range>) {
           const auto* field = number_or_time(node.field, "range");
           if (!field) return {};
-          const auto inside = [&](double value) {
-            if (node.lower && (node.lower->inclusive ? value < node.lower->value : value <= node.lower->value)) return false;
-            if (node.upper && (node.upper->inclusive ? value > node.upper->value : value >= node.upper->value)) return false;
+          const auto inside = [&](const query::Number& value) {
+            if (node.lower && query::compare(value, node.lower->value) < (node.lower->inclusive ? 0 : 1)) return false;
+            if (node.upper && query::compare(value, node.upper->value) > (node.upper->inclusive ? 0 : -1)) return false;
             return true;
           };
           Scores scores;
           for (const auto& [id, entry] : _entries) {
             for (const auto& [name, value] : entry.document.values) {
               if (name != field->name) continue;
-              const double number =
-                  std::holds_alternative<double>(value) ? std::get<double>(value) : static_cast<double>(std::get<schema::Time>(value).milliseconds);
-              if (inside(number)) {
+              if (inside(number_of(value))) {
                 scores[id] = 1;
                 break;
               }
@@ -426,7 +440,7 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
     std::vector<double> out;
     for (const auto& [name, held] : entry.document.values) {
       if (name != field.name) continue;
-      out.push_back(std::holds_alternative<double>(held) ? std::get<double>(held) : static_cast<double>(std::get<schema::Time>(held).milliseconds));
+      out.push_back(as_double(held));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -461,7 +475,7 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
         using Kind = std::decay_t<decltype(kind)>;
         using schema::FieldType;
         if constexpr (std::is_same_v<Kind, query::TermsAggregation>) {
-          const auto* field = field_for(kind.field, {FieldType::kKeyword, FieldType::kNumber, FieldType::kTime});
+          const auto* field = field_for(kind.field, {FieldType::kKeyword, FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong});
           if (kind.size > kMaxBuckets)
             throw std::invalid_argument("aggregation " + aggregation.name + " asks more than " + std::to_string(kMaxBuckets) + " buckets");
           std::map<query::SortValue, std::size_t> counts;
@@ -473,7 +487,8 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
                 if (const auto indexed = entry.fields.find(field->name); indexed != entry.fields.end())
                   for (const auto& [term, positions] : indexed->second.positions) values.insert(term);
               } else {
-                for (const double value : numbers(entry, *field)) values.insert(value);
+                for (const auto& [name, held] : entry.document.values)
+                  if (name == field->name) values.insert(sort_value_of(held));
               }
               for (const auto& value : values) counts[value] += 1;
             }
@@ -484,14 +499,14 @@ AggregationResult ReferenceIndex::aggregate(const query::Aggregation& aggregatio
           if (buckets.size() > kind.size) buckets.resize(kind.size);
           result.value = std::move(buckets);
         } else if constexpr (std::is_same_v<Kind, query::HistogramAggregation>) {
-          result.value = histogram(field_for(kind.field, {FieldType::kNumber, FieldType::kTime}), kind.interval);
+          result.value = histogram(field_for(kind.field, {FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong}), kind.interval);
         } else if constexpr (std::is_same_v<Kind, query::DateHistogramAggregation>) {
           const auto* field = field_for(kind.field, {FieldType::kTime});
           if (kind.interval_milliseconds <= 0) throw std::invalid_argument("aggregation " + aggregation.name + " needs a positive interval");
           result.value = histogram(field, static_cast<double>(kind.interval_milliseconds));
         } else {
           static_assert(std::is_same_v<Kind, query::StatsAggregation>);
-          const auto* field = field_for(kind.field, {FieldType::kNumber, FieldType::kTime});
+          const auto* field = field_for(kind.field, {FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong});
           Stats stats;
           if (field) {
             for (const auto& [id, score] : matched) {
@@ -544,8 +559,8 @@ Results ReferenceIndex::search(const query::Request& request) const {
       } else if (fields[k]) {
         for (const auto& [name, held] : entry.document.values) {
           if (name != fields[k]->name) continue;
-          const double number = std::holds_alternative<double>(held) ? std::get<double>(held) : static_cast<double>(std::get<schema::Time>(held).milliseconds);
-          if (std::holds_alternative<std::monostate>(value) || (keys[k].ascending ? number < std::get<double>(value) : number > std::get<double>(value)))
+          const auto number = sort_value_of(held);
+          if (std::holds_alternative<std::monostate>(value) || (keys[k].ascending ? query::compare(number, value) < 0 : query::compare(number, value) > 0))
             value = number;
         }
       }
@@ -559,9 +574,9 @@ Results ReferenceIndex::search(const query::Request& request) const {
       const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
       if (a_missing && b_missing) continue;
       if (a_missing != b_missing) return (a_missing == keys[k].missing_first) ? -1 : 1;
-      if (a[k] == b[k]) continue;
-      const bool less = a[k] < b[k];
-      return (less == keys[k].ascending) ? -1 : 1;
+      const int order = query::compare(a[k], b[k]);
+      if (order == 0) continue;
+      return ((order < 0) == keys[k].ascending) ? -1 : 1;
     }
     return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
   };

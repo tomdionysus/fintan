@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Exact whole numbers.** `long`, `integer`, `short` and `byte` are held as 64-bit signed
+  integers and `unsigned_long` as an unsigned one, so a value past 2^53 is exact in doc values,
+  sort values, `search_after`, `term`, `terms`, range bounds, `terms` aggregation keys and the
+  merge of shards' hits. The library gains `FieldType::kLong` and `kUnsignedLong`.
+  `min`, `max`, `sum`, `avg`, `stats` and `histogram` stay doubles, as in Elasticsearch.
+
 ## 0.1.0 (2027-01-01)
 
 The first release: the library and `fintand`, the Elasticsearch 8 compatible server, on

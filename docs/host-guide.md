@@ -144,8 +144,9 @@ indexes.create("mailbox-42", schema, 1);  // shards: 1 to 1024
 ```
 
 - Field types: `kText` (analysed, with positions for phrases), `kKeyword` (one term,
-  exact or folded), `kNumber` (a finite double), `kTime` (milliseconds since the Unix
-  epoch). Any field may be `stored`, kept whole for display. A text field's analyser
+  exact or folded), `kNumber` (a finite double), `kLong` (a 64-bit signed integer),
+  `kUnsignedLong` (a 64-bit unsigned integer), `kTime` (milliseconds since the Unix epoch).
+  Whole numbers are compared exactly, with each other and with doubles. Any field may be `stored`, kept whole for display. A text field's analyser
   (`fintan/analysis/analyser.h`): folding (on by default), English stemming, edge n-grams,
   and the token length (`max_token_length`, 255 UTF-16 units by default, 1 to 1,048,576): a
   longer word is cut, between code points, into pieces each at its own position.

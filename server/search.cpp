@@ -182,11 +182,12 @@ std::string term_text(const json::value& value, std::string_view field) {
 // A date's milliseconds since the Unix epoch, from strict_date_optional_time or epoch_millis, in that order as
 // Elasticsearch's default format reads a string. Rounded up, a partial date stands for its last millisecond, as
 // parse_date rounds it.
-double date_value(const json::value& value, std::string_view field, bool round_up = false) {
+query::Number date_value(const json::value& value, std::string_view field, bool round_up = false) {
   if (value.is_string()) {
     const std::string_view text = value.as_string();
-    if (const auto millis = parse_date(text, round_up)) return static_cast<double>(*millis);
+    if (const auto millis = parse_date(text, round_up)) return *millis;
   }
+  if (value.is_int64()) return value.as_int64();
   if (const auto millis = number_of(value)) return *millis;
   if (value.is_string()) {
     const std::string_view text = value.as_string();
@@ -218,7 +219,7 @@ QueryNumber query_value(const Mapping& mapping, const std::string& field, const 
 
 // A range's bound on a number field: past a whole-number type's range it is an error, as in Elasticsearch, but for
 // unsigned_long's, which holds every value on its side.
-double range_number(const Mapping& mapping, const std::string& field, const json::value& value) {
+query::Number range_number(const Mapping& mapping, const std::string& field, const json::value& value) {
   const auto out = query_value(mapping, field, value, true);
   if (out.beyond && out.refused) throw unsupported(*out.beyond);
   return out.value;
@@ -226,7 +227,9 @@ double range_number(const Mapping& mapping, const std::string& field, const json
 
 query::Query nothing();
 
-query::Query equal(const std::string& field, double value) { return query::Query{query::Range{field, query::Bound{value, true}, query::Bound{value, true}}}; }
+query::Query equal(const std::string& field, const query::Number& value) {
+  return query::Query{query::Range{field, query::Bound{value, true}, query::Bound{value, true}}};
+}
 
 // The query asking a field for one value, not analysed: a term, or on a number or date field an equality range.
 query::Query value_query(const Mapping& mapping, const std::string& field, const json::value& value) {
@@ -1643,9 +1646,17 @@ void add_aggregation(std::string_view name, const json::value& body, const Mappi
   into.shapes.push_back(shape);
 }
 
-query::SortValue cursor_value(const json::value& value) {
+bool is_date(const std::string& type);
+
+// A search_after value: on a whole-number or date field an integer exactly, and a fraction truncated, as Elasticsearch
+// reads a long.
+query::SortValue cursor_value(const json::value& value, const std::string& field_type) {
   if (value.is_null()) return std::monostate{};
-  if (const auto number = number_of(value); number && !value.is_string()) return *number;
+  if (value.is_int64()) return value.as_int64();
+  if (value.is_uint64()) return value.as_uint64();
+  const bool whole =
+      is_date(field_type) || field_type == "long" || field_type == "integer" || field_type == "short" || field_type == "byte" || field_type == "unsigned_long";
+  if (const auto number = number_of(value); number && !value.is_string()) return whole ? std::trunc(*number) : *number;
   if (value.is_string()) return std::string(value.as_string());
   if (value.is_bool()) return std::string(value.as_bool() ? "true" : "false");
   throw unsupported("search_after value [" + text_of(value) + "]: a number, a string or null");
@@ -1868,7 +1879,7 @@ Search parse_search(const dannan::json::value& body, const Mapping& mapping, std
                         " gives them in \"sort\"");
     query::Cursor cursor;
     const auto& values = after->as_array();
-    for (std::size_t at = 0; at < keys; ++at) cursor.values.push_back(cursor_value(values[at]));
+    for (std::size_t at = 0; at < keys; ++at) cursor.values.push_back(cursor_value(values[at], out.sort_types[at]));
     cursor.id = std::string(values.back().as_string());
     if (member) {
       // Where the sort values tie, an index before the cursor's has been given whole and one after it not at all.
@@ -1997,6 +2008,8 @@ json::object highlight_json(const json::value& source, const std::vector<Highlig
 
 json::value sort_json(const query::SortValue& value) {
   if (const auto* number = std::get_if<double>(&value)) return number_json(*number);
+  if (const auto* whole = std::get_if<std::int64_t>(&value)) return json::value(*whole);
+  if (const auto* whole = std::get_if<std::uint64_t>(&value)) return json::value(*whole);
   if (const auto* term = std::get_if<std::string>(&value)) return json::value(*term);
   return nullptr;
 }
@@ -2005,6 +2018,8 @@ json::value sort_json(const query::SortValue& value) {
 json::value field_json(const query::SortValue& value, const std::string& field_type) {
   if (const auto* term = std::get_if<std::string>(&value)) return field_type == "boolean" ? json::value(*term == "true") : json::value(*term);
   if (const auto* number = std::get_if<double>(&value)) return is_date(field_type) ? json::value(format_date_value(*number)) : number_json(*number);
+  if (const auto* whole = std::get_if<std::int64_t>(&value)) return is_date(field_type) ? json::value(format_date(*whole)) : json::value(*whole);
+  if (const auto* whole = std::get_if<std::uint64_t>(&value)) return json::value(*whole);
   return nullptr;
 }
 
@@ -2020,6 +2035,11 @@ void put_key(json::object& bucket, const query::SortValue& key, const std::strin
   } else if (const auto* number = std::get_if<double>(&key)) {
     if (is_date(field_type)) bucket["key_as_string"] = format_date_value(*number);
     bucket["key"] = number_json(*number);
+  } else if (const auto* whole = std::get_if<std::int64_t>(&key)) {
+    if (is_date(field_type)) bucket["key_as_string"] = format_date(*whole);
+    bucket["key"] = *whole;
+  } else if (const auto* whole = std::get_if<std::uint64_t>(&key)) {
+    bucket["key"] = *whole;
   } else {
     bucket["key"] = nullptr;
   }

@@ -34,8 +34,13 @@ struct SortKey {
   bool missing_first = false;
 };
 
-// A hit's value for one key: none (the field missing), a number or a term.
-using SortValue = std::variant<std::monostate, double, std::string>;
+// A hit's value for one key: none (the field missing), a number or a term. A whole field's number is exact: an
+// std::int64_t for a long or a time (its milliseconds), an std::uint64_t for an unsigned long.
+using SortValue = std::variant<std::monostate, double, std::string, std::int64_t, std::uint64_t>;
+
+// The order of two sort values of one key: numbers by compare(Number, Number), terms by their bytes; none first, then
+// the numbers, then the terms. -1, 0 or 1.
+int compare(const SortValue& a, const SortValue& b);
 
 // Where the last page ended: the last hit's sort values and id. The next page holds the hits after it in the order.
 struct Cursor {

@@ -83,7 +83,7 @@ TEST(SegmentFields, GivesEachHitItsValuesReadForTheWindowOnly) {
     ASSERT_EQ(hit.fields.size(), 4u);
     EXPECT_EQ(hit.fields[0], (Values{std::string("src/" + std::to_string(n) + ".cpp")}));
     EXPECT_EQ(hit.fields[1], (Values{static_cast<double>(n)}));
-    EXPECT_EQ(hit.fields[2], (Values{static_cast<double>(n) * 1000}));
+    EXPECT_EQ(hit.fields[2], (Values{static_cast<std::int64_t>(n) * 1000}));
     EXPECT_EQ(hit.fields[3], Values{});
   }
   // None asked, none read.

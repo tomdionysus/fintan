@@ -53,6 +53,12 @@ void validate(const Document& document, const Schema& schema) {
       case FieldType::kWildcard:
         if (!std::holds_alternative<std::string>(value)) throw wrong("a string");
         break;
+      case FieldType::kLong:
+        if (!std::holds_alternative<std::int64_t>(value)) throw wrong("a long");
+        break;
+      case FieldType::kUnsignedLong:
+        if (!std::holds_alternative<std::uint64_t>(value)) throw wrong("an unsigned long");
+        break;
     }
   }
 }

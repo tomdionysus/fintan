@@ -89,6 +89,20 @@ std::optional<std::size_t> number_of(const Segment& segment, const FieldKey& fie
 
 bool live(const Part& part, std::uint32_t document) { return part.deleted.empty() || !part.deleted[document]; }
 
+// The fields a range, a histogram and stats take: a number field and the whole fields.
+constexpr std::initializer_list<FieldType> kOrdered = {FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong};
+
+// A whole field's value, as the segment holds it (schema::sortable), as the exact number it is.
+query::Number number(FieldType type, std::int64_t held) {
+  if (type == FieldType::kUnsignedLong) return schema::unsortable(held);
+  return held;
+}
+
+query::SortValue sort_value(FieldType type, std::int64_t held) {
+  if (type == FieldType::kUnsignedLong) return schema::unsortable(held);
+  return held;
+}
+
 // Whether two byte strings are the same, ASCII letters in either case when folding; neither is copied.
 bool same(std::string_view a, std::string_view b, bool fold) {
   if (!fold) return a == b;
@@ -251,6 +265,9 @@ class Run {
 
  private:
   const schema::Field& at(std::size_t field) const { return _segment.fields()[field]; }
+  // A number or whole field's values in a document as doubles, for a histogram and stats, which Elasticsearch answers
+  // as doubles too.
+  std::vector<double> doubles(std::size_t field, std::uint32_t document) const;
   Scores evaluate_bool(const query::Bool& node) const;
   Scores score_terms(std::size_t field, const std::vector<std::string>& terms) const;
   Scores score_phrase(std::size_t field, const std::vector<std::uint32_t>& positions, const std::vector<std::vector<std::string>>& terms) const;
@@ -265,6 +282,15 @@ class Run {
   const Given& _statistics;
   Work* _work;
 };
+
+std::vector<double> Run::doubles(std::size_t field, std::uint32_t document) const {
+  const auto type = at(field).type;
+  if (type == FieldType::kNumber) return _segment.values(field, document);
+  std::vector<double> out;
+  for (const std::int64_t held : _segment.integers(field, document))
+    out.push_back(type == FieldType::kUnsignedLong ? static_cast<double>(schema::unsortable(held)) : static_cast<double>(held));
+  return out;
+}
 
 Scores Run::every(const std::function<bool(std::uint32_t)>& matches) const {
   Scores scores;
@@ -591,16 +617,22 @@ Scores Run::evaluate(const query::Query& query) const {
             return query::within_edits(rest, unicode::encode_utf8(std::u32string_view(term).substr(fixed)), node.edits, node.transpositions);
           });
         } else if constexpr (std::is_same_v<Node, query::Range>) {
-          const auto f = field(node.field, {FieldType::kNumber, FieldType::kTime}, "a range query takes a number or time field, and ", " is neither");
+          const auto f = field(node.field, kOrdered, "a range query takes a number or time field, and ", " is neither");
           if (!f) return {};
-          const auto inside = [&](double value) {
-            if (node.lower && (node.lower->inclusive ? value < node.lower->value : value <= node.lower->value)) return false;
-            if (node.upper && (node.upper->inclusive ? value > node.upper->value : value >= node.upper->value)) return false;
+          const auto inside = [&](const query::Number& value) {
+            if (node.lower && query::compare(value, node.lower->value) < (node.lower->inclusive ? 0 : 1)) return false;
+            if (node.upper && query::compare(value, node.upper->value) > (node.upper->inclusive ? 0 : -1)) return false;
             return true;
           };
+          const auto type = at(*f).type;
+          if (type == FieldType::kNumber)
+            return every([&](std::uint32_t d) {
+              const auto& values = _segment.values(*f, d);
+              return std::any_of(values.begin(), values.end(), [&](double value) { return inside(value); });
+            });
           return every([&](std::uint32_t d) {
-            const auto& values = _segment.values(*f, d);
-            return std::any_of(values.begin(), values.end(), inside);
+            const auto& values = _segment.integers(*f, d);
+            return std::any_of(values.begin(), values.end(), [&](std::int64_t value) { return inside(number(type, value)); });
           });
         } else if constexpr (std::is_same_v<Node, query::Exists>) {
           const auto f = _segment.field_number(node.field);
@@ -637,7 +669,7 @@ void Run::count(const query::Aggregation& aggregation, const Scores& matched, Ag
     if (!f) return;
     for (const auto& [document, score] : matched) {
       std::set<double> keys;
-      for (const double value : _segment.values(*f, document)) keys.insert(std::floor(value / interval));
+      for (const double value : doubles(*f, document)) keys.insert(std::floor(value / interval));
       for (const double key : keys) counts.histogram[key] += 1;
     }
   };
@@ -646,33 +678,40 @@ void Run::count(const query::Aggregation& aggregation, const Scores& matched, Ag
       [&](const auto& kind) {
         using Kind = std::decay_t<decltype(kind)>;
         if constexpr (std::is_same_v<Kind, query::TermsAggregation>) {
-          const auto f = field_for(kind.field, {FieldType::kKeyword, FieldType::kNumber, FieldType::kTime});
+          const auto f = field_for(kind.field, {FieldType::kKeyword, FieldType::kNumber, FieldType::kTime, FieldType::kLong, FieldType::kUnsignedLong});
           check_size(aggregation, kind.size);
           if (f && at(*f).type == FieldType::kKeyword) {
             std::map<std::uint32_t, std::size_t> by_ordinal;
             for (const auto& [document, score] : matched)
               for (const std::uint32_t ordinal : _segment.ordinals(*f, document)) by_ordinal[ordinal] += 1;
             for (const auto& [ordinal, count] : by_ordinal) counts.terms[_segment.term(*f, ordinal)] += count;
-          } else if (f) {
+          } else if (f && at(*f).type == FieldType::kNumber) {
             for (const auto& [document, score] : matched) {
               const auto& held = _segment.values(*f, document);
               const std::set<double> values(held.begin(), held.end());
               for (const double value : values) counts.terms[value] += 1;
             }
+          } else if (f) {
+            const auto type = at(*f).type;
+            for (const auto& [document, score] : matched) {
+              const auto& held = _segment.integers(*f, document);
+              const std::set<std::int64_t> values(held.begin(), held.end());
+              for (const std::int64_t value : values) counts.terms[sort_value(type, value)] += 1;
+            }
           }
         } else if constexpr (std::is_same_v<Kind, query::HistogramAggregation>) {
-          histogram(field_for(kind.field, {FieldType::kNumber, FieldType::kTime}), kind.interval);
+          histogram(field_for(kind.field, kOrdered), kind.interval);
         } else if constexpr (std::is_same_v<Kind, query::DateHistogramAggregation>) {
           const auto f = field_for(kind.field, {FieldType::kTime});
           if (kind.interval_milliseconds <= 0) throw std::invalid_argument("aggregation " + aggregation.name + " needs a positive interval");
           histogram(f, static_cast<double>(kind.interval_milliseconds));
         } else {
           static_assert(std::is_same_v<Kind, query::StatsAggregation>);
-          const auto f = field_for(kind.field, {FieldType::kNumber, FieldType::kTime});
+          const auto f = field_for(kind.field, kOrdered);
           if (!f) return;
           auto& stats = counts.stats;
           for (const auto& [document, score] : matched) {
-            for (const double value : _segment.values(*f, document)) {
+            for (const double value : doubles(*f, document)) {
               stats.min = stats.count == 0 ? value : std::min(stats.min, value);
               stats.max = stats.count == 0 ? value : std::max(stats.max, value);
               stats.sum += value;
@@ -743,9 +782,12 @@ std::vector<query::SortValue> Run::sort_values(const std::vector<query::SortKey>
     } else if (fields[k] && at(*fields[k]).type == FieldType::kKeyword) {
       const auto& ordinals = _segment.ordinals(*fields[k], document);
       if (!ordinals.empty()) value = _segment.term(*fields[k], keys[k].ascending ? ordinals.front() : ordinals.back());
-    } else if (fields[k]) {
+    } else if (fields[k] && at(*fields[k]).type == FieldType::kNumber) {
       const auto& values = _segment.values(*fields[k], document);
       if (!values.empty()) value = keys[k].ascending ? values.front() : values.back();
+    } else if (fields[k]) {
+      const auto& values = _segment.integers(*fields[k], document);
+      if (!values.empty()) value = sort_value(at(*fields[k]).type, keys[k].ascending ? values.front() : values.back());
     }
     out.push_back(std::move(value));
   }
@@ -789,9 +831,9 @@ class Order {
       const bool a_missing = std::holds_alternative<std::monostate>(a[k]), b_missing = std::holds_alternative<std::monostate>(b[k]);
       if (a_missing && b_missing) continue;
       if (a_missing != b_missing) return (a_missing == _keys[k].missing_first) ? -1 : 1;
-      if (a[k] == b[k]) continue;
-      const bool less = a[k] < b[k];
-      return (less == _keys[k].ascending) ? -1 : 1;
+      const int order = query::compare(a[k], b[k]);
+      if (order == 0) continue;
+      return ((order < 0) == _keys[k].ascending) ? -1 : 1;
     }
     return a_id < b_id ? -1 : (a_id == b_id ? 0 : 1);
   }
@@ -893,8 +935,11 @@ void fill_fields(const std::vector<Part>& parts, const std::vector<std::string>&
           case FieldType::kKeyword:
             for (const auto ordinal : part.segment.ordinals(*field, *document)) out.emplace_back(part.segment.term(*field, ordinal));
             break;
-          default:
+          case FieldType::kNumber:
             for (const auto value : part.segment.values(*field, *document)) out.emplace_back(value);
+            break;
+          default:
+            for (const auto value : part.segment.integers(*field, *document)) out.push_back(sort_value(part.segment.fields()[*field].type, value));
         }
       }
       break;

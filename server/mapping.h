@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dannan/json/json.h"
+#include "fintan/query/query.h"
 #include "fintan/schema/document.h"
 #include "fintan/schema/schema.h"
 
@@ -140,7 +141,7 @@ double at_precision(std::string_view type, double value);
 // HalfFloatPoint's exact bounds amount to); throws EsError (illegal_argument_exception) when it is not finite so. None
 // when the value is not a number.
 struct QueryNumber {
-  double value = 0;
+  query::Number value = 0.0;
   bool fraction = false;
   std::optional<std::string> beyond;
   bool refused = false;

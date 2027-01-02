@@ -736,9 +736,8 @@ TEST(ServerApi, DocValueFieldsAskNothingOfTheStore) {
 }
 
 // A long past 2^53 is exact, as Elasticsearch's: its doc value, its sort value, and a term query on it, beside its
-// neighbour (LDC on 15a784f). Red today, since a long is held as a double: the README's known difference, and disabled
-// until segment format 3 holds exact 64-bit whole numbers.
-TEST(ServerApi, DISABLED_ALongPast2To53IsExact) {
+// neighbour (LDC on 15a784f).
+TEST(ServerApi, ALongPast2To53IsExact) {
   FakeCluster documents, space;
   Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = 1, .refresh_wait_ms = 5000});
   ASSERT_TRUE(call(a.api, Verb::put, "/l", R"({"mappings": {"properties": {"n": {"type": "long"}}}})"));
@@ -759,6 +758,60 @@ TEST(ServerApi, DISABLED_ALongPast2To53IsExact) {
   ASSERT_TRUE(term && term->body);
   ASSERT_EQ(term->status, Status::ok);
   EXPECT_EQ(term->body->at("hits").at("hits"), parsed(R"([{"_index": "l", "_id": "1", "_score": 1.0}])"));
+}
+
+// Whole numbers at the ends of their types are exact (format 3, section 1), on one shard and on three: each doc value
+// and sort value, a search_after from a hit's sort, a term on each, and a range either side of each end.
+TEST(ServerApi, WholeNumbersAtTheEndsOfTheirTypesAreExact) {
+  for (const std::size_t shards : {std::size_t{1}, std::size_t{3}}) {
+    SCOPED_TRACE(shards);
+    FakeCluster documents, space;
+    Node a(documents, space, "a", ApiOptions{.cluster_uuid = "", .shards = shards, .refresh_wait_ms = 5000});
+    ASSERT_TRUE(call(a.api, Verb::put, "/w", R"({"mappings": {"properties": {"n": {"type": "long"}, "u": {"type": "unsigned_long"}}}})"));
+    EXPECT_FALSE(call(a.api, Verb::post, "/w/_bulk?refresh=wait_for",
+                      "{\"index\": {\"_id\": \"1\"}}\n{\"n\": -9223372036854775808, \"u\": 0}\n"
+                      "{\"index\": {\"_id\": \"2\"}}\n{\"n\": 9007199254740992, \"u\": 9007199254740992}\n"
+                      "{\"index\": {\"_id\": \"3\"}}\n{\"n\": 9007199254740993, \"u\": 9007199254740993}\n"
+                      "{\"index\": {\"_id\": \"4\"}}\n{\"n\": 9223372036854775807, \"u\": 18446744073709551615}\n"));
+    a.indexes.tick(0);
+    a.indexes.tick(2000);
+    a.api.tick(2000);
+    ASSERT_EQ(a.api.waiting(), 0u);
+    const auto ids = [&](const std::string& body) {
+      const auto found = call(a.api, Verb::post, "/w/_search", body);
+      std::vector<std::string> out;
+      if (!found || !found->body || found->status != Status::ok) return std::vector<std::string>{"refused: " + body};
+      for (const auto& hit : found->body->at("hits").at("hits").as_array()) out.emplace_back(hit.at("_id").as_string());
+      return out;
+    };
+    for (const char* field : {"n", "u"}) {
+      SCOPED_TRACE(field);
+      const std::string f(field);
+      const auto sorted =
+          call(a.api, Verb::post, "/w/_search", R"({"sort": [{")" + f + R"(": "asc"}], "_source": false, "docvalue_fields": [")" + f + R"("]})");
+      ASSERT_TRUE(sorted && sorted->body);
+      ASSERT_EQ(sorted->status, Status::ok);
+      const auto& hits = sorted->body->at("hits").at("hits").as_array();
+      ASSERT_EQ(hits.size(), 4u);
+      const std::vector<std::string> values =
+          f == "n" ? std::vector<std::string>{"-9223372036854775808", "9007199254740992", "9007199254740993", "9223372036854775807"}
+                   : std::vector<std::string>{"0", "9007199254740992", "9007199254740993", "18446744073709551615"};
+      for (std::size_t at = 0; at < 4; ++at) {
+        EXPECT_EQ(hits[at].at("_id").as_string(), std::to_string(at + 1));
+        EXPECT_EQ(boost::json::serialize(hits[at].at("fields").at(f).at(0)), values[at]);
+        EXPECT_EQ(boost::json::serialize(hits[at].at("sort").at(0)), values[at]);
+        EXPECT_EQ(ids(R"({"query": {"term": {")" + f + R"(": )" + values[at] + R"(}}, "_source": false})"), std::vector<std::string>{std::to_string(at + 1)});
+      }
+      EXPECT_EQ(ids(R"({"sort": [{")" + f + R"(": "asc"}], "_source": false, "search_after": [9007199254740992, "2"]})"), (std::vector<std::string>{"3", "4"}));
+      EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"gt": 9007199254740992, "lte": )" + values[3] + R"(}}}, "_source": false, "sort": [{")" + f +
+                    R"(": "asc"}]})"),
+                (std::vector<std::string>{"3", "4"}));
+      EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"gt": )" + values[3] + R"(}}}, "_source": false})"), std::vector<std::string>{});
+      EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"lt": )" + values[0] + R"(}}}, "_source": false})"), std::vector<std::string>{});
+      EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"lte": 9007199254740992}}}, "_source": false, "sort": [{")" + f + R"(": "asc"}]})"),
+                (std::vector<std::string>{"1", "2"}));
+    }
+  }
 }
 
 // B11: a document accepted once is never refused later. A stored source holding 300 in a byte and 1e39 in a float, as

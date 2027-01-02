@@ -29,6 +29,7 @@ add_library(fintan SHARED
   index/manifest.cpp
   index/record.cpp
   index/shard.cpp
+  query/search.cpp
   query/term_match.cpp
   query/trigram.cpp
   reference/reference_index.cpp

@@ -27,7 +27,7 @@ constexpr std::size_t kFooter = 16;  // directory offset, CRC, magic
 
 bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
 bool indexed(const schema::Field& field) { return scored(field) || field.type == FieldType::kWildcard; }
-bool ordered(const schema::Field& field) { return field.type == FieldType::kNumber || field.type == FieldType::kTime; }
+bool ordered(const schema::Field& field) { return field.type == FieldType::kNumber || schema::whole(field.type); }
 
 double finite(double value) {
   if (!std::isfinite(value)) throw FormatError("segment: a number that is not finite");
@@ -37,7 +37,7 @@ double finite(double value) {
 std::int64_t add_checked(std::int64_t base, std::uint64_t difference) {
   // The room above base, in unsigned arithmetic, where it cannot overflow: at most 2^64 - 1, from the least int64.
   if (difference > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - static_cast<std::uint64_t>(base))
-    throw FormatError("segment: a time past 64 bits");
+    throw FormatError("segment: a value past 64 bits");
   return static_cast<std::int64_t>(static_cast<std::uint64_t>(base) + difference);
 }
 
@@ -51,6 +51,10 @@ schema::Value read_value(ByteReader& in, const schema::Field& field) {
       return finite(in.f64());
     case FieldType::kTime:
       return schema::Time{in.zigzag()};
+    case FieldType::kLong:
+      return in.zigzag();
+    case FieldType::kUnsignedLong:
+      return in.varint();
   }
   throw FormatError("segment: a field of no known type");
 }
@@ -137,7 +141,7 @@ Segment Segment::open(std::string bytes) {
     schema::Field field;
     field.name = std::string(in.bytes(schema::kMaxFieldName));
     const std::uint8_t type = in.u8(), flags = in.u8(), stemming = in.u8(), ngrams = in.u8();
-    if (type > static_cast<std::uint8_t>(FieldType::kWildcard) || flags > 15 || stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) ||
+    if (type > static_cast<std::uint8_t>(FieldType::kUnsignedLong) || flags > 15 || stemming > static_cast<std::uint8_t>(analysis::Stemming::kEnglish) ||
         ngrams > 1)
       throw FormatError("segment: field " + field.name + " is not well formed");
     field.type = static_cast<FieldType>(type);
@@ -201,7 +205,7 @@ Segment Segment::open(std::string bytes) {
   in = ByteReader(sections[3]);
   out._values.resize(field_count);
   out._ordinals.resize(field_count);
-  out._times.resize(field_count);
+  out._integers.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
     if (out._fields[f].type == FieldType::kKeyword) {
       out._ordinals[f].resize(documents);
@@ -218,26 +222,34 @@ Segment Segment::open(std::string bytes) {
       }
       continue;
     }
-    if (!ordered(out._fields[f])) continue;
-    out._values[f].resize(documents);
-    if (out._fields[f].type == FieldType::kTime) out._times[f].resize(documents);
-    for (std::size_t d = 0; d < documents; ++d) {
-      auto& values = out._values[f][d];
-      const std::size_t count = in.count(in.remaining());
-      std::int64_t time = 0;
-      for (std::size_t i = 0; i < count; ++i) {
-        double value = 0;
-        if (out._fields[f].type == FieldType::kNumber) {
-          value = finite(in.f64());
-        } else {
-          time = i == 0 ? in.zigzag() : add_checked(time, in.varint());
-          value = static_cast<double>(time);
-          out._times[f][d].push_back(time);
+    const auto type = out._fields[f].type;
+    if (type == FieldType::kNumber) {
+      out._values[f].resize(documents);
+      for (std::size_t d = 0; d < documents; ++d) {
+        auto& values = out._values[f][d];
+        const std::size_t count = in.count(in.remaining());
+        for (std::size_t i = 0; i < count; ++i) {
+          const double value = finite(in.f64());
+          if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
+          values.push_back(value);
         }
-        if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
-        values.push_back(value);
+        out._held[f][d] = !values.empty();
       }
-      out._held[f][d] = !values.empty();
+    } else if (schema::whole(type)) {
+      // The first value as written (an unsigned long's unshifted), then the steps up, which the shift leaves as they
+      // are.
+      out._integers[f].resize(documents);
+      for (std::size_t d = 0; d < documents; ++d) {
+        auto& values = out._integers[f][d];
+        const std::size_t count = in.count(in.remaining());
+        for (std::size_t i = 0; i < count; ++i) {
+          if (i > 0)
+            values.push_back(add_checked(values.back(), in.varint()));
+          else
+            values.push_back(type == FieldType::kUnsignedLong ? schema::sortable(in.varint()) : in.zigzag());
+        }
+        out._held[f][d] = !values.empty();
+      }
     }
   }
   in.expect_done();
@@ -327,7 +339,7 @@ FieldStatistics Segment::statistics(std::size_t field) const {
 }
 
 const std::vector<double>& Segment::values(std::size_t field, std::uint32_t document) const {
-  if (field >= _fields.size() || !ordered(_fields[field]) || document >= _ids.size())
+  if (field >= _fields.size() || _fields[field].type != FieldType::kNumber || document >= _ids.size())
     throw std::invalid_argument("segment: no values for field " + std::to_string(field) + " of document " + std::to_string(document));
   return _values[field][document];
 }
@@ -338,10 +350,10 @@ std::uint32_t Segment::value_count(std::size_t field, std::uint32_t document) co
   return _counts[field][document];
 }
 
-const std::vector<std::int64_t>& Segment::times(std::size_t field, std::uint32_t document) const {
-  if (field >= _fields.size() || _fields[field].type != FieldType::kTime || document >= _ids.size())
-    throw std::invalid_argument("segment: no times for field " + std::to_string(field) + " of document " + std::to_string(document));
-  return _times[field][document];
+const std::vector<std::int64_t>& Segment::integers(std::size_t field, std::uint32_t document) const {
+  if (field >= _fields.size() || !schema::whole(_fields[field].type) || document >= _ids.size())
+    throw std::invalid_argument("segment: no integers for field " + std::to_string(field) + " of document " + std::to_string(document));
+  return _integers[field][document];
 }
 
 std::vector<std::pair<std::string, schema::Value>> Segment::stored(std::uint32_t document) const {

@@ -210,7 +210,7 @@ TEST(ServerMerge, TurnsACursorAcrossIndexesIntoEachIndexsOwn) {
   EXPECT_EQ(cursor("m"), "7");
   EXPECT_EQ(cursor("n"), "");
   EXPECT_GT(cursor("a"), std::string(fintan::schema::kMaxDocumentId, '\xff'));
-  EXPECT_EQ(parse_search(body, typed("long"), "a").request.search_after->values, (std::vector<query::SortValue>{5.0}));
+  EXPECT_EQ(parse_search(body, typed("long"), "a").request.search_after->values, (std::vector<query::SortValue>{std::int64_t{5}}));
   // One index named outright keeps the shorter form, and neither form is taken for the other.
   EXPECT_THROW(parse_search(body, typed("long")), EsError);
   EXPECT_EQ(parse_search(parsed(R"({"sort": ["f"], "search_after": [5, "7"]})"), typed("long")).request.search_after->id, "7");

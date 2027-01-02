@@ -96,7 +96,7 @@ TEST(ServerMapping, ParsesAMappingInItsOrder) {
   EXPECT_FALSE(fields[1].fold_keyword);
   EXPECT_TRUE(fields[2].fold_keyword);
   EXPECT_TRUE(fields[2].stored);
-  EXPECT_EQ(fields[3].type, FieldType::kNumber);
+  EXPECT_EQ(fields[3].type, FieldType::kLong);
   EXPECT_EQ(fields[4].type, FieldType::kTime);
   EXPECT_EQ(fields[5].type, FieldType::kKeyword);
   EXPECT_FALSE(fields[6].analyser.fold);
@@ -197,7 +197,7 @@ TEST(ServerMapping, DecodesASourceUnderItsMapping) {
   EXPECT_TRUE(decoded.added.empty());
   const std::vector<std::pair<std::string, Value>> want{
       {"title", std::string("Red Fox")}, {"title.keyword", std::string("Red Fox")},
-      {"tag", std::string("A")},         {"count", 5.0},
+      {"tag", std::string("A")},         {"count", std::int64_t{5}},
       {"at", Time{1797292923500}},       {"flag", std::string("false")},
       {"user.name", std::string("Ann")}, {"user.name", std::string("Bo")},
   };
@@ -206,9 +206,9 @@ TEST(ServerMapping, DecodesASourceUnderItsMapping) {
   // Values a field's type reads.
   const auto numbers = decode_source(parsed(R"({"count": [1, 2.5, "3"], "at": [0, "-1", 86400000.9], "flag": [true, ""], "title": [12, true]})"), mapping);
   const std::vector<std::pair<std::string, Value>> read{
-      {"count", 1.0},
-      {"count", 2.0},  // an integer type truncates, as Elasticsearch coerces
-      {"count", 3.0},
+      {"count", std::int64_t{1}},
+      {"count", std::int64_t{2}},  // an integer type truncates, as Elasticsearch coerces
+      {"count", std::int64_t{3}},
       {"at", Time{0}},
       {"at", Time{-1}},
       {"at", Time{86400000}},
@@ -235,14 +235,14 @@ TEST(ServerMapping, DynamicMappingAddsFields) {
   const std::vector<std::pair<std::string, Value>> want{
       {"s", std::string("hello")},
       {"s.keyword", std::string("hello")},
-      {"n", 3.0},
+      {"n", std::int64_t{3}},
       {"f", 1.5},
       {"b", std::string("true")},
       {"d", Time{1797292800000}},
       {"o.x", std::string("y")},
       {"o.x.keyword", std::string("y")},
-      {"arr", 1.0},
-      {"arr", 2.0},
+      {"arr", std::int64_t{1}},
+      {"arr", std::int64_t{2}},
       {"s2", std::string("2026/12/15")},
       {"s2.keyword", std::string("2026/12/15")},
   };
@@ -329,14 +329,14 @@ TEST(ServerMapping, RefusesNumbersPastTheirTypeAsElasticsearchDoes) {
                                               "ic": 3, "n": "2262-04-11T23:47:16.854Z"})"),
                                    mapping);
   const std::vector<std::pair<std::string, Value>> kept{
-      {"b", -128.0},
-      {"i", 7.0},
-      {"l", 9223372036854775807.0},
-      {"u", 18446744073709551615.0},
+      {"b", std::int64_t{-128}},
+      {"i", std::int64_t{7}},
+      {"l", std::int64_t{9223372036854775807}},
+      {"u", std::uint64_t{18446744073709551615U}},
       {"f", static_cast<double>(0.1f)},
       {"h", 0.0999755859375},  // the nearest half_float
       {"d", 0.1},
-      {"ic", 3.0},
+      {"ic", std::int64_t{3}},
       {"n", Time{9223372036854}},
   };
   EXPECT_EQ(taken.document.values, kept);
@@ -367,7 +367,11 @@ TEST(ServerMapping, ReplaysNumbersPastTheirTypeWithoutRefusal) {
   for (const auto& [name, value] : document.values) names.push_back(name);
   EXPECT_EQ(names, (std::vector<std::string>{"b", "l", "u", "ic", "f", "f.k", "h"}));
   const std::vector<std::pair<std::string, Value>> numbers{
-      {"b", 300.0}, {"l", 9223372036854775808.0}, {"u", 0.0}, {"ic", 1.0}, {"f", static_cast<double>(std::numeric_limits<float>::max())},
+      {"b", std::int64_t{300}},
+      {"l", std::numeric_limits<std::int64_t>::max()},
+      {"u", std::uint64_t{0}},
+      {"ic", std::int64_t{1}},
+      {"f", static_cast<double>(std::numeric_limits<float>::max())},
   };
   ASSERT_EQ(document.values.size(), 7u);
   EXPECT_EQ(std::vector(document.values.begin(), document.values.begin() + 5), numbers);

@@ -11,11 +11,25 @@ beside the record (red c683d55, mend bca0c6f, `/incarnation/{name}`), its two gu
 6 disabled. The whole suite has not run since bca0c6f; it runs at acceptance.
 
 Next, in order:
-1. **Exact kLong and kUnsignedLong.** The spec is TODO/2027-01-01-format-3.md lines 28-76
-   (every place a whole number passes through a double, and the library types) and 88-113
-   (field types 5 and 6, and the columns). Red first: enable
-   `ServerApi.DISABLED_ALongPast2To53IsExact`, with the values at line 68 (2^53 + 1, its
-   neighbour, -2^63, 2^63 - 1, 2^64 - 1), on one shard and on several.
+1. **Exact kLong and kUnsignedLong: green (499 of 499, 5 disabled, neptune Release), committed.**
+   Written, library and server: `FieldType::kLong` (5) and `kUnsignedLong` (6); `schema::Value`
+   gains int64 and uint64 (`whole()`, `sortable()`, `unsortable()` in document.h); the segment
+   column `integers()` replaces `times()`; `query::Number` with an exact `compare`
+   (fintan/query/search.cpp), `Bound::value` a Number, `SortValue` gains int64 and uint64. The
+   searcher, the reference index and the fuzzer use them. The server: mapping sends
+   long, integer, short and byte to kLong and unsigned_long to kUnsignedLong, exactly
+   (`Given::as_long`, `as_unsigned_long`); `QueryNumber::value` is a Number, so term, terms and
+   range bounds are exact (a fraction needs no rounding, the compare is exact); dates as int64;
+   `cursor_value` reads a search_after exactly, a fraction truncated on a whole or date field;
+   sort, field and key JSON give the integers; the merge compares through `query::compare`
+   and joins terms keys as doubles when one index's are; shard codec version 4.
+   Tests: `ServerApi.ALongPast2To53IsExact` enabled, and
+   `ServerApi.WholeNumbersAtTheEndsOfTheirTypesAreExact` added (-2^63, 2^53, 2^53 + 1, 2^63 - 1,
+   and 0 to 2^64 - 1 on unsigned_long; one shard and three).
+   The new test's break (a long's sort value given as a double) failed it at the sort
+   value, once. The fuzzers are not built on neptune (FINTAN_BUILD_FUZZING OFF):
+   segment_fuzz.cpp's change is compiled first in the -Werror acceptance run, with fuzzing on.
+   Next: tell LDC, then item 2.
 2. Then the columns (A1, A2), shard codec 4, and `numeric_type` in the sort (today it is
    refused as an unknown option).
 3. Change 3's own tests, red first where today's code can show it: the status naming the
@@ -337,6 +351,13 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- **2027-01-02, an unsigned long is held shifted by 2^63 in memory** (Elasticsearch's own
+  way), so the integers of every whole field (time, long, unsigned long) order as signed
+  `std::int64_t` and one path serves range, sort and terms. On disk a column's first value is
+  written unshifted, as a u64 varint for unsigned long, and the steps are the same either way.
+  The fixed-width columns (A1, A2) replace this layout later in step 2. The comparison across
+  double, int64 and uint64 is exact and never casts one to another (section 1).
 
 - **2027-01-02 (LDC), `OldWriter`'s old bytes retired, its second job kept.** Reading efde4e2's
   format 1 bytes is no longer a promise: format 3 refuses them by name, and `Format3Refusal`

@@ -64,6 +64,12 @@ std::string number(double value) {
   return out;
 }
 
+std::string number(const query::Number& value) {
+  if (const auto* whole = std::get_if<std::int64_t>(&value)) return std::to_string(*whole);
+  if (const auto* whole = std::get_if<std::uint64_t>(&value)) return std::to_string(*whole);
+  return number(std::get<double>(value));
+}
+
 std::string describe(const query::Query& query);
 
 std::string list(const std::vector<query::Query>& queries) {
@@ -375,7 +381,7 @@ TEST(ServerSearch, ReadsTheSortTheWindowAndTheCursor) {
   const auto after = parse_search(parsed(R"({"sort": [{"count": "asc"}, "tag"], "search_after": [5, null, "doc-9"]})"), mapping());
   ASSERT_TRUE(after.request.search_after);
   ASSERT_EQ(after.request.search_after->values.size(), 2u);
-  EXPECT_EQ(std::get<double>(after.request.search_after->values[0]), 5);
+  EXPECT_EQ(std::get<std::int64_t>(after.request.search_after->values[0]), 5);
   EXPECT_TRUE(std::holds_alternative<std::monostate>(after.request.search_after->values[1]));
   EXPECT_EQ(after.request.search_after->id, "doc-9");
 

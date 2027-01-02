@@ -27,9 +27,6 @@ index or several, a large index's shards searched over the cluster's nodes, clus
 the common `_cat` endpoints, and the rest is planned.
 
 **Known differences from Elasticsearch**, to be removed:
-- A `long` is held as a double, so a whole number past 2^53 is rounded. In doc values, sort
-  values and term queries, 9007199254740993 reads as 9007199254740992, and it compares equal
-  to its neighbour; `_source` keeps it exact. Format 3 makes longs exact.
 - `fields` and `stored_fields` in a search body are refused as "not yet"; `docvalue_fields`
   is served.
 

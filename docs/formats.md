@@ -94,8 +94,11 @@ magic again). Seven sections, each present once, in order, tiling the bytes:
    number is its place, so number order is id order;
 3. **norms**: per text and keyword field, each document's value count and length (exact
    counts, not Lucene's one-byte approximation, so scores match the reference index);
-4. **columns**: per number, time and keyword field, each document's values ascending
-   (keywords as per-segment ordinals), for sorting, ranges and aggregations;
+4. **columns**: per number, long, unsigned long, time and keyword field, each document's
+   values ascending (keywords as per-segment ordinals), for sorting, ranges and aggregations.
+   A number's values are f64. A long's and a time's are the first value zigzag-encoded, then
+   each step to the next as a varint; an unsigned long's the first as a varint, then the
+   steps, in its order;
 5. **stored**: each document's stored values;
 6. **terms**: per text, keyword and wildcard field, its terms in byte order, in prefix-compressed blocks, each with
    its document frequency and its postings' length; the sparse index of each block's first
@@ -103,6 +106,9 @@ magic again). Seven sections, each present once, in order, tiling the bytes:
 7. **postings**: per term, its documents (delta-encoded), frequencies, then for text
    fields positions, and for stored text fields each position's value number and byte
    offsets, for highlighting.
+
+A long field is type 5 and an unsigned long type 6; a reader that does not know them refuses the
+segment as having a field of an unknown type.
 
 A wildcard field (type 4) keeps no norms or columns. Its values are stored, always, and
 its terms are each value's distinct trigrams, three bytes each with ASCII letters folded

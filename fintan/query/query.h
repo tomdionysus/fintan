@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -85,8 +86,15 @@ struct Fuzzy {
   bool transpositions = true;
 };
 
+// A number as a field holds it: a double, or exactly as a long or an unsigned long (a time as its milliseconds).
+using Number = std::variant<double, std::int64_t, std::uint64_t>;
+
+// The order of two numbers by their values, exact across the alternatives (never by casting one to another): -1, 0
+// or 1. No number is NaN.
+int compare(const Number& a, const Number& b);
+
 struct Bound {
-  double value = 0;
+  Number value = 0.0;
   bool inclusive = true;
 };
 

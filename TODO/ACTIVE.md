@@ -27,7 +27,16 @@
    - LDC's two guards beside red 2 are in (b3b7833), each proved by one break. Under guard B's
      break (check_format taking format 1) the search answered; no source was asked even
      then, so that break does not show its "no source asked" half.
-   - Then: exact kLong and kUnsignedLong; the columns (A1, A2); shard codec 4; numeric_type
+   - LDC accepted everything through ec8167d (the B11 guard, stage A, the count beside the
+     record, its two guards). For the acceptance list: `ADamagedRecordGivesNoIncarnation
+     WhenDropped` and `ARecordOfALaterFormatGivesItsIncarnationToTheNextCreation` are
+     replaced by `ARecordItCannotReadIsDroppedAndTheNameCountedOn`.
+   - **Next: exact kLong and kUnsignedLong.** The spec is TODO/2027-01-01-format-3.md lines
+     28-76 (the table of every place a whole number passes through a double, and section 1's
+     library types), and 88-113 (the fields' types 5 and 6 and the columns). Red first:
+     enable `ServerApi.DISABLED_ALongPast2To53IsExact` and the doc's line-68 values (2^53 + 1,
+     its neighbour, -2^63, 2^63 - 1, 2^64 - 1), on one shard and on several.
+   - Then: the columns (A1, A2); shard codec 4; numeric_type
      in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
    - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
      format 3 record over the fixture's manifest; a format 3 record and manifest naming the

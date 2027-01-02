@@ -2,6 +2,35 @@
 
 The record, newest first.
 
+## 2027-01-02: the 0.1.0 arm64 packages staged for signing
+
+- Built at the tag in a fresh trixie container on buildd: 519 of 519 tests in the build (6
+  disabled), lintian clean. Nine files (seven .debs, .buildinfo, .changes) staged in
+  `tomcully-apt/incoming/fintan/0.1.0/`, their sha256s checked on both sides and sent to LDC
+  for Tom's signing. Logs on buildd in `/root/fintan-deb-0.1.0/`.
+- Installed in a second fresh trixie against the served repo: the runtime packages resolve
+  to libdannan0.14 0.14.2 and libdagda0.8.6 0.8.6; `--version`, `--help`, the man page and an
+  unknown option (rc 2) as fintand(1) says. A single node: 401 without the token, 200 with
+  it; a taken HTTP port rc 1; SIGTERM rc 0.
+- `libfintan-dev` needs `libdannan-dev=0.14.2` named while 0.15.0 is the candidate (apt 3.0
+  does not go back by itself).
+
+## 2027-01-02: release 0.1.0 tagged (2b3553a on b3396be)
+
+- `feature/debian` merged (b3396be): debian/, the pins, the GCC -Werror mend, dates as
+  Elasticsearch writes them, the Lugh client at LUGH_TAG 0.8.1 and the Lugh plugin in every
+  gate but coverage (0429574), --no-undefined only without a sanitizer (bd3729d), the plugin
+  kept mapped under ASan (a63c26e), 0.1.0's notes on the next minor refusing its indexes
+  (17ecd03).
+- Gates on the cluster (hosted CI cannot run): release 484 of 484 with the consumer linked
+  (buildd `gate-0.1.0-release.log`); ASan+UBSan 484 of 484 (builda `gate-0.1.0-asan.log`);
+  TSan 484 of 484, 0 warnings (`gate-0.1.0-tsan.log`). The Lugh plugin's 35: TSan 35 of 35,
+  four libraries instrumented; release 35 of 35 under -Werror; ASan+UBSan 35 of 35, rc 0
+  (`gate-0.1.0-asan-plugin.log`), with the real-dlclose run kept as
+  `gate-0.1.0-asan-plugin-lsan-red.log` (35 of 35, no ASan or UBSan report, only the 8-byte
+  orphan). At the tag commit the release tree, plugin on, built all 145 steps with 0 warnings
+  and the 35 passed.
+
 ## 2027-01-01: CRC-32C by slicing-by-8, no machine names, release 0.1.0 prepared (9bca01a)
 
 - `crc32c` by slicing-by-8, format unchanged: 1006 MB/s against 224 on buildd (Pi 5). The

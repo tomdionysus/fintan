@@ -23,10 +23,12 @@
     load, exit 134. Traced: Dannan's never-freed function-static `steady_time_source()`
     (time_source.h:82), taken by Lugh 0.8.1's HttpsClient for its StreamConnector, loses its
     root when dlclose unmaps the module; with dlclose a no-op the leak is gone.
-  - **Waiting on LDC's ruling**: (a, recommended) the sanitized plugin tests open the library
-    with RTLD_NODELETE, then rerun the 35; (b) an LSan suppression (too broad: frames are
-    unsymbolised); (c) Lugh's HttpsClient takes a clock and Dannan drops the static, after the
-    tag.
+  - LDC ruled (a): under ASan alone, `auth_lugh_test.cpp`'s fixture opens the plugin itself
+    with RTLD_NODELETE before PluginLibrary opens it; production is unchanged. Rerun: 35 of 35, rc 0,
+    no sanitizer report (`gate-0.1.0-asan-plugin.log`; the real-dlclose red kept as
+    `gate-0.1.0-asan-plugin-lsan-red.log`). Lugh's HttpsClient taking a clock goes to Lugh through LDC.
+  - **Later, when the plugin is on a Lugh built on Dannan 0.15 or later:** remove
+    `keep_plugin_mapped()` from `auth_lugh_test.cpp` (Dannan 0.15 has no static clock).
   - Next, in order:
     1. The ruled mend and the ASan plugin rerun green. Commit tools/ci.sh exactly as run (its
        own commit); send LDC both commits and the three plugin results.

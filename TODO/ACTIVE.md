@@ -14,7 +14,8 @@
   location.
 - **Format 3: ACCEPTED by LDC with ten changes (Decisions, 2027-01-02).** In hand: step 1,
   the whole-number and time types (`kLong`, `kUnsignedLong`, the range checks at the API,
-  B11 with change 8's nearest end past 64 bits, B12), on `feature/format-3`. Then changes 1-7,
+  B11 with change 8's nearest end past 64 bits, B12, the `date_nanos` refusals), on
+  `feature/format-3`; section 1's rows now carry 8.17.0's own messages. Then changes 1-7,
   9 and 10 into the document, and that diff with the two reds to LDC before step 2's code.
   Then steps 2-5 together, ceilings 1 (the monotone score form), 2, 5 and 6, draft 4g.
 - **Tir ML's 1M-passage Wikipedia trial** (Tom, relayed, 2027-01-02): on buildd alone, data at
@@ -287,6 +288,14 @@ Owed to siblings (their trees, not edited from here):
 - Dagda has no `LLMS.yaml`; Fintan's names Dagda by repository until it does.
 
 ## Decisions
+
+- 2027-01-02 (the 8.17.0 source, read for step 1): where the design's step-1 rows differed from
+  Elasticsearch, Elasticsearch wins (Tom: Elasticsearch first). The top-level type is
+  `document_parsing_exception`, not `mapper_parsing_exception`; `coerce: false` refuses with
+  "1.5 cannot be converted to Integer without data loss" and "Integer value passed as String";
+  `unsigned_long` has no `coerce`; `terms` and `range` on a `byte` or `short` check the int's
+  range, so 300 matches nothing; the sort refusals carry Lucene's type names. Told to LDC with
+  the document diff before step 2.
 
 - 2027-01-02 (LDC, on 490ed31): format 3 ACCEPTED with ten changes; step 1 starts at once.
   A4 stands as measured (1.34% on that segment); A9 withdrawn and A10 codec 4 alone are

@@ -11,8 +11,17 @@ checksum. Follow-up: a seed corpus for libFuzzer runs, or a target that makes th
 
 Next, in this order (LDC waits on all of it for step 2):
 1. Tell LDC: the columns commit, with the counts above.
-2. Keywords against the Lucene and Elasticsearch 8.17 source (norms, repeats once, length 1
-   against an average): report to LDC before any change.
+2. Keywords: checked against Lucene 9.12.0 and ES v8.17.0 and reported to LDC (17:50Z);
+   awaiting its word on order. The source: keyword omits norms (Defaults.FIELD_TYPE
+   setOmitNorms(true); `norms` default false), IndexOptions.DOCS (freq 1; confirm
+   TextParams.keywordIndexOptions' default before coding); with no norms LeafSimScorer uses
+   norm 1, so score = w - w / (1 + cache[1]), cache[1] = 1 / (k1 * ((1 - b) + b / avgdl)),
+   avgdl = sumTotalTermFreq / docCount = distinct values per document holding the field.
+   Fintan today: plain k1, repeats counted. The mend: its own commit, red first; keywords
+   write no norms, presence from the column. Lucene's code: NUM_FREE_VALUES 24 (0-23 exact),
+   then 24 + longToInt4(i - 24) (4 significant bits); 40 and 41 share byte 40; decode by
+   byte4ToInt; text length = getLength - getNumOverlap (Fintan's length already), average
+   = sumTotalTermFreq / docCount (counts overlaps: changes). Score in float upstream.
 3. Norms as Lucene's one-byte code (Decisions, 2027-01-02): the code and its table from
    Lucene's source, reds first, the average as the sum of frequencies, the presence bit, the
    value count dropped, the total_length renames; the changelog and the host guide.

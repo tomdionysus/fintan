@@ -2,18 +2,25 @@
 
 ## Resume here
 
-**2027-01-02, 13:45Z.** Step 1 and its mend are on develop. Step 2 is in progress on
+**2027-01-02, 14:00Z.** Step 1 and its mend are on develop. Step 2 is in progress on
 `feature/format-3`. Next, in order:
 1. Step 2. LDC accepted the reds, 10e6a2f (the 0.1.0 fixture `fintan/test/data/store_0_1_0.h`
    with its maker, `FakeCluster::hold`, and `format3_refusal_test.cpp`: six refusals by kind
    and the store left as it was). Red 2 was strengthened in 42640c5, whose source has a change
-   past the cursor: at today's code its digest fails too (the writer catches up over the old
-   store). All seven are red. Next:
-   - B11's whole-shard rebuild from a host's source holding 300 in a byte and 1e39 in a
-     float: it then holds the document and answers for it. A guard if it is already green.
-   - The code: every format byte to 3 with section 6's refusal; the record's fixed u64
-     incarnation after the format; exact kLong and kUnsignedLong; the columns (A1, A2); shard
-     codec 4; numeric_type in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
+   past the cursor: at today's code its digest fails too. B11's whole-shard rebuild is in
+   a76e878 (`ServerApi.AShardRebuiltWholeIndexesItsSourceAsItWasAccepted`); it was green at
+   first run, so it is a guard, proved by one break (replay checking values as the API does).
+   - **In the working tree, not yet built (Stage A):** `segment::kFileFormat` = 3 and
+     `check_format(kind, format, old)` in encoding.h/.cpp, which gives section 6's refusal for
+     0.1.0's formats and "<kind>: format N is not known" for others. The segment writer always
+     writes 3 (kFormat, kFormatLong and kFormatOneTermBytes removed); the manifest, deleted
+     documents, schema and record write 3. The record holds a fixed u64 incarnation after
+     the format (`record_incarnation()`, which drop uses). The tests moved to 3:
+     `EverySegmentIsFormat3` and `AFormatItDoesNotKnowIsRefusedAsSuch` replace the old
+     format 1/2 tests, and index_indexes/manifest/schema_codec follow. Next: build, run
+     Format3Refusal.* and the whole suite, fix `docs/formats.md`, and commit.
+   - Then: exact kLong and kUnsignedLong; the columns (A1, A2); shard codec 4; numeric_type
+     in the sort; enable `ServerApi.DISABLED_ALongPast2To53IsExact`.
    - LDC's guards, once format 3 writes, beside red 2 (same source, ticks and digest): a
      format 3 record over the fixture's manifest; a format 3 record and manifest naming the
      format 1 segment with its deletes. Each is refused by name, with no source asked and
@@ -321,6 +328,9 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02, B11's rebuild test is a guard.** It was green at first run, because step 1's
+  mend already indexes a replayed source as it was accepted. LDC agreed beforehand that in
+  that case it is a guard and no failure is staged. One break proves it.
 - **2027-01-02 (LDC), step 2's reds accepted at 10e6a2f, with three changes.** Red 2's
   source holds the history and one change past the cursor, so that its digest can fail (done
   in 42640c5, and it fails at today's code). Two guards come for a readable format 3 record

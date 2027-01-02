@@ -5,12 +5,17 @@
 **2027-01-02, 13:17Z.** Step 1 is on develop (99a6367). LDC accepted it with one mend, now
 done: at replay, a float that is infinite at its precision goes to its type's nearest finite
 end (FLT_MAX, or 65504 for half_float, with its sign), its multi-fields kept. Next, in order:
-1. Step 2, now open (LDC accepted the document with four changes, all in). First the fixture
-   from the tagged b3396be build, with how it was made beside it (no machine names, addresses
-   or paths), and the two reds, run once, each failing for its own reason. B11's whole-shard
-   rebuild with 300 in a byte and 1e39 in a float may be green since the mend: a guard, said
-   so. LDC gets the red commit and its log lines; then straight on to the code. Accepted on
-   its diff and one whole suite.
+1. Step 2, now open (LDC accepted the document with four changes, all in). In progress, on
+   `feature/format-3`, uncommitted: the fixture is made (`fintan/test/data/store_0_1_0.h`, by
+   `make_store_0_1_0.cpp` built against the tagged library on buildc; record, manifest, a
+   format-1 segment with a delete bitmap, a format-2 segment), `FakeCluster::hold` and
+   `objects()` added, and the reds written in `fintan/test/format3_refusal_test.cpp` (six
+   refusals by kind, and the store left as it was with no source asked). Next: run them once
+   on buildc, each failing for its own reason (the old file is read), commit as the red commit,
+   and send LDC the commit and its log lines. Then straight on to the code. B11's whole-shard
+   rebuild red (300 in a byte, 1e39 in a float) is still to write: a guard if already green.
+   The "no refetch" half of red 2 is measurable only with step 3's refetch; say so to LDC.
+   Accepted on its diff and one whole suite.
 2. The 0.1.0 follow-ups are done (README, LLMS.yaml `distribution`, buildd cleared).
 3. `_cat/indices` uuid "1" (the code-query tool noted it): make it Elasticsearch's random UUID for each index.
    The code-query tool is told which release carries the fix.

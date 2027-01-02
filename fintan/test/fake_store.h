@@ -89,6 +89,17 @@ class FakeCluster {
   // Called inside each get and get_many, before it answers: a test's clock stepped while the store reads.
   void on_get(std::function<void()> hook) { _on_get = std::move(hook); }
   const std::map<std::string, FakeRegister>& registers() const { return _registers; }
+  const std::map<std::string, std::string>& objects() const { return _objects; }
+  // Holds a store another release wrote: each object under its own id, each register as it was. Later puts take ids
+  // past every id held.
+  void hold(const std::vector<std::pair<std::string, std::string>>& objects, const std::vector<std::pair<std::string, FakeRegister>>& registers) {
+    for (const auto& [id, bytes] : objects) {
+      _objects[id] = bytes;
+      _ids[bytes] = id;
+      _next_object += 1;
+    }
+    for (const auto& [key, held] : registers) _registers[key] = held;
+  }
   // Each object `change` gives new bytes for takes them under its id, as a store holding what another version wrote.
   void rewrite(const std::function<std::optional<std::string>(std::string_view id, const std::string& bytes)>& change) {
     for (auto& [id, bytes] : _objects) {

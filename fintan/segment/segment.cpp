@@ -8,10 +8,15 @@
 #include "fintan/segment/segment.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "fintan/analysis/analyser.h"
 #include "fintan/segment/encoding.h"
@@ -27,18 +32,98 @@ constexpr std::size_t kFooter = 16;  // directory offset, CRC, magic
 
 bool scored(const schema::Field& field) { return field.type == FieldType::kText || field.type == FieldType::kKeyword; }
 bool indexed(const schema::Field& field) { return scored(field) || field.type == FieldType::kWildcard; }
-bool ordered(const schema::Field& field) { return field.type == FieldType::kNumber || schema::whole(field.type); }
+
+// The same value, bit for bit: a bound is its block's own least or greatest, so -0.0 is not 0.0.
+template <typename T>
+bool identical(T a, T b) {
+  if constexpr (std::is_same_v<T, double>)
+    return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+  else
+    return a == b;
+}
+
+// A column (segment.h, section 4), each document's values; get reads one value fixed width. Every count and start is
+// checked against the bytes left before anything is made from it; a number must be finite. strictly: each document's
+// values distinct.
+template <typename T, typename Get>
+std::vector<std::vector<T>> read_column(ByteReader& in, std::size_t documents, T least, T greatest, Get get, bool strictly) {
+  constexpr std::size_t kWidth = sizeof(T);
+  const std::uint8_t encoding = in.u8();
+  if (encoding > static_cast<std::uint8_t>(ColumnEncoding::kSparse)) throw FormatError("segment: a column of an unknown encoding");
+  const bool all = encoding == static_cast<std::uint8_t>(ColumnEncoding::kAll);
+  const bool sparse = encoding == static_cast<std::uint8_t>(ColumnEncoding::kSparse);
+  std::vector<std::uint32_t> rows;
+  std::size_t count = documents;
+  if (sparse) {
+    count = in.u32();
+    if (count > documents || count > in.remaining() / 4) throw FormatError("segment: a column lists more documents than it holds");
+    rows.reserve(count);
+    for (std::size_t r = 0; r < count; ++r) {
+      const std::uint32_t d = in.u32();
+      if (d >= documents || (!rows.empty() && d <= rows.back())) throw FormatError("segment: a column's documents out of order");
+      rows.push_back(d);
+    }
+  }
+  const std::size_t blocks = (count + kColumnBlock - 1) / kColumnBlock;
+  // The starts and the count of values, or under all the values themselves, must fit in what is left.
+  if (all ? count > in.remaining() / kWidth : count > (in.remaining() - std::min<std::size_t>(in.remaining(), 8 + blocks * 8)) / 4)
+    throw FormatError("segment: a column holds more rows than its bytes");
+  std::vector<std::uint64_t> starts(count + 1);
+  if (all) {
+    for (std::size_t r = 0; r <= count; ++r) starts[r] = r;
+  } else {
+    std::uint64_t base = 0;
+    for (std::size_t r = 0; r < count; ++r) {
+      if (r % kColumnBlock == 0) {
+        base = in.u64();
+        if (r > 0 && base < starts[r - 1]) throw FormatError("segment: a column's starts fall");
+      }
+      const std::uint32_t at = in.u32();
+      if (r % kColumnBlock == 0 && at != 0) throw FormatError("segment: a column block's first start is not its base");
+      if (base > std::numeric_limits<std::uint64_t>::max() - at) throw FormatError("segment: a column's start past its width");
+      starts[r] = base + at;
+      if ((r == 0 && starts[r] != 0) || (r > 0 && starts[r] < starts[r - 1])) throw FormatError("segment: a column's starts fall");
+    }
+    starts[count] = in.u64();
+    if (count > 0 && starts[count] < starts[count - 1]) throw FormatError("segment: a column's starts fall");
+    if (sparse)
+      for (std::size_t r = 0; r < count; ++r)
+        if (starts[r + 1] == starts[r]) throw FormatError("segment: a sparse column lists a document with no value");
+  }
+  const std::uint64_t total = starts[count];
+  if (total > in.remaining() / kWidth) throw FormatError("segment: a column holds more values than its bytes");
+  std::vector<std::vector<T>> out(documents);
+  for (std::size_t r = 0; r < count; ++r) {
+    auto& values = out[sparse ? rows[r] : r];
+    values.reserve(starts[r + 1] - starts[r]);
+    for (std::uint64_t i = starts[r]; i < starts[r + 1]; ++i) {
+      const T value = get();
+      if constexpr (std::is_same_v<T, double>)
+        if (!std::isfinite(value)) throw FormatError("segment: a number that is not finite");
+      if (!values.empty() && (strictly ? !bound_before(values.back(), value) : bound_before(value, values.back())))
+        throw FormatError("segment: a column out of order");
+      values.push_back(value);
+    }
+  }
+  for (std::size_t first = 0; first < count; first += kColumnBlock) {
+    std::optional<std::pair<T, T>> bounds;
+    for (std::size_t r = first; r < std::min(first + kColumnBlock, count); ++r)
+      for (const T& value : out[sparse ? rows[r] : r]) {
+        if (!bounds) bounds = std::pair{value, value};
+        if (bound_before(value, bounds->first)) bounds->first = value;
+        if (bound_before(bounds->second, value)) bounds->second = value;
+      }
+    const T low = get();
+    const T high = get();
+    if (!identical(low, bounds ? bounds->first : greatest) || !identical(high, bounds ? bounds->second : least))
+      throw FormatError("segment: a column block's bounds are not its values'");
+  }
+  return out;
+}
 
 double finite(double value) {
   if (!std::isfinite(value)) throw FormatError("segment: a number that is not finite");
   return value;
-}
-
-std::int64_t add_checked(std::int64_t base, std::uint64_t difference) {
-  // The room above base, in unsigned arithmetic, where it cannot overflow: at most 2^64 - 1, from the least int64.
-  if (difference > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - static_cast<std::uint64_t>(base))
-    throw FormatError("segment: a value past 64 bits");
-  return static_cast<std::int64_t>(static_cast<std::uint64_t>(base) + difference);
 }
 
 schema::Value read_value(ByteReader& in, const schema::Field& field) {
@@ -207,49 +292,28 @@ Segment Segment::open(std::string bytes) {
   out._ordinals.resize(field_count);
   out._integers.resize(field_count);
   for (std::size_t f = 0; f < field_count; ++f) {
-    if (out._fields[f].type == FieldType::kKeyword) {
-      out._ordinals[f].resize(documents);
-      for (std::size_t d = 0; d < documents; ++d) {
-        const std::size_t count = in.count(in.remaining());
-        if ((count > 0) != out._held[f][d]) throw FormatError("segment: keyword ordinals disagree with the norms");
-        for (std::size_t i = 0; i < count; ++i) {
-          auto& ordinals = out._ordinals[f][d];
-          const std::uint64_t step = in.count(std::numeric_limits<std::uint32_t>::max());
-          if (i > 0 && (step == 0 || step > std::numeric_limits<std::uint32_t>::max() - ordinals.back()))
-            throw FormatError("segment: keyword ordinals out of order");
-          ordinals.push_back(static_cast<std::uint32_t>(i == 0 ? step : ordinals.back() + step));
-        }
-      }
+    const auto type = out._fields[f].type;
+    if (type == FieldType::kKeyword) {
+      out._ordinals[f] = read_column<std::uint32_t>(in, documents, 0, std::numeric_limits<std::uint32_t>::max(), [&] { return in.u32(); }, true);
+      for (std::size_t d = 0; d < documents; ++d)
+        if (out._ordinals[f][d].empty() == out._held[f][d]) throw FormatError("segment: keyword ordinals disagree with the norms");
       continue;
     }
-    const auto type = out._fields[f].type;
     if (type == FieldType::kNumber) {
-      out._values[f].resize(documents);
-      for (std::size_t d = 0; d < documents; ++d) {
-        auto& values = out._values[f][d];
-        const std::size_t count = in.count(in.remaining());
-        for (std::size_t i = 0; i < count; ++i) {
-          const double value = finite(in.f64());
-          if (!values.empty() && value < values.back()) throw FormatError("segment: a column out of order");
-          values.push_back(value);
-        }
-        out._held[f][d] = !values.empty();
-      }
+      constexpr double kInfinity = std::numeric_limits<double>::infinity();
+      out._values[f] = read_column<double>(in, documents, -kInfinity, kInfinity, [&] { return in.f64(); }, false);
+      for (std::size_t d = 0; d < documents; ++d) out._held[f][d] = !out._values[f][d].empty();
     } else if (schema::whole(type)) {
-      // The first value as written (an unsigned long's unshifted), then the steps up, which the shift leaves as they
-      // are.
-      out._integers[f].resize(documents);
-      for (std::size_t d = 0; d < documents; ++d) {
-        auto& values = out._integers[f][d];
-        const std::size_t count = in.count(in.remaining());
-        for (std::size_t i = 0; i < count; ++i) {
-          if (i > 0)
-            values.push_back(add_checked(values.back(), in.varint()));
-          else
-            values.push_back(type == FieldType::kUnsignedLong ? schema::sortable(in.varint()) : in.zigzag());
-        }
-        out._held[f][d] = !values.empty();
-      }
+      // Held schema::sortable, whose order is the values': an unsigned long is written unshifted.
+      const bool unsigned_long = type == FieldType::kUnsignedLong;
+      out._integers[f] = read_column<std::int64_t>(
+          in, documents, std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max(),
+          [&] {
+            const std::uint64_t raw = in.u64();
+            return unsigned_long ? schema::sortable(raw) : static_cast<std::int64_t>(raw);
+          },
+          false);
+      for (std::size_t d = 0; d < documents; ++d) out._held[f][d] = !out._integers[f][d].empty();
     }
   }
   in.expect_done();

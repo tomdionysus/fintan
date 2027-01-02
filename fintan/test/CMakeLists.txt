@@ -32,6 +32,7 @@ add_executable(fintan_tests
   segment_searcher_test.cpp
   segment_fields_test.cpp
   segment_wildcard_test.cpp
+  segment_columns_test.cpp
   segment_segment_test.cpp
   segment_terms_test.cpp
   server_access_test.cpp

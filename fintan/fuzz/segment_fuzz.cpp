@@ -12,6 +12,7 @@
 // section's checks past the checksum.
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -50,7 +51,8 @@ schema::Schema sample_schema() {
   title.analyser.edge_ngrams = analysis::EdgeNgrams{2, 3};
   return schema::Schema({body, title, Field{"tag", FieldType::kKeyword, false, {}, true}, Field{"code", FieldType::kKeyword, false, {}, false},
                          Field{"size", FieldType::kNumber, false, {}, false}, Field{"when", FieldType::kTime, false, {}, false},
-                         Field{"path", FieldType::kWildcard, true, {}, false}});
+                         Field{"path", FieldType::kWildcard, true, {}, false}, Field{"n", FieldType::kLong, false, {}, false},
+                         Field{"u", FieldType::kUnsignedLong, false, {}, false}});
 }
 
 std::vector<Document> sample_documents() {
@@ -61,7 +63,10 @@ std::vector<Document> sample_documents() {
                   {"tag", std::string("x")},
                   {"path", std::string("src/Main.c")},
                   {"size", 2.5},
-                  {"when", schema::Time{3600000}}}});
+                  {"when", schema::Time{3600000}},
+                  {"n", std::numeric_limits<std::int64_t>::min()},
+                  {"n", std::int64_t{9007199254740993}},
+                  {"u", std::numeric_limits<std::uint64_t>::max()}}});
   out.push_back({"b",
                  2,
                  {{"body", std::string("a dog")},
@@ -75,7 +80,13 @@ std::vector<Document> sample_documents() {
                   {"size", -1.0},
                   {"size", 7.0}}});
   out.push_back({"c", 1, {{"body", std::string("...")}, {"title", std::string("blue cat")}, {"when", schema::Time{-5}}}});
-  out.push_back({"d", 3, {{"code", std::string("A")}, {"size", 0.0}}});
+  out.push_back({"d",
+                 3,
+                 {{"code", std::string("A")},
+                  {"size", 0.0},
+                  {"n", std::numeric_limits<std::int64_t>::max()},
+                  {"u", std::uint64_t{0}},
+                  {"u", std::uint64_t{9007199254740993}}}});
   return out;
 }
 
@@ -181,7 +192,11 @@ void exercise(const Segment& opened) {
       leaves.push_back({query::Range{name, query::Bound{std::int64_t{0}, true}, {}}});
       sort.push_back({name, true, true});
       aggregations.push_back({name, query::StatsAggregation{name}});
-      if (type != FieldType::kTime)
+      if (type != FieldType::kNumber) aggregations.push_back({name + "_terms", query::TermsAggregation{name, 3}});
+      // A long's values reach both ends of its type: a narrow interval there asks too many buckets, refusing the lot.
+      if (type == FieldType::kLong || type == FieldType::kUnsignedLong)
+        aggregations.push_back({name + "_histogram", query::HistogramAggregation{name, 0x1p61}});
+      else if (type != FieldType::kTime)
         aggregations.push_back({name + "_histogram", query::HistogramAggregation{name, 4}});
       else
         aggregations.push_back({name + "_histogram", query::DateHistogramAggregation{name, 3600000}});

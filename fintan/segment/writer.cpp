@@ -8,12 +8,16 @@
 #include "fintan/segment/writer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -170,7 +174,7 @@ Contents gather(const schema::Schema& schema, const std::map<std::string, schema
       if (field.stored) out.stored[d].emplace_back(f, value);
     }
     for (auto& numbers : out.numbers)
-      if (!numbers.empty()) std::sort(numbers[d].begin(), numbers[d].end());
+      if (!numbers.empty()) std::sort(numbers[d].begin(), numbers[d].end(), bound_before<double>);
     for (auto& integers : out.integers)
       if (!integers.empty()) std::sort(integers[d].begin(), integers[d].end());
     d += 1;
@@ -178,7 +182,66 @@ Contents gather(const schema::Schema& schema, const std::map<std::string, schema
   return out;
 }
 
-std::string encode(const schema::Schema& schema, const Contents& contents) {
+// A column (segment.h, section 4): each document's values, ascending, put fixed width by put. least and greatest are
+// the type's, for a block with no value.
+template <typename T, typename Put>
+void write_column(ByteWriter& out, const std::string& name, const std::vector<std::vector<T>>& values, const Limits& limits, T least, T greatest, Put put) {
+  const std::size_t documents = values.size();
+  std::vector<std::uint32_t> listed;
+  bool all = true;
+  for (std::size_t d = 0; d < documents; ++d) {
+    if (!values[d].empty()) listed.push_back(static_cast<std::uint32_t>(d));
+    all = all && values[d].size() == 1;
+  }
+  const auto blocks = [](std::size_t rows) { return (rows + kColumnBlock - 1) / kColumnBlock; };
+  // The bytes each takes past the encoding byte and the values, which are the same in both.
+  const auto starts = [&](std::size_t rows) { return blocks(rows) * (8 + 2 * sizeof(T)) + rows * 4 + 8; };
+  const bool sparse = !all && 4 + listed.size() * 4 + starts(listed.size()) < starts(documents);
+  const auto encoding = all ? ColumnEncoding::kAll : sparse ? ColumnEncoding::kSparse : ColumnEncoding::kDense;
+  std::vector<std::uint32_t> rows;
+  if (sparse) {
+    rows = listed;
+  } else {
+    rows.resize(documents);
+    for (std::size_t d = 0; d < documents; ++d) rows[d] = static_cast<std::uint32_t>(d);
+  }
+  out.u8(static_cast<std::uint8_t>(encoding));
+  if (sparse) {
+    out.u32(static_cast<std::uint32_t>(rows.size()));
+    for (const auto d : rows) out.u32(d);
+  }
+  std::uint64_t total = 0;
+  if (!all) {
+    std::uint64_t base = 0;
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+      if (r % kColumnBlock == 0) {
+        base = total;
+        out.u64(base);
+      }
+      if (total - base > limits.block_values)
+        throw std::invalid_argument("field " + name + ": a block of " + std::to_string(kColumnBlock) + " documents holds more than " +
+                                    std::to_string(limits.block_values) + " values");
+      out.u32(static_cast<std::uint32_t>(total - base));
+      total += values[rows[r]].size();
+    }
+    out.u64(total);
+  }
+  for (const auto d : rows)
+    for (const T& value : values[d]) put(value);
+  for (std::size_t first = 0; first < rows.size(); first += kColumnBlock) {
+    std::optional<std::pair<T, T>> bounds;
+    for (std::size_t r = first; r < std::min(first + kColumnBlock, rows.size()); ++r)
+      for (const T& value : values[rows[r]]) {
+        if (!bounds) bounds = std::pair{value, value};
+        if (bound_before(value, bounds->first)) bounds->first = value;
+        if (bound_before(bounds->second, value)) bounds->second = value;
+      }
+    put(bounds ? bounds->first : greatest);
+    put(bounds ? bounds->second : least);
+  }
+}
+
+std::string encode(const schema::Schema& schema, const Contents& contents, const Limits& limits) {
   const auto& fields = schema.fields();
   const Terms& terms = contents.terms;
   const std::size_t count = contents.documents.size();
@@ -234,38 +297,26 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
   body = ByteWriter();
   for (std::size_t f = 0; f < fields.size(); ++f) {
     const auto type = fields[f].type;
+    const auto& name = fields[f].name;
     if (type == FieldType::kKeyword) {
+      if (terms[f].size() > limits.keyword_terms)
+        throw std::invalid_argument("field " + name + " holds more than " + std::to_string(limits.keyword_terms) + " distinct values");
       std::map<std::string_view, std::uint32_t> ordinal;
       for (const auto& [term, holding] : terms[f]) ordinal.emplace(term, static_cast<std::uint32_t>(ordinal.size()));
       std::vector<std::set<std::uint32_t>> held(count);
       for (const auto& [term, holding] : terms[f])
         for (const auto& [document, occurrence] : holding) held[document].insert(ordinal.at(term));
-      for (const auto& ordinals : held) {
-        body.varint(ordinals.size());
-        std::uint32_t previous = 0;
-        for (const std::uint32_t o : ordinals) {
-          body.varint(o == *ordinals.begin() ? o : o - previous);
-          previous = o;
-        }
-      }
+      std::vector<std::vector<std::uint32_t>> ordinals(count);
+      for (std::size_t d = 0; d < count; ++d) ordinals[d].assign(held[d].begin(), held[d].end());
+      write_column<std::uint32_t>(body, name, ordinals, limits, 0, std::numeric_limits<std::uint32_t>::max(), [&](std::uint32_t o) { body.u32(o); });
     } else if (type == FieldType::kNumber) {
-      for (const auto& numbers : contents.numbers[f]) {
-        body.varint(numbers.size());
-        for (const double number : numbers) body.f64(number);
-      }
+      constexpr double kInfinity = std::numeric_limits<double>::infinity();
+      write_column<double>(body, name, contents.numbers[f], limits, -kInfinity, kInfinity, [&](double v) { body.f64(v); });
     } else if (schema::whole(type)) {
-      // The first value as written (an unsigned long's unshifted), then each step up.
-      for (const auto& integers : contents.integers[f]) {
-        body.varint(integers.size());
-        for (std::size_t i = 0; i < integers.size(); ++i) {
-          if (i > 0)
-            body.varint(static_cast<std::uint64_t>(integers[i]) - static_cast<std::uint64_t>(integers[i - 1]));
-          else if (type == FieldType::kUnsignedLong)
-            body.varint(schema::unsortable(integers[0]));
-          else
-            body.zigzag(integers[0]);
-        }
-      }
+      // Held schema::sortable, whose order is the values'; an unsigned long is written as it is, unshifted.
+      const bool unsigned_long = type == FieldType::kUnsignedLong;
+      write_column<std::int64_t>(body, name, contents.integers[f], limits, std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max(),
+                                 [&](std::int64_t v) { body.u64(unsigned_long ? schema::unsortable(v) : static_cast<std::uint64_t>(v)); });
     }
   }
   section(body);
@@ -325,7 +376,7 @@ std::string encode(const schema::Schema& schema, const Contents& contents) {
 
 }  // namespace
 
-SegmentWriter::SegmentWriter(schema::Schema schema) : _schema(std::move(schema)) {}
+SegmentWriter::SegmentWriter(schema::Schema schema, Limits limits) : _schema(std::move(schema)), _limits(limits) {}
 
 void SegmentWriter::add(const schema::Document& document) {
   schema::validate(document, _schema);
@@ -334,9 +385,9 @@ void SegmentWriter::add(const schema::Document& document) {
   _documents.emplace(document.id, document);
 }
 
-std::string SegmentWriter::finish() const { return encode(_schema, gather(_schema, _documents)); }
+std::string SegmentWriter::finish() const { return encode(_schema, gather(_schema, _documents), _limits); }
 
-std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& sources) {
+std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& sources, Limits limits) {
   const auto& fields = schema.fields();
   // Every live document, by id: its source and its number there.
   std::map<std::string_view, std::pair<std::size_t, std::uint32_t>> live;
@@ -400,7 +451,7 @@ std::string merge(const schema::Schema& schema, const std::vector<MergeSource>& 
       }
     }
   }
-  return encode(schema, out);
+  return encode(schema, out, limits);
 }
 
 }  // namespace fintan::segment

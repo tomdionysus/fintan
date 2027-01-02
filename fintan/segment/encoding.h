@@ -7,12 +7,14 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 // The segment format's bytes: fixed little-endian integers, LEB128 varints, zigzag, length-prefixed bytes and
 // CRC-32C. Bytes read from a store are untrusted: every read is bounded by what is there and by what the format
@@ -36,6 +38,16 @@ void check_format(std::string_view kind, std::uint16_t format, std::initializer_
 
 // CRC-32C (Castagnoli, reflected, as iSCSI and ext4), continuing from crc; crc32c("123456789") is 0xE3069283.
 std::uint32_t crc32c(std::string_view bytes, std::uint32_t crc = 0);
+
+// The order of a column block's bounds: the values', with -0.0 before 0.0, so a block holding both always gives the
+// same bytes (-0.0 its least, 0.0 its greatest).
+template <typename T>
+inline bool bound_before(T a, T b) {
+  if constexpr (std::is_same_v<T, double>)
+    return a < b || (a == b && std::signbit(a) && !std::signbit(b));
+  else
+    return a < b;
+}
 
 class ByteWriter {
  public:

@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -112,6 +113,25 @@ TEST(ServerMerge, AddsTermsBucketsAndPutsThemInOrderAgain) {
   // Every bucket, as the library gives them: the reply cuts them to the size asked.
   EXPECT_EQ(pairs(found.aggregations[0]), (Pairs{{y, 4}, {z, 4}, {x, 3}}));
   EXPECT_EQ(found.shapes[0].size, 1u);
+}
+
+// Whole keys are added exactly, past 2^53 and at the ends of their types, a long's with an unsigned long's of the same
+// value; where one index's keys are doubles, every key is, as Elasticsearch merges lterms with dterms.
+TEST(ServerMerge, AddsWholeTermsKeysExactlyUnlessOneIndexsAreDoubles) {
+  const std::string_view body = R"({"aggs": {"x": {"terms": {"field": "f"}}}})";
+  const std::int64_t two_53 = std::int64_t{1} << 53;
+  const std::uint64_t top = std::numeric_limits<std::uint64_t>::max();
+  const auto longs = part("a", body, "long", aggregated(Buckets{{std::int64_t{two_53 + 1}, 1}, {std::int64_t{two_53}, 1}, {top, 2}}));
+  const auto unsigned_longs = part("b", body, "unsigned_long", aggregated(Buckets{{std::uint64_t(two_53 + 1), 1}, {top, 1}}));
+  const auto whole = merge_results({longs, unsigned_longs}, 0, 0);
+  ASSERT_EQ(whole.aggregations.size(), 1u);
+  EXPECT_EQ(pairs(whole.aggregations[0]), (Pairs{{top, 3}, {std::int64_t{two_53 + 1}, 2}, {std::int64_t{two_53}, 1}}));
+
+  const auto doubles = part("c", body, "double", aggregated(Buckets{{1.5, 1}}));
+  const auto floating = merge_results({longs, unsigned_longs, doubles}, 0, 0);
+  ASSERT_EQ(floating.aggregations.size(), 1u);
+  // 2^53 + 1 is 2^53 as a double, so the two keys are one.
+  EXPECT_EQ(pairs(floating.aggregations[0]), (Pairs{{0x1p53, 3}, {0x1p64, 3}, {1.5, 1}}));
 }
 
 TEST(ServerMerge, FillsAHistogramsGapsBetweenIndexes) {

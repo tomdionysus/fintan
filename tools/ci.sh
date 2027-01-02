@@ -110,7 +110,7 @@ case "$STEP" in
     status=0
     # Tracked files and new ones not ignored, as the tree holds them. Without its .git the tree lists nothing, and
     # nothing checked must not pass.
-    listed() { git ls-files --cached --others --exclude-standard "$@" | while read -r file; do [ -f "$file" ] && echo "$file"; done; }
+    listed() { git ls-files --cached --others --exclude-standard "$@" | while read -r file; do if [ -f "$file" ]; then echo "$file"; fi; done; }
     files=$(listed '*.h' '*.cpp' '*.h.in' '*.cmake.in' '*CMakeLists.txt' '*.sh')
     sources=$(listed '*.h' '*.cpp')
     [ -n "$sources" ] || { echo "git lists no source file here: nothing to check" >&2; exit 1; }

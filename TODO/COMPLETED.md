@@ -2,6 +2,15 @@
 
 The record, newest first.
 
+## 2027-01-02: format 3's columns (step 2, part)
+
+Columns under A1 (all, dense, sparse, by exact size, dense on a tie) with A2's starts, u64
+counts, fixed-width values and per-block bounds (-0.0 least, 0.0 greatest; an empty block
+holds the type's greatest then least); open checks every count and start against the bytes
+left, order, finiteness and bounds. `segment::Limits` for the writer and merge. Also e's
+server terms tests, g's fuzzer seed, ci.sh listed() mended. 511/511 (5 disabled); 9 breaks,
+each failing once; fuzz build 60 s, no crash. Range skipping moves to step 4 (LDC).
+
 ## 2027-01-02: exact long and unsigned_long (31bc6a7, reported to LDC; not yet accepted)
 - `FieldType::kLong` (5) and `kUnsignedLong` (6). `schema::Value`, the segment's columns
   (`Segment::integers`), `query::Bound` (`query::Number`) and `SortValue` hold int64 and

@@ -761,7 +761,8 @@ TEST(ServerApi, ALongPast2To53IsExact) {
 }
 
 // Whole numbers at the ends of their types are exact (format 3, section 1), on one shard and on three: each doc value
-// and sort value, a search_after from a hit's sort, a term on each, and a range either side of each end.
+// and sort value, a search_after from a hit's sort, a term and a terms on each, a range either side of each end, and a
+// terms aggregation's keys.
 TEST(ServerApi, WholeNumbersAtTheEndsOfTheirTypesAreExact) {
   for (const std::size_t shards : {std::size_t{1}, std::size_t{3}}) {
     SCOPED_TRACE(shards);
@@ -810,6 +811,19 @@ TEST(ServerApi, WholeNumbersAtTheEndsOfTheirTypesAreExact) {
       EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"lt": )" + values[0] + R"(}}}, "_source": false})"), std::vector<std::string>{});
       EXPECT_EQ(ids(R"({"query": {"range": {")" + f + R"(": {"lte": 9007199254740992}}}, "_source": false, "sort": [{")" + f + R"(": "asc"}]})"),
                 (std::vector<std::string>{"1", "2"}));
+      EXPECT_EQ(
+          ids(R"({"query": {"terms": {")" + f + R"(": [)" + values[2] + ", " + values[3] + R"(]}}, "_source": false, "sort": [{")" + f + R"(": "asc"}]})"),
+          (std::vector<std::string>{"3", "4"}));
+      // A terms aggregation's keys, each exact, merged across the shards: one document each, in the keys' order.
+      const auto terms = call(a.api, Verb::post, "/w/_search", R"({"size": 0, "aggs": {"t": {"terms": {"field": ")" + f + R"("}}}})");
+      ASSERT_TRUE(terms && terms->body);
+      ASSERT_EQ(terms->status, Status::ok);
+      const auto& buckets = terms->body->at("aggregations").at("t").at("buckets").as_array();
+      ASSERT_EQ(buckets.size(), 4u);
+      for (std::size_t at = 0; at < 4; ++at) {
+        EXPECT_EQ(boost::json::serialize(buckets[at].at("key")), values[at]);
+        EXPECT_EQ(buckets[at].at("doc_count"), 1);
+      }
     }
   }
 }

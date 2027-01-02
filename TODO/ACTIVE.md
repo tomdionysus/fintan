@@ -2,62 +2,24 @@
 
 ## Resume here
 
-**2027-01-02, 16:50Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-fbd9989; develop at a179036). LDC has accepted everything through fbd9989, and 214739e once
-its listing loop is mended.
+**2027-01-02, 17:40Z.** Step 2 of format 3 is in progress on `feature/format-3`. The columns
+are committed with e's server part, g's fuzzer seed and ci.sh's listed() mend: 511/511 (5
+disabled), each of the 9 new tests failed once under its own break, ci.sh check clean
+(228/215), the name grep clean, LLMS passes. The fuzzing build (-Werror, libFuzzer) built and
+ran 60 s, 363,585 runs, no crash, but only 83 edges: from an empty corpus nothing passes the
+checksum. Follow-up: a seed corpus for libFuzzer runs, or a target that makes the CRC good.
 
-In the tree, uncommitted and not yet built (neptune full; `claim-board wait` queued, 3 cores):
-- tools/ci.sh `listed()`: `if [ -f ]; then echo; fi` (LDC: the `&&` form failed silently when
-  git's last file was deleted). Checked: with the last file gone it still prints its counts.
-- e's server part: ServerApi.WholeNumbersAtTheEndsOfTheirTypesAreExact gains a `terms` query
-  and a terms aggregation's keys (1 and 3 shards); new
-  `ServerMerge.AddsWholeTermsKeysExactlyUnlessOneIndexsAreDoubles`.
-- g: segment_fuzz.cpp's seed gains n (kLong) and u (kUnsignedLong) at their ends and past
-  2^53, a terms aggregation on whole fields, and a histogram at 2^61 for them. It is built in
-  the test build (fintan_fuzz_targets; the smoke test runs its seeds).
-When cores come: build, break each new test once, the suite, a build with
--DFINTAN_BUILD_FUZZING=ON and a short run of fintan_fuzz_segment, ci.sh check, commit, push,
-tell LDC.
+Next, in this order (LDC waits on all of it for step 2):
+1. Tell LDC: the columns commit, with the counts above.
+2. Keywords against the Lucene and Elasticsearch 8.17 source (norms, repeats once, length 1
+   against an average): report to LDC before any change.
+3. Norms as Lucene's one-byte code (Decisions, 2027-01-02): the code and its table from
+   Lucene's source, reds first, the average as the sum of frequencies, the presence bit, the
+   value count dropped, the total_length renames; the changelog and the host guide.
+4. Flush and merge ask against the limits and 2^24 before they add (LDC), each with a test at
+   a small width, before steps 2 to 5 reach develop.
+5. Freeze at step 2 only what is final: shard codec 4, the record, the manifest, the schema.
 
-Then the columns (item 1), designed so (format-3 section 2; reading in place and range
-skipping are step 4, the lazy open step 3, so step 2 decodes at open into today's vectors and
-checks everything there):
-- segment.h: `kColumnBlock = 128`, encodings 0 all, 1 dense, 2 sparse.
-- Per keyword, number and whole field, in field order: u8 encoding; sparse: u32 count, then
-  the u32 ordinals ascending; not all: per block of 128 rows a u64 base then a u32 per row
-  (its start less the base), then a u64 count of values; the values fixed width (f64, i64 for
-  long and time, u64 unshifted for unsigned long, u32 ordinals); per block of rows its least
-  and greatest value, or (greatest of the type, least) for a block with none.
-- The writer takes all when every document has one value, else the smaller of dense and
-  sparse, dense on a tie. A `Limits` value (writer.h; block_values and keyword_terms, u32 max
-  by default) lets a test reach each limit with a small width; past one, std::invalid_argument.
-- The reader checks: encoding known; ordinals ascending and below the documents; the first
-  start 0, starts never falling, each base its block's first start; a sparse row at least one
-  value, an all row exactly one; the count of values within the bytes before reading; values
-  ascending per document (keyword ordinals strictly, f64 finite); bounds equal to the block's.
-- LDC's rulings (2027-01-02, 16:55Z): range skipping and its red move to step 4; the red
-  there includes an empty dense block under a range from the type's least to its greatest.
-  NORMS' encodings (A1) come in step 2 too, the same choosing code, decoded at open into
-  today's vectors. Conditions: (a) the choice by exact size, starts and bounds included, with
-  a test one document either side of the crossover, for columns and for norms; all only where
-  each document has exactly one value. (b) keyword columns carry bounds. (c) -0.0 and 0.0: a
-  bound's least is -0.0 if any of the block's least zeros is, its greatest 0.0 if any is
-  (bounds order -0.0 before 0.0), so the same documents give the same bytes, merge as write;
-  one case. (d) a double column's empty block writes (+infinity, -infinity). (e) every count
-  and start is checked against the bytes left before anything is allocated from it. Bounds
-  tested in step 2: the writer's against every block, the three encodings, an empty dense
-  block, a short last block; open refuses a bound that is not its block's.
-- LIMITS (LDC): a flush ends a segment before a limit and a merge stops taking sources before
-  one (ask before adding), each with a test at a small width, in step 2 or named on the list
-  before steps 2-5 reach develop. A single document past a limit alone is refused when
-  indexed, not at flush.
-- FROZEN BYTES corrected (LDC): at step 2 freeze only what is final, the shard codec 4 and the
-  files no later step touches (record, manifest, schema). The segment's frozen bytes come after
-  step 5, before steps 2-5 reach develop, and stay a condition of any 0.2.0 tag.
-- In the tree now: segment.h's column description and ColumnEncoding/kColumnBlock; writer.h's
-  Limits; writer.cpp's write_column and the columns section; encoding.h's bound_before (the
-  -0.0 order, shared by writer and reader). Not yet: the reader, norms, flush/merge asking
-  first, tests. Nothing of the columns is built yet.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**

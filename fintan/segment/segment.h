@@ -35,9 +35,16 @@
 //   3 norms      per text and keyword field, in field order: per document, for a text field varint its values (a
 //                value can hold no term), then varint its length (the number of positions holding a term; a
 //                keyword's, its values)
-//   4 columns    per number, time and keyword field, in field order: per document a varint count, then the values
-//                ascending (number: f64 each; time: zigzag the first, varint each difference; keyword: its distinct
-//                ordinals in the field's term order, varint the first, varint each difference, at least 1)
+//   4 columns    per number, whole (long, unsigned long, time) and keyword field, in field order: u8 its encoding
+//                (ColumnEncoding), then its rows: every document for all and dense; for sparse u32 a count, then
+//                the u32 numbers, ascending, of the documents with a value. Unless all (each row one value): per
+//                block of kColumnBlock rows u64 the block's base, then per row u32 where its values begin less the
+//                base (the first row's 0); then u64 the count of values. A row's values end where the next row's
+//                begin, the last's at the count; a dense row with none has equal starts, a sparse row none empty.
+//                Then the values, fixed width, ascending within each row: number f64 (finite); long and time i64;
+//                unsigned long u64; keyword u32 its distinct ordinals in the field's term order. Then per block of
+//                rows its least value and its greatest, fixed width, or for a block with none the type's greatest
+//                and then its least
 //   5 stored     per document: varint count, then per value: varint field number, then the value (text and keyword:
 //                bytes; number: f64; time: zigzag)
 //   6 terms      per text and keyword field, in field order: varint term count, then its terms in byte order in
@@ -64,6 +71,11 @@ inline constexpr std::uint8_t kSections = 7;
 
 // The terms in a dictionary block.
 inline constexpr std::size_t kBlockTerms = 32;
+
+// How a column holds its rows (format 3's A1): all when every document has exactly one value, else dense or sparse,
+// whichever is smaller (dense on a tie). The rows of a column's starts and bounds blocks.
+enum class ColumnEncoding : std::uint8_t { kAll = 0, kDense = 1, kSparse = 2 };
+inline constexpr std::size_t kColumnBlock = 128;
 
 // The gap between the positions of one field's values, so no phrase spans two (Elasticsearch's
 // position_increment_gap).

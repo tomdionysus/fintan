@@ -14,6 +14,9 @@
   it was a `double`, so `std::get<double>` on one still compiles and throws at run time.
   `Segment::times` and `Segment::values` on a time field are gone (`Segment::integers`
   replaces them), and `query::Bound::value` is a `query::Number`.
+- **A segment's limits are checked before it is written.** `SegmentWriter` and
+  `segment::merge` take a `segment::Limits` (the format's widths by default); contents that
+  would pass one throw `std::invalid_argument` and nothing is written wrapped.
 - **A NaN is refused.** A request with a NaN range bound or cursor value throws
   `std::invalid_argument` before anything is read (`query::check_numbers`).
 

@@ -2,11 +2,41 @@
 
 ## Resume here
 
-**2027-01-02, 16:55Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
-4282e4a; develop at a179036). LDC has accepted the code through 31bc6a7 (exact long and
-unsigned_long). Next to LDC: the diff from 31bc6a7, with the columns and the items owed below.
-4282e4a holds items a, b, c, d, e's codec part and f (503 of 503 on neptune, 5 disabled;
-each new test failed under one break). Left of item 0: e's server part and g.
+**2027-01-02, 16:50Z.** Step 2 of format 3 is in progress on `feature/format-3` (pushed at
+fbd9989; develop at a179036). LDC has accepted everything through fbd9989, and 214739e once
+its listing loop is mended.
+
+In the tree, uncommitted and not yet built (neptune full; `claim-board wait` queued, 3 cores):
+- tools/ci.sh `listed()`: `if [ -f ]; then echo; fi` (LDC: the `&&` form failed silently when
+  git's last file was deleted). Checked: with the last file gone it still prints its counts.
+- e's server part: ServerApi.WholeNumbersAtTheEndsOfTheirTypesAreExact gains a `terms` query
+  and a terms aggregation's keys (1 and 3 shards); new
+  `ServerMerge.AddsWholeTermsKeysExactlyUnlessOneIndexsAreDoubles`.
+- g: segment_fuzz.cpp's seed gains n (kLong) and u (kUnsignedLong) at their ends and past
+  2^53, a terms aggregation on whole fields, and a histogram at 2^61 for them. It is built in
+  the test build (fintan_fuzz_targets; the smoke test runs its seeds).
+When cores come: build, break each new test once, the suite, a build with
+-DFINTAN_BUILD_FUZZING=ON and a short run of fintan_fuzz_segment, ci.sh check, commit, push,
+tell LDC.
+
+Then the columns (item 1), designed so (format-3 section 2; reading in place and range
+skipping are step 4, the lazy open step 3, so step 2 decodes at open into today's vectors and
+checks everything there):
+- segment.h: `kColumnBlock = 128`, encodings 0 all, 1 dense, 2 sparse.
+- Per keyword, number and whole field, in field order: u8 encoding; sparse: u32 count, then
+  the u32 ordinals ascending; not all: per block of 128 rows a u64 base then a u32 per row
+  (its start less the base), then a u64 count of values; the values fixed width (f64, i64 for
+  long and time, u64 unshifted for unsigned long, u32 ordinals); per block of rows its least
+  and greatest value, or (greatest of the type, least) for a block with none.
+- The writer takes all when every document has one value, else the smaller of dense and
+  sparse, dense on a tie. A `Limits` value (writer.h; block_values and keyword_terms, u32 max
+  by default) lets a test reach each limit with a small width; past one, std::invalid_argument.
+- The reader checks: encoding known; ordinals ascending and below the documents; the first
+  start 0, starts never falling, each base its block's first start; a sparse row at least one
+  value, an all row exactly one; the count of values within the bytes before reading; values
+  ascending per document (keyword ordinals strictly, f64 finite); bounds equal to the block's.
+- Open question for LDC: section 2's norms encodings (A1), step 2 or with the columns read in
+  place in step 4.
 
 Next, in order:
 0. **Owed to LDC before step 2's acceptance (its review of 31bc6a7), before the columns:**

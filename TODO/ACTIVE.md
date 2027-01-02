@@ -9,7 +9,18 @@ surprises.
 
 Next, in order:
 1. Done (see COMPLETED): the mend, and the fuzz run from segment_sealed's seeds.
-3. **Keywords, own commit, red first:** freq 1 (index_options "docs", confirmed in
+3. **Keywords, IN PROGRESS (uncommitted in the tree):** the reds are written, not yet run:
+   reference_reference_index_test `AKeywordScoresAsADocsFieldWithoutNorms` and
+   `ASingleValuedKeywordScoresIdfOverOnePlusK1` (replacing `AKeywordHasNoLengthNormalisation`,
+   whose plain-k1 value held only where the average is 1), and segment_searcher_test
+   `AKeywordScoresAsADocsFieldWithoutNorms` (scores from the definition, with a single-valued
+   guard). Next: run them red on neptune, then the code: reference saturation (keyword freq 1,
+   length 1, total += distinct terms), Run::saturation (keyword length 1, b applied), writer
+   (keyword frequency = 1; norms section text only; merge drops keyword norms), postings'
+   frequency varint written for text only (keyword and wildcard are DOCS), Segment::open
+   (keyword held, length = distinct ordinals, statistics from the column; the "ordinals
+   disagree with the norms" check goes), segment.h sections 3 and 7, CHANGELOG, host guide.
+   The design: freq 1 (index_options "docs", confirmed in
    TextParams.keywordIndexOptions), no norms (norm 1), avgdl = distinct values per document
    holding the field (Lucene's reader gives sumTotalTermFreq = sumDocFreq under DOCS; per-term
    totalTermFreq is -1). score = w - w / (1 + cache[1]), cache[1] = 1 / (k1 * ((1 - b) + b /
@@ -338,6 +349,11 @@ Owed to siblings (their trees, not edited from here):
 
 ## Decisions
 
+- **2027-01-02, keyword and wildcard postings carry no frequency; keywords have no norms**
+  (mine, within LDC's approved keyword plan). Both are DOCS fields in Lucene's sense, so a
+  frequency varint would always be 1: it is dropped rather than written and checked. A
+  keyword's presence and length (distinct values) come from its column, whose ordinals are
+  distinct, so section 3 holds text fields only. Format 3 is not frozen, so no new number.
 - **2027-01-02, keywords score as Lucene's DOCS field without norms** (LDC, approved before
   the norms; Elasticsearch first). Source: KeywordFieldMapper 8.17.0 sets omitNorms and
   IndexOptions.DOCS, `index_options` defaults to "docs"; LeafSimScorer uses norm 1 without

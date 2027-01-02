@@ -108,13 +108,20 @@ mkdir -p "$WORK"
 case "$STEP" in
   check)
     status=0
-    for file in $(git ls-files '*.h' '*.cpp' '*.h.in' '*.cmake.in' '*CMakeLists.txt' '*.sh'); do
+    # Tracked files and new ones not ignored, as the tree holds them. Without its .git the tree lists nothing, and
+    # nothing checked must not pass.
+    listed() { git ls-files --cached --others --exclude-standard "$@" | while read -r file; do [ -f "$file" ] && echo "$file"; done; }
+    files=$(listed '*.h' '*.cpp' '*.h.in' '*.cmake.in' '*CMakeLists.txt' '*.sh')
+    sources=$(listed '*.h' '*.cpp')
+    [ -n "$sources" ] || { echo "git lists no source file here: nothing to check" >&2; exit 1; }
+    for file in $files; do
       if ! head -n 7 "$file" | grep -q 'Fintan - The Full-Text Index'; then
         echo "no header block: $file"
         status=1
       fi
     done
-    git ls-files '*.h' '*.cpp' | xargs clang-format --dry-run --Werror || status=1
+    echo "$sources" | xargs clang-format --dry-run --Werror || status=1
+    echo "checked $(echo "$files" | wc -l | tr -d ' ') files for their header block, $(echo "$sources" | wc -l | tr -d ' ') sources for their format"
     exit $status
     ;;
   stack)
